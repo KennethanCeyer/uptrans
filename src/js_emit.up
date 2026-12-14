@@ -798,7 +798,8 @@ class JsEmitter {
         pPropAssigns = list<str>()
         pIdx = 0
         if isRecv {
-            this.w("__this")
+            this.w("it")
+            this.markDeclared("it")
             this.markDeclared("__this")
             pIdx = 1
         }
@@ -829,7 +830,7 @@ class JsEmitter {
                 this.indent += 1
                 if isRecv {
                     this.wIndent()
-                    this.wLn("const _self = __this;")
+                    this.wLn("const __this = it;")
                 }
                 for ai in range(len(pPropAssigns)) {
                     this.wIndent()
@@ -1360,6 +1361,10 @@ class JsEmitter {
             else if mn == "toLower" { mn = "toLowerCase" }
             else if mn == "toStr" { mn = "toString" }
             else if mn == "contains" { mn = "includes" }
+            else if mn == "any" && len(n.kids) == 1 { mn = "some" }
+            else if mn == "all" && len(n.kids) == 1 { mn = "every" }
+            else if mn == "for_each" && len(n.kids) == 1 { mn = "forEach" }
+            else if mn == "fold" { mn = "reduce" }
             else if mn == "lock" && len(n.kids) == 0 { mn = "deref" }
             this.emitExpr(n.a)
             this.w("." + mn + "(")
