@@ -515,10 +515,42 @@ class NpmGraph {
             return id
         }
 
-        # Standard JS/CJS/JSON module from node_modules or local `.js`
+        # Standard JS/CJS/ESM/JSON module from node_modules or local `.js`
         if filePath.endsWith(".json") {
             this.modIsEsm[id] = 0
             this.modJs[id] = "module.exports = " + src + ";"
+            this.modDeps[id] = deps
+            return id
+        }
+        isJsEsm = filePath.endsWith(".mjs")
+        jsLines = src.split("\n")
+        if !isJsEsm {
+            for jli in range(len(jsLines)) {
+                jtl = jsLines[jli].trim()
+                if jtl.startsWith("export ") || jtl.startsWith("import ") {
+                    isJsEsm = true
+                    break
+                }
+            }
+        }
+        if isJsEsm {
+            this.modIsEsm[id] = 1
+            this.modJs[id] = src
+            for jli in range(len(jsLines)) {
+                jtl = jsLines[jli].trim()
+                if (jtl.startsWith("import ") && jtl.contains(" from ")) || jtl.startsWith("import \"") || jtl.startsWith("import '") || (jtl.startsWith("export ") && jtl.contains(" from ")) {
+                    rs = npmExtractSpecFromLine(jtl)
+                    if rs != "" {
+                        rp = npmResolveSpec(filePath, rs, this.nmDirs)
+                        if rp != "" {
+                            did = this.walk(rp)
+                            if this.errMsg != "" { return -1 }
+                            deps[rs] = did
+                            deps[interopStripJsExt(rs)] = did
+                        }
+                    }
+                }
+            }
             this.modDeps[id] = deps
             return id
         }
