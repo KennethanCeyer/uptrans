@@ -1,0 +1,47 @@
+// Measured cold web bundler benchmarks from benchmarks/results.json in KennethanCeyer/uptrans.
+
+export const BUNDLER_BENCH = {
+    title: "Cold Bundle: 50 Modules + CSS + Inline SVG + Source Map v3",
+    methodology: "Median of 5 cold runs after 1 warmup on identical 50-module graphs with CSS url() SVG inlining and Source Map v3 generation. Every bundle is executed on Node.js and verified for identical stdout (1285).",
+    rows: [
+        {
+            name: "uptrans web bundle",
+            timeMs: 17.10,
+            relativeSlower: 1.0,
+            speedupVsVite: 67.0,
+            buildsPerSec: 58.5,
+            bundleBytes: 13135,
+            stdout: "1285",
+            highlight: true,
+            notes: "Native LLVM-compiled binary; zero Node.js bundler startup, emits scope-isolated modules + CSS + Source Map v3."
+        },
+        {
+            name: "Webpack 5",
+            timeMs: 864.50,
+            relativeSlower: 50.6,
+            speedupVsVite: 1.3,
+            buildsPerSec: 1.2,
+            bundleBytes: 76,
+            stdout: "1285",
+            highlight: false,
+            notes: "Production mode with source-map devtool; folds constant arithmetic across modules."
+        },
+        {
+            name: "Vite 6",
+            timeMs: 1145.54,
+            relativeSlower: 67.0,
+            speedupVsVite: 1.0,
+            buildsPerSec: 0.9,
+            bundleBytes: 1943,
+            stdout: "1285",
+            highlight: false,
+            notes: "Library ES build via Rollup with sourcemaps enabled."
+        }
+    ],
+    caveats: [
+        "All three bundlers process the same 50-module chain (m0..m49) plus style.css referencing icon.svg and emit a runnable JS bundle with Source Map v3.",
+        "uptrans runs as an ahead-of-time LLVM binary with no Node.js process startup or JavaScript AST loader overhead.",
+        "Webpack 5 and Vite 6 perform aggressive constant folding across the synthetic arithmetic chain, yielding smaller output bytes (76 B and 1,943 B) than uptrans's scope-isolated module wrappers (13,135 B).",
+        "Every build is executed under node and checked against the exact expected output (1285) before timing is recorded."
+    ]
+}

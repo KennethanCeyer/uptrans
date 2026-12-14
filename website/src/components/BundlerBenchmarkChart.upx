@@ -1,0 +1,89 @@
+import { useState } from 'react'
+import { BUNDLER_BENCH } from '../data/benchmarks.upx'
+
+func formatMs(val) {
+    if val >= 1000 {
+        const s = val.toFixed(2)
+        const parts = s.split(".")
+        return parts[0].replace(new RegExp("\\B(?=(\\d{3})+(?!\\d))", "g"), ",") + "." + parts[1]
+    }
+    return val.toFixed(2)
+}
+
+export func BundlerBenchmarkChart({ compact }) {
+    const [mode, setMode] = useState("time")
+    const [showCaveats, setShowCaveats] = useState(false)
+
+    const isTime = mode === "time"
+    const rows = BUNDLER_BENCH.rows
+
+    let maxVal = 1
+    for (let i = 0; i < rows.length; i = i + 1) {
+        const v = isTime ? rows[i].timeMs : rows[i].speedupVsVite
+        if v > maxVal { maxVal = v }
+    }
+
+    return <div>
+        <div className="chart-toolbar">
+            <div className="tab-strip" role="group" aria-label="Benchmark metric mode">
+                <button
+                    type="button"
+                    className={isTime ? "tab-btn is-active" : "tab-btn"}
+                    onClick={() => setMode("time")}
+                >
+                    Cold Time (ms)
+                </button>
+                <button
+                    type="button"
+                    className={!isTime ? "tab-btn is-active" : "tab-btn"}
+                    onClick={() => setMode("speedup")}
+                >
+                    Throughput Speedup (x)
+                </button>
+            </div>
+            <span className="chart-unit tnum">
+                {isTime ? "Lower is better (ms)" : "Higher is better (relative to Vite 6 = 1.0x)"}
+            </span>
+        </div>
+
+        <div className="chart-panel">
+            <div className="chart-meta">
+                <h3 className="chart-heading">{BUNDLER_BENCH.title}</h3>
+                <span className="chart-unit tnum">Median of 5 runs after 1 warmup</span>
+            </div>
+
+            <div className="chart-rows">
+                {rows.map((row) => {
+                    const val = isTime ? row.timeMs : row.speedupVsVite
+                    const pct = Math.max(2, Math.round((val / maxVal) * 1000) / 10)
+                    const labelText = isTime
+                        ? formatMs(row.timeMs) + " ms" + (compact ? "" : (row.highlight ? " (1.0x)" : " (" + row.relativeSlower.toFixed(1) + "x)"))
+                        : row.speedupVsVite.toFixed(1) + "x" + (compact ? "" : " (" + row.buildsPerSec.toFixed(1) + "/s)")
+
+                    return <div key={row.name} className={row.highlight ? "chart-row is-highlight" : "chart-row"}>
+                        <span className="chart-lang">{row.name}</span>
+                        <div className="chart-track" aria-hidden="true">
+                            <div className="chart-fill" style={{ width: pct + "%" }} />
+                        </div>
+                        <span className="chart-val tnum">{labelText}</span>
+                    </div>
+                })}
+            </div>
+
+            <div className="chart-note">
+                <span>{BUNDLER_BENCH.methodology}</span>
+                <div>
+                    <button type="button" className="code-action-btn" onClick={() => setShowCaveats(!showCaveats)}>
+                        <i className={showCaveats ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden="true" />
+                        <span>{showCaveats ? "Hide measurement caveats" : "Measurement caveats & output size notes"}</span>
+                    </button>
+                </div>
+                {showCaveats && <div>
+                    <ul>
+                        {BUNDLER_BENCH.caveats.map((c, idx) => <li key={idx}>{c}</li>)}
+                    </ul>
+                </div>}
+            </div>
+        </div>
+    </div>
+}

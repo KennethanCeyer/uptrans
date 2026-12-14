@@ -1,0 +1,334 @@
+import { useState } from 'react'
+import { AsciiHeroCanvas } from '../components/AsciiHeroCanvas.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
+import { BundlerBenchmarkChart } from '../components/BundlerBenchmarkChart.upx'
+
+const HERO_SNIPPET = `func int.cube() -> int => this * this * this
+
+func main() {
+    print((4).cube())
+}`
+
+const QUICK_CMD = "uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public"
+
+const QUICK_EXAMPLES = [
+    {
+        id: "emit-js",
+        label: "emit-js",
+        title: "Compile .up to ES2022 + Source Map v3",
+        lang: "bash",
+        runnable: false,
+        code: `# Transpile one file with VLQ Source Map v3
+uptrans emit-js src/app.up -o dist/app.js --sourcemap
+
+# Mirror an entire directory tree for Node.js or SSR
+uptrans emit-js src -o dist --sourcemap`
+    },
+    {
+        id: "web-bundle",
+        label: "web bundle",
+        title: "Zero-Dependency Browser Bundle",
+        lang: "bash",
+        runnable: false,
+        code: `# Bundle .upx React 19 app, CSS, fonts, SVG, and node_modules
+uptrans web bundle src/main.upx -o dist \\
+  --sourcemap --minify \\
+  --html index.html \\
+  --public-dir public`
+    },
+    {
+        id: "check",
+        label: "check",
+        title: "Static Type Checking (.up.d.type + .d.ts)",
+        lang: "bash",
+        runnable: false,
+        code: `# Type-check all .up and .upx files against local and npm declarations
+uptrans check src/`
+    },
+    {
+        id: "ui-dsl",
+        label: "Receiver UI DSL",
+        title: "card.up | Escaped HTML Without JSX",
+        lang: "up",
+        runnable: true,
+        code: `import uiRoot from ui_dsl
+
+func renderCard(title: str) -> str {
+    card = uiRoot("section", "card").attr("id", "hero")
+    hdr = card.div("card-header")
+    hdr.span("title", title)
+    hdr.button("btn-primary", "Run").attr("type", "button")
+    return card.renderHtml()
+}
+
+func main() {
+    print(renderCard("uptrans ui_dsl"))
+}`
+    }
+]
+
+const CAPABILITIES = [
+    {
+        icon: "ri-code-s-slash-line",
+        title: "ES2022 Transpiler",
+        text: "Compiles .up and .upx modules to clean ES2022 JavaScript with extension methods, null-safe operators, classes, and expression queries."
+    },
+    {
+        icon: "ri-reactjs-line",
+        title: ".upx JSX & React 19",
+        text: "Decoupled JSX plugin transforms .upx components for React 19 client hydration and Node.js static SSR while keeping core .up syntax clean."
+    },
+    {
+        icon: "ri-map-pin-line",
+        title: "VLQ Source Map v3",
+        text: "Built-in Base64 VLQ encoder embeds sourcesContent so browser DevTools and Node.js stack traces point back to the original .up line."
+    },
+    {
+        icon: "ri-archive-stack-line",
+        title: "Zero-Dependency Web Bundler",
+        text: "Bundles modules, node_modules packages, CSS, fonts, and inline SVG assets natively without esbuild, Webpack, or Rollup."
+    },
+    {
+        icon: "ri-shield-check-line",
+        title: ".d.ts & .up.d.type Checker",
+        text: "Static checker loads sibling .up.d.type files and TypeScript .d.ts declarations into a neutral TypeRegistry before JS emission."
+    },
+    {
+        icon: "ri-terminal-box-line",
+        title: "Built-in uptrans lsp",
+        text: "Single binary includes a stdio JSON-RPC Language Server with sub-5ms diagnostics, hover signatures, and Ctrl+Click go-to-definition."
+    }
+]
+
+export func HomePage({ navigate, openPlaygroundWith, theme }) {
+    const [copiedCmd, setCopiedCmd] = useState(false)
+    const [activeEx, setActiveEx] = useState("emit-js")
+
+    const copyCmd = () => {
+        if typeof navigator !== "undefined" && navigator.clipboard {
+            navigator.clipboard.writeText(QUICK_CMD).catch(() => {})
+        }
+        setCopiedCmd(true)
+        setTimeout(() => setCopiedCmd(false), 1600)
+    }
+
+    const go = (e, path) => {
+        e.preventDefault()
+        navigate(path)
+    }
+
+    let currentEx = QUICK_EXAMPLES[0]
+    for (let i = 0; i < QUICK_EXAMPLES.length; i = i + 1) {
+        if QUICK_EXAMPLES[i].id === activeEx {
+            currentEx = QUICK_EXAMPLES[i]
+            break
+        }
+    }
+
+    return <div>
+        <section className="hero-wrap">
+            <AsciiHeroCanvas theme={theme} />
+            <div className="container">
+                <div className="hero-grid">
+                    <div>
+                        <p className="section-eyebrow">ES2022 Transpiler & Native Web Bundler</p>
+                        <h1 className="hero-title">Compile up to JS.<br />Bundle with zero deps.</h1>
+                        <p className="hero-desc">
+                            uptrans is an ahead-of-time ES2022 transpiler, .upx JSX compiler, VLQ Source Map v3 generator, and native web bundler for up. This website itself is compiled and bundled by uptrans without esbuild, Webpack, or Rollup.
+                        </p>
+                        <div className="btn-row">
+                            <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>
+                                <i className="ri-play-line" aria-hidden="true" />
+                                <span>Live Playground</span>
+                            </a>
+                            <a href="/install" className="btn-secondary" onClick={(e) => go(e, "/install")}>
+                                <i className="ri-download-line" aria-hidden="true" />
+                                <span>Build & Install</span>
+                            </a>
+                            <a href="/docs" className="btn-secondary" onClick={(e) => go(e, "/docs")}>
+                                <i className="ri-book-open-line" aria-hidden="true" />
+                                <span>Reference Docs</span>
+                            </a>
+                        </div>
+                        <div className="install-bar">
+                            <code className="install-cmd">{QUICK_CMD}</code>
+                            <button type="button" className="code-action-btn" onClick={copyCmd} aria-label="Copy bundle command">
+                                <i className={copiedCmd ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <CodeBlock
+                            title="main.up | Transpile & Run"
+                            lang="up"
+                            code={HERO_SNIPPET}
+                            runnable={true}
+                            onRun={openPlaygroundWith}
+                        />
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section className="container">
+            <div className="metric-strip">
+                <div className="metric-item">
+                    <span className="metric-value tnum">17.10 ms</span>
+                    <span className="metric-label">Cold 50-module web bundle</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">50.6x</span>
+                    <span className="metric-label">Faster than Webpack 5 (864.50 ms)</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">67.0x</span>
+                    <span className="metric-label">Faster than Vite 6 (1,145.54 ms)</span>
+                </div>
+                <div className="metric-item">
+                    <span className="metric-value tnum">0 JS tools</span>
+                    <span className="metric-label">No esbuild, Webpack, or Rollup</span>
+                </div>
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <p className="section-eyebrow">CLI Walkthrough</p>
+                <h2 className="section-title">From .up source to minified browser output</h2>
+                <p className="section-lead">
+                    Transpile a .up file to ES2022 with Source Map v3, bundle into a minified web artifact, and execute it on Node.js.
+                </p>
+                <div className="demo-frame">
+                    <img
+                        className="demo-img demo-img-light"
+                        src="/assets/demo_light.svg"
+                        alt="uptrans CLI transpiler and web bundler terminal session"
+                    />
+                    <img
+                        className="demo-img demo-img-dark"
+                        src="/assets/demo_dark.svg"
+                        alt="uptrans CLI transpiler and web bundler terminal session"
+                    />
+                </div>
+                <p className="demo-caption">
+                    Recorded natively with termrec. Switch theme in the header to view Light and Dark terminal palettes.
+                </p>
+            </div>
+        </section>
+
+        <section className="section section-muted">
+            <div className="container">
+                <p className="section-eyebrow">Quick Examples</p>
+                <h2 className="section-title">One binary for emit, bundle, check, and UI DSL</h2>
+                <p className="section-lead">
+                    Inspect the core CLI subcommands and pure .up Receiver UI DSL without external plugins or config files.
+                </p>
+                <div className="chart-toolbar">
+                    <div className="tab-strip" role="tablist" aria-label="Quick examples">
+                        {QUICK_EXAMPLES.map((ex) => <button
+                            key={ex.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={ex.id === activeEx}
+                            className={ex.id === activeEx ? "tab-btn is-active" : "tab-btn"}
+                            onClick={() => setActiveEx(ex.id)}
+                        >
+                            {ex.label}
+                        </button>)}
+                    </div>
+                </div>
+                <CodeBlock
+                    title={currentEx.title}
+                    lang={currentEx.lang}
+                    code={currentEx.code}
+                    runnable={currentEx.runnable}
+                    onRun={openPlaygroundWith}
+                />
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <p className="section-eyebrow">Architecture</p>
+                <h2 className="section-title">Built for predictable web compilation</h2>
+                <p className="section-lead">
+                    Every stage from lexing and .d.ts type loading to VLQ source map emission and asset hashing compiles into a single native binary via up LLVM 18.
+                </p>
+                <div className="feature-grid">
+                    {CAPABILITIES.map((c) => <div key={c.title} className="feature-item">
+                        <i className={c.icon + " feature-icon"} aria-hidden="true" />
+                        <h3 className="feature-title">{c.title}</h3>
+                        <p className="feature-text">{c.text}</p>
+                    </div>)}
+                </div>
+            </div>
+        </section>
+
+        <section className="section section-muted">
+            <div className="container">
+                <p className="section-eyebrow">Benchmarks</p>
+                <h2 className="section-title">Measured cold bundle performance</h2>
+                <p className="section-lead">
+                    50 interconnected modules with CSS, inline SVG, and Source Map v3 compared directly against Webpack 5 and Vite 6.
+                </p>
+                <BundlerBenchmarkChart compact={false} />
+                <div style={{ marginTop: "24px" }}>
+                    <a href="/benchmarks" className="btn-secondary" onClick={(e) => go(e, "/benchmarks")}>
+                        <span>Full benchmark details & reproduction</span>
+                        <i className="ri-arrow-right-line" aria-hidden="true" />
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <p className="section-eyebrow">Tooling Boundaries</p>
+                <h2 className="section-title">uptrans vs upx</h2>
+                <p className="section-lead">
+                    The web toolchain and the Bytecode VM are separate repositories with distinct responsibilities. Pick the binary that matches your execution target.
+                </p>
+                <div className="two-col-grid">
+                    <div className="compare-panel">
+                        <div className="compare-head">
+                            <h3 className="feature-title">uptrans</h3>
+                            <span className="compare-badge">JavaScript & Browser Target</span>
+                        </div>
+                        <p className="feature-text">
+                            Transpiles .up and .upx code to ES2022 JavaScript and bundles web apps for browsers, Node.js, and static SSR.
+                        </p>
+                        <ul className="compare-list">
+                            <li>CLI commands: emit-js, web bundle, check, lsp</li>
+                            <li>.upx React 19 JSX compiler and pure .up Receiver UI DSL</li>
+                            <li>VLQ Source Map v3, CSS/SVG/font pipeline, and npm linking</li>
+                            <li>Type-checking against .up.d.type and TypeScript .d.ts files</li>
+                        </ul>
+                    </div>
+
+                    <div className="compare-panel">
+                        <div className="compare-head">
+                            <h3 className="feature-title">upx</h3>
+                            <span className="compare-badge">Native Bytecode VM</span>
+                        </div>
+                        <p className="feature-text">
+                            Runs .up scripts natively on a standalone register-based Bytecode VM without emitting JavaScript or requiring Node.js.
+                        </p>
+                        <ul className="compare-list">
+                            <li>Compiles and executes .upb bytecode with fast cold startup</li>
+                            <li>Embeddable sandboxed scripting host for native applications</li>
+                            <li>Independent runtime with deterministic resource limits</li>
+                            <li>Documentation available at upx.uplang.dev</li>
+                        </ul>
+                        <div style={{ marginTop: "8px" }}>
+                            <a href="https://upx.uplang.dev" className="btn-secondary" target="_blank" rel="noopener noreferrer">
+                                <span>Visit upx.uplang.dev</span>
+                                <i className="ri-arrow-right-up-line" aria-hidden="true" />
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+}

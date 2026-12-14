@@ -1,0 +1,98 @@
+import { CodeBlock } from '../components/CodeBlock.upx'
+
+const BUILD_SOURCE_CMD = `UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \\
+  up build -O3 -o ~/.local/bin/uptrans src/main.up`
+
+const CLI_USAGE = `# Check version
+uptrans version
+
+# Transpile a file or directory to ES2022 + Source Map v3
+uptrans emit-js src/app.up -o dist/app.js --sourcemap
+uptrans emit-js src -o dist --sourcemap
+
+# Bundle a React 19 / .upx web application
+uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public
+
+# Static type-check .up/.upx with .up.d.type and .d.ts
+uptrans check src/
+
+# Launch the built-in stdio Language Server
+uptrans lsp`
+
+const TEST_SUITE_CMD = `UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \\
+  up test tests/`
+
+const VERCEL_PKG = `{
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}`
+
+const VERCEL_BUILD = `// 1. Bundle client app into dist/ with CSS, public assets, and Source Map v3
+execFileSync(bundlerBin, [
+  "web", "bundle", "src/main.upx",
+  "-o", "dist", "--minify", "--sourcemap",
+  "--html", "index.html", "--public-dir", "public"
+]);
+
+// 2. Emit Node.js ESM modules for static SSR pre-rendering
+execFileSync(bundlerBin, ["emit-js", "src", "-o", ".ssr", "--no-check"]);
+
+// 3. Import .ssr/ssr.js and render each route with react-dom/server`
+
+export func InstallPage({ navigate }) {
+    const go = (e, path) => {
+        e.preventDefault()
+        navigate(path)
+    }
+
+    return <div className="section">
+        <div className="container" style={{ maxWidth: "840px" }}>
+            <p className="section-eyebrow">Install</p>
+            <h1 className="section-title">Build & Use uptrans</h1>
+            <p className="section-lead">
+                uptrans compiles with the up LLVM 18 compiler into a single native binary containing the ES2022 transpiler, .upx JSX compiler, web bundler, static checker, and Language Server.
+            </p>
+
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>1. Build From the up Workspace</h2>
+            <p style={{ color: "var(--text-secondary)" }}>
+                Inside <code>uptrans/</code> within the <code>up</code> workspace, compile an optimized binary with <code>-O3</code>:
+            </p>
+            <CodeBlock title="shell" lang="bash" code={BUILD_SOURCE_CMD} />
+
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>2. Core CLI Commands</h2>
+            <p style={{ color: "var(--text-secondary)" }}>
+                Run transpilation, browser bundling, static type-checking, or editor LSP directly from the compiled binary.
+            </p>
+            <CodeBlock title="shell" lang="bash" code={CLI_USAGE} />
+
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>3. React 19 + Static SSR on Vercel</h2>
+            <p style={{ color: "var(--text-secondary)" }}>
+                Keep <code>package.json</code> down to <code>react</code> and <code>react-dom</code> with zero JavaScript build tool dependencies. Bundle the client with <code>uptrans web bundle</code> and pre-render routes to static HTML via <code>uptrans emit-js</code>.
+            </p>
+            <CodeBlock title="package.json" lang="json" code={VERCEL_PKG} />
+            <CodeBlock title="scripts/build.mjs" lang="js" code={VERCEL_BUILD} />
+
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>4. Run the Test Suite</h2>
+            <p style={{ color: "var(--text-secondary)" }}>
+                Verify transpiler output, source maps, JSX transforms, and bundler behavior locally:
+            </p>
+            <CodeBlock title="shell" lang="bash" code={TEST_SUITE_CMD} />
+
+            <div className="btn-row" style={{ marginTop: "32px" }}>
+                <a href="/docs/emit-js" className="btn-primary" onClick={(e) => go(e, "/docs/emit-js")}>
+                    <span>Read Reference Docs</span>
+                    <i className="ri-arrow-right-line" aria-hidden="true" />
+                </a>
+                <a href="/playground" className="btn-secondary" onClick={(e) => go(e, "/playground")}>
+                    <span>Open Transpiler Playground</span>
+                </a>
+            </div>
+        </div>
+    </div>
+}

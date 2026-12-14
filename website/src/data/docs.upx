@@ -1,0 +1,286 @@
+// Reference documentation chapters for uptrans.uplang.dev.
+
+export const DOC_CHAPTERS = [
+    {
+        slug: "emit-js",
+        group: "Compiler",
+        title: "emit-js & Source Map v3",
+        description: "Compile individual .up/.upx files or full source trees to clean ES2022 JavaScript with standard Base64 VLQ Source Map v3.",
+        sections: [
+            {
+                id: "overview",
+                heading: "Single File and Directory Emission",
+                body: "uptrans emit-js compiles .up and .upx modules directly to ES2022 JavaScript. Pass a single file to emit one module, or pass a source directory to mirror the full directory tree into an output folder for Node.js, SSR, or library publishing.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Compile one file with Source Map v3 (.js + .js.map)
+uptrans emit-js src/app.up -o dist/app.js --sourcemap
+
+# Compile an entire directory tree (preserves subpaths)
+uptrans emit-js src -o .ssr --no-check
+
+# Emit a standalone .mjs module without a source map
+uptrans emit-js main.up -o main.mjs --no-sourcemap
+node main.mjs`
+            },
+            {
+                id: "cli-flags",
+                heading: "emit-js Flags",
+                body: "Source maps and strict static type checks are enabled by default. Use --no-sourcemap or --no-check when emitting quick scripts or untyped SSR glue.",
+                table: {
+                    headers: ["Flag", "Default", "Behavior"],
+                    rows: [
+                        ["-o <out.js|dir>", "<in>.js or dist", "Output JavaScript file or target directory."],
+                        ["--sourcemap", "enabled", "Write a companion .map file and sourceMappingURL comment."],
+                        ["--no-sourcemap", "disabled", "Skip VLQ Source Map v3 generation."],
+                        ["--no-check", "disabled", "Skip strict static type-checking before JS emission."]
+                    ]
+                }
+            },
+            {
+                id: "vlq-sourcemap",
+                heading: "VLQ Source Map v3",
+                body: "src/sourcemap.up encodes 0-based (genLine, genCol) to (srcIdx, srcLine, srcCol) mappings with standard Base64 VLQ and embeds sourcesContent. Browser DevTools and Node.js stack traces resolve errors directly back to the original .up or .upx line.",
+                codeTitle: "example.up",
+                codeLang: "up",
+                runnable: true,
+                code: `func int.cube() -> int => this * this * this
+
+func main() {
+    print((4).cube())
+}`
+            }
+        ]
+    },
+    {
+        slug: "upx-jsx",
+        group: "Compiler",
+        title: ".upx JSX & React 19",
+        description: "Write typed React 19 components in .upx using uptrans's decoupled JSX plugin while keeping core .up syntax untouched.",
+        sections: [
+            {
+                id: "jsx-plugin",
+                heading: "Decoupled JSX Plugin",
+                body: "JSX parsing and transform logic lives in plugins/jsx/jsx_plugin.up. Files ending in .upx, .usx, .tsx, or .jsx opt into JSX element parsing, intrinsic lowercase tag detection, fragment support, and React automatic runtime emission, while plain .up files stay pure up syntax.",
+                codeTitle: "Counter.upx",
+                codeLang: "up",
+                code: `import { useState } from 'react'
+
+export func Counter({ initial }) {
+    const [count, setCount] = useState(initial || 0)
+
+    return <div className="counter">
+        <button type="button" onClick={() => setCount(count + 1)}>
+            Count: {count}
+        </button>
+    </div>
+}`
+            },
+            {
+                id: "react-19-ssr",
+                heading: "React 19 Hydration and SSR",
+                body: "Pair uptrans web bundle for the client entry with uptrans emit-js for Node.js server rendering. Calling renderToString from react-dom/server on emitted .ssr/ modules pre-renders every route to static HTML, which hydrateRoot attaches to in the browser.",
+                codeTitle: "src/main.upx",
+                codeLang: "up",
+                code: `import './styles/global.css'
+import { createRoot, hydrateRoot } from 'react-dom/client'
+import { App } from './App.upx'
+
+const root = document.getElementById("root")
+if root != null {
+    if root.hasChildNodes() && root.innerHTML.indexOf("SSR_OUTLET") < 0 {
+        hydrateRoot(root, <App />)
+    } else {
+        createRoot(root).render(<App />)
+    }
+}`
+            },
+            {
+                id: "jsx-conventions",
+                heading: ".upx Authoring Rules",
+                body: "Follow these conventions when writing .upx components to ensure clean parsing and deterministic SSR hydration.",
+                table: {
+                    headers: ["Pattern", "Recommended in .upx", "Reason"],
+                    rows: [
+                        ["Special text chars", "Plain & or JS expressions {\"<in.up>\"}", "Avoid raw HTML entities like &amp; in JSX text nodes."],
+                        ["Regular expressions", "new RegExp(\"pattern\", \"g\")", "Avoid ambiguity between /regex/ literals and JSX closing tags."],
+                        ["Global CSS imports", "Import CSS once in src/main.upx", "Keeps SSR Node.js imports free of CSS loaders."],
+                        ["Initial state timing", "Compute performance.now() on events only", "Prevents React hydration mismatches (#418) between SSR and client."]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "web-bundle",
+        group: "Bundler",
+        title: "web bundle & Assets",
+        description: "Bundle browser applications including node_modules, CSS, SVG, fonts, HTML templates, and public assets without esbuild, Webpack, or Rollup.",
+        sections: [
+            {
+                id: "pipeline",
+                heading: "Native Bundling Pipeline",
+                body: "uptrans web bundle parses the module graph from an entry .up or .upx file, performs topological sorting with scope isolation, links external CJS/ESM packages from node_modules via src/npm_linker.up, processes CSS and assets via plugins/web_assets/asset_pipeline.up, and emits a minified bundle with end-to-end Source Map v3.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `uptrans web bundle src/main.upx \\
+  -o dist \\
+  --minify \\
+  --sourcemap \\
+  --html index.html \\
+  --public-dir public`
+            },
+            {
+                id: "bundle-flags",
+                heading: "web bundle Flags",
+                body: "Every production build option is exposed directly on the CLI with no bundler configuration file required.",
+                table: {
+                    headers: ["Flag", "Default", "Behavior"],
+                    rows: [
+                        ["-o <out>", "dist", "Output directory or bundle .js file path."],
+                        ["--sourcemap / --no-sourcemap", "enabled", "Emit merged VLQ Source Map v3 mapping back to .up/.upx."],
+                        ["--minify", "disabled", "Minify emitted JavaScript, CSS, and inline SVG."],
+                        ["--compress", "disabled", "Emit pre-compressed .gz artifacts alongside bundles."],
+                        ["--inline-limit <bytes>", "4096", "Inline assets at or below this size as base64 data URIs."],
+                        ["--html <file>", "none", "Inject bundled script/CSS tags into an HTML template."],
+                        ["--public-dir <dir>", "none", "Copy static files (robots.txt, favicon, SVGs) into output."],
+                        ["--no-check", "disabled", "Bypass strict static type-checking during bundling."]
+                    ]
+                }
+            },
+            {
+                id: "assets",
+                heading: "CSS, Fonts, and SVG Handling",
+                body: "plugins/web_assets/asset_pipeline.up rewrites relative url(...) references inside CSS, strips comments and redundant whitespace when --minify is set, and hashes larger binary assets (.woff2, .png, .webp, .svg) into the output directory while base64-inlining small assets below --inline-limit.",
+                codeTitle: "style.css",
+                codeLang: "css",
+                code: `/* Relative url() references are resolved and inlined or hashed automatically */
+.badge {
+  background: url('./icon.svg');
+  color: #101216;
+  padding: 8px;
+}`
+            }
+        ]
+    },
+    {
+        slug: "ui-dsl",
+        group: "Bundler",
+        title: "Receiver UI DSL (ui_dsl)",
+        description: "Build escaped HTML trees in pure .up using receiver methods without JSX or XML syntax.",
+        sections: [
+            {
+                id: "pure-up-ui",
+                heading: "Declarative HTML Without JSX",
+                body: "src/ui_dsl.up provides a zero-dependency receiver-based UI DSL built on standard up receiver methods. Because it relies solely on .up syntax, the same UI helpers compile to native LLVM binaries and ES2022 JavaScript.",
+                codeTitle: "card.up",
+                codeLang: "up",
+                runnable: true,
+                code: `import uiRoot from ui_dsl
+
+func renderCard(title: str) -> str {
+    card = uiRoot("section", "card").attr("id", "hero")
+    hdr = card.div("card-header")
+    hdr.span("title", title)
+    hdr.button("btn-primary", "Run").attr("type", "button")
+    return card.renderHtml()
+}
+
+func main() {
+    print(renderCard("uptrans ui_dsl"))
+}`
+            },
+            {
+                id: "api-reference",
+                heading: "UiElement Receiver API",
+                body: "Every text node, className, and attribute value is escaped via uiEscapeHtml (&, <, >, \") before serialization to prevent markup injection.",
+                table: {
+                    headers: ["Function / Method", "Returns", "Description"],
+                    rows: [
+                        ["uiRoot(tag, cls)", "UiElement", "Create a root HTML element with tag name and optional class."],
+                        ["el.attr(k, v)", "UiElement", "Set an escaped attribute and return the receiver for chaining."],
+                        ["el.child(node)", "UiElement", "Append an existing UiElement child and return the receiver."],
+                        ["el.div(cls)", "UiElement", "Append a child <div> and return the newly created child."],
+                        ["el.span(cls, text)", "UiElement", "Append a child <span> with escaped text content."],
+                        ["el.button(cls, label)", "UiElement", "Append a child <button> with escaped label text."],
+                        ["el.text(val)", "UiElement", "Append a raw escaped text node (#text)."],
+                        ["el.renderHtml()", "str", "Serialize the element tree to escaped HTML."]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "type-check",
+        group: "Tooling",
+        title: "Static Checking & .d.ts Interop",
+        description: "Type-check .up and .upx projects against local .up.d.type files and npm TypeScript .d.ts declarations.",
+        sections: [
+            {
+                id: "check-command",
+                heading: "Running uptrans check",
+                body: "uptrans check parses single files or walks a directory tree (skipping node_modules), resolves every import against the project root, loads sibling declarations, and runs the static type-checker before any JavaScript is emitted.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Check a single module
+uptrans check src/App.upx
+
+# Recursively check all .up and .upx files in src/
+uptrans check src/`
+            },
+            {
+                id: "resolution-order",
+                heading: "Declaration Resolution Order",
+                body: "plugins/js_interop/js_interop.up resolves relative imports across .up, .upx, .ts, .tsx, .js, .mjs, and .cjs modules. For JavaScript modules and npm packages, plugins/dts/dts_provider.up parses TypeScript .d.ts declarations into a neutral TypeRegistry so TypeScript version changes remain isolated from the core compiler.",
+                table: {
+                    headers: ["Priority", "Declaration File", "Use Case"],
+                    rows: [
+                        ["1", "<module>.up.d.type", "Native up declaration companion next to a .js module."],
+                        ["2", "<module>.us.d.type", "Legacy UpScript declaration companion."],
+                        ["3", "<module>.d.ts", "Sibling TypeScript declaration file."],
+                        ["4", "node_modules/<pkg>/*.d.ts", "Package types and @types/* declarations resolved from project root."]
+                    ]
+                }
+            }
+        ]
+    },
+    {
+        slug: "lsp",
+        group: "Tooling",
+        title: "Built-in uptrans lsp",
+        description: "Zero-config JSON-RPC Language Server over stdio with sub-5ms diagnostics, hover docs, and Ctrl+Click navigation.",
+        sections: [
+            {
+                id: "stdio-server",
+                heading: "Starting the Language Server",
+                body: "uptrans lsp implements a stdio JSON-RPC server in src/uptrans_lsp.up, sharing protocol helpers and built-in documentation lookup with the up compiler. It parses open .up and .upx documents on change and caches npm TypeRegistry entries for sub-5ms responses.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Launched automatically by editors over stdio
+uptrans lsp`
+            },
+            {
+                id: "capabilities",
+                heading: "Editor Capabilities",
+                body: "Works with the bundled VS Code extension or any editor client configured to launch uptrans lsp for .up and .upx files.",
+                table: {
+                    headers: ["Feature", "Supported Targets", "Notes"],
+                    rows: [
+                        ["Live Diagnostics", "Syntax + static type errors", "Uses shared diagFormatLspItem ranges."],
+                        ["Hover Documentation", "Locals, imports, built-ins, JSX tags", "Displays inferred signatures and source paths."],
+                        ["Go to Definition", "Local .up/.upx & npm .d.ts", "Jumps to exact declaration line across modules and packages."]
+                    ]
+                }
+            }
+        ]
+    }
+]
+
+export func findDocChapter(slug) {
+    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
+        if DOC_CHAPTERS[i].slug === slug {
+            return DOC_CHAPTERS[i]
+        }
+    }
+    return DOC_CHAPTERS[0]
+}

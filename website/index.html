@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>uptrans | ES2022 Transpiler and Native Web Bundler for up</title>
+  <meta name="description" content="ES2022 transpiler, .upx JSX compiler, VLQ Source Map v3 generator, and zero-dependency native web bundler for up." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="canonical" href="https://uptrans.uplang.dev/" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="uptrans" />
+  <meta property="og:title" content="uptrans | ES2022 Transpiler and Native Web Bundler for up" />
+  <meta property="og:description" content="Compile up and .upx React applications to ES2022 with Source Map v3 and bundle assets without esbuild, Webpack, or Rollup." />
+  <meta property="og:url" content="https://uptrans.uplang.dev/" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="uptrans | ES2022 Transpiler and Native Web Bundler for up" />
+  <meta name="twitter:description" content="ES2022 transpiler, .upx JSX compiler, VLQ Source Map v3 generator, and zero-dependency native web bundler for up." />
+  <!--SEO_EXTRA-->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Roboto+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/remixicon@4.6.0/fonts/remixicon.css" rel="stylesheet" />
+  <script>
+    (function(){
+      try {
+        var saved = localStorage.getItem("up-theme");
+        var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var theme = (saved === "light" || saved === "dark") ? saved : (dark ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"><!--SSR_OUTLET--></div>
+</body>
+</html>

@@ -1,0 +1,57 @@
+const ECOSYSTEM_SITES = [
+    { label: "uplang.dev", url: "https://uplang.dev", current: false },
+    { label: "upx.uplang.dev", url: "https://upx.uplang.dev", current: false },
+    { label: "uptrans.uplang.dev", url: "https://uptrans.uplang.dev", current: true },
+    { label: "upkg.uplang.dev", url: "https://upkg.uplang.dev", current: false },
+    { label: "uplift.uplang.dev", url: "https://uplift.uplang.dev", current: false },
+    { label: "upkit.uplang.dev", url: "https://upkit.uplang.dev", current: false },
+    { label: "upterm.uplang.dev", url: "https://upterm.uplang.dev", current: false },
+    { label: "upped.uplang.dev", url: "https://upped.uplang.dev", current: false },
+    { label: "upcom.uplang.dev", url: "https://upcom.uplang.dev", current: false },
+    { label: "termrec.uplang.dev", url: "https://termrec.uplang.dev", current: false },
+    { label: "coffee-bun.uplang.dev", url: "https://coffee-bun.uplang.dev", current: false }
+]
+
+export func Footer({ navigate }) {
+    const go = (e, path) => {
+        e.preventDefault()
+        navigate(path)
+    }
+
+    return <footer className="site-footer">
+        <div className="footer-inner">
+            <div className="footer-top">
+                <div>
+                    <strong>uptrans</strong> | Apache-2.0. Compiled and bundled with uptrans web bundle.
+                </div>
+                <div className="footer-links">
+                    <a href="/install" onClick={(e) => go(e, "/install")}>Install</a>
+                    <a href="/docs" onClick={(e) => go(e, "/docs")}>Docs</a>
+                    <a href="/benchmarks" onClick={(e) => go(e, "/benchmarks")}>Benchmarks</a>
+                    <a href="/playground" onClick={(e) => go(e, "/playground")}>Playground</a>
+                    <a href="https://github.com/KennethanCeyer/uptrans" target="_blank" rel="noopener noreferrer">GitHub</a>
+                </div>
+            </div>
+            <div className="footer-eco">
+                <span className="footer-eco-label">up Ecosystem</span>
+                <div className="footer-eco-links">
+                    {ECOSYSTEM_SITES.map((site) => site.current ? <a
+                        key={site.label}
+                        href="/"
+                        className="is-current"
+                        onClick={(e) => go(e, "/")}
+                    >
+                        {site.label}
+                    </a> : <a
+                        key={site.label}
+                        href={site.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        {site.label}
+                    </a>)}
+                </div>
+            </div>
+        </div>
+    </footer>
+}

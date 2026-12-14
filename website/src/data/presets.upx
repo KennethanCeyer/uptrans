@@ -1,0 +1,85 @@
+// Presets for the client-side uptrans ES2022 transpiler playground.
+
+export const PLAYGROUND_PRESETS = [
+    {
+        id: "extensions",
+        label: "Extension Methods",
+        code: `func int.cube() -> int => this * this * this
+func int.clamp(lo: int, hi: int) -> int => min(max(this, lo), hi)
+func str.tag(name: str) -> str => \`<{name}>{this}</{name}>\`
+
+func main() {
+    print("4 cubed =", (4).cube())
+    print("clamped =", (140).clamp(0, 100))
+    print("wrapped =", "uptrans".tag("code"))
+}`
+    },
+    {
+        id: "nullsafe",
+        label: "Null-Safe ?. & Elvis ?:",
+        code: `class BundleConfig {
+    entry: str
+    outDir: str
+
+    func init(entry: str, outDir: str) {
+        this.entry = entry
+        this.outDir = outDir
+    }
+
+    func summary() -> str => \`{this.entry} -> {this.outDir}\`
+}
+
+func resolveSummary(cfg: BundleConfig?) -> str {
+    return cfg?.summary() ?: "default: src/main.upx -> dist"
+}
+
+func main() {
+    active = BundleConfig("src/app.upx", "dist/client")
+    missing = nil
+
+    print("active :", resolveSummary(active))
+    print("missing:", resolveSummary(missing))
+}`
+    },
+    {
+        id: "pipelines",
+        label: "Functional Pipelines",
+        code: `func main() {
+    modules = [
+        { name: "main.upx", ms: 4.2, cached: false },
+        { name: "header.upx", ms: 1.8, cached: true },
+        { name: "chart.upx", ms: 3.1, cached: false },
+        { name: "docs.upx", ms: 5.4, cached: false },
+        { name: "footer.upx", ms: 0.9, cached: true }
+    ]
+
+    cold = from m in modules where !m.cached orderby m.ms desc select \`{m.name} ({m.ms} ms)\`
+    total = modules.map((m) => m.ms).reduce(0, (acc, v) => acc + v)
+
+    print("Cold modules:")
+    for item in cold {
+        print(" -", item)
+    }
+    print("Total parse+emit ms:", total.toFixed(1))
+}`
+    },
+    {
+        id: "ui-dsl",
+        label: "Receiver UI DSL",
+        code: `import uiRoot from ui_dsl
+
+func renderCard(title: str, subtitle: str) -> str {
+    card = uiRoot("section", "card").attr("id", "hero")
+    hdr = card.div("card-header")
+    hdr.span("title", title)
+    hdr.span("subtitle", subtitle)
+    hdr.button("btn-primary", "Run").attr("type", "button")
+    return card.renderHtml()
+}
+
+func main() {
+    html = renderCard("uptrans <0.1>", "Pure .up HTML rendering without JSX")
+    print(html)
+}`
+    }
+]

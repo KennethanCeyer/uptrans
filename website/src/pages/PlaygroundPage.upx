@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react'
+import { PLAYGROUND_PRESETS } from '../data/presets.upx'
+import { runUpInBrowser } from '../lib/upRunner.upx'
+
+export func PlaygroundPage({ initialCode }) {
+    const startCode = initialCode || PLAYGROUND_PRESETS[0].code
+    const [presetId, setPresetId] = useState(initialCode ? "custom" : PLAYGROUND_PRESETS[0].id)
+    const [code, setCode] = useState(startCode)
+    const [outTab, setOutTab] = useState("js")
+    const [copiedJs, setCopiedJs] = useState(false)
+    // Deterministic initial evaluation so SSR HTML and client hydration match identically
+    const [result, setResult] = useState(() => runUpInBrowser(startCode, true))
+
+    useEffect(() => {
+        if initialCode {
+            setPresetId("custom")
+            setCode(initialCode)
+            setResult(runUpInBrowser(initialCode, false))
+        }
+    }, [initialCode])
+
+    const handleRun = () => {
+        setResult(runUpInBrowser(code, false))
+    }
+
+    const selectPreset = (preset) => {
+        setPresetId(preset.id)
+        setCode(preset.code)
+        setResult(runUpInBrowser(preset.code, false))
+    }
+
+    const copyEmittedJs = () => {
+        if typeof navigator !== "undefined" && navigator.clipboard {
+            navigator.clipboard.writeText(result.js).catch(() => {})
+        }
+        setCopiedJs(true)
+        setTimeout(() => setCopiedJs(false), 1600)
+    }
+
+    const onKeyDown = (e) => {
+        if (e.ctrlKey || e.metaKey) && e.key === "Enter" {
+            e.preventDefault()
+            handleRun()
+        }
+    }
+
+    const statusLabel = result.elapsedMs === null
+        ? (result.ok ? "ready" : "error")
+        : (result.ok ? "ok " + result.elapsedMs + " ms" : "error " + result.elapsedMs + " ms")
+
+    return <div className="section-tight">
+        <div className="container">
+            <p className="section-eyebrow">Client-Side ES2022 Transpiler</p>
+            <h1 className="section-title">Live Transpiler Playground</h1>
+            <p className="section-lead" style={{ marginBottom: "20px" }}>
+                Edit .up code on the left to inspect emitted ES2022 JavaScript and live execution output directly in your browser. Press Ctrl+Enter to transpile and run.
+            </p>
+
+            <div className="pg-presets" role="group" aria-label="Transpiler presets">
+                {PLAYGROUND_PRESETS.map((p) => <button
+                    key={p.id}
+                    type="button"
+                    className={presetId === p.id ? "preset-pill is-active" : "preset-pill"}
+                    onClick={() => selectPreset(p)}
+                >
+                    {p.label}
+                </button>)}
+            </div>
+
+            <div className="pg-shell">
+                <div className="pg-pane">
+                    <div className="pg-bar">
+                        <span className="code-title">
+                            <i className="ri-file-code-line" aria-hidden="true" />
+                            <span>main.up</span>
+                        </span>
+                        <div className="code-actions">
+                            <button type="button" className="btn-primary" style={{ minHeight: "32px", padding: "0 12px", fontSize: "13px" }} onClick={handleRun}>
+                                <i className="ri-play-fill" aria-hidden="true" />
+                                <span>Transpile & Run</span>
+                            </button>
+                        </div>
+                    </div>
+                    <textarea
+                        className="pg-editor"
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                        onKeyDown={onKeyDown}
+                        spellCheck={false}
+                        aria-label="up source editor"
+                    />
+                </div>
+
+                <div className="pg-pane">
+                    <div className="pg-bar">
+                        <div className="tab-strip" style={{ padding: "2px" }}>
+                            <button
+                                type="button"
+                                className={outTab === "js" ? "tab-btn is-active" : "tab-btn"}
+                                style={{ minHeight: "28px", padding: "4px 10px", fontSize: "12px" }}
+                                onClick={() => setOutTab("js")}
+                            >
+                                Emitted ES2022 JS
+                            </button>
+                            <button
+                                type="button"
+                                className={outTab === "stdout" ? "tab-btn is-active" : "tab-btn"}
+                                style={{ minHeight: "28px", padding: "4px 10px", fontSize: "12px" }}
+                                onClick={() => setOutTab("stdout")}
+                            >
+                                Live Output
+                            </button>
+                        </div>
+                        <div className="code-actions">
+                            {outTab === "js" && <button type="button" className="code-action-btn" onClick={copyEmittedJs} aria-label="Copy emitted JavaScript">
+                                <i className={copiedJs ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                <span>{copiedJs ? "Copied" : "Copy"}</span>
+                            </button>}
+                            <span className="chart-unit tnum">{statusLabel}</span>
+                        </div>
+                    </div>
+                    {outTab === "js" ? <pre className="pg-output">{result.js}</pre> : <pre className="pg-output">
+                        {result.output}
+                        {!result.ok && <div className="pg-error">{result.output ? "\n" : ""}Error: {result.error}</div>}
+                    </pre>}
+                </div>
+            </div>
+        </div>
+    </div>
+}

@@ -1,0 +1,70 @@
+import { BundlerBenchmarkChart } from '../components/BundlerBenchmarkChart.upx'
+import { CodeBlock } from '../components/CodeBlock.upx'
+import { BUNDLER_BENCH } from '../data/benchmarks.upx'
+
+func formatMs(val) {
+    if val >= 1000 {
+        const s = val.toFixed(2)
+        const parts = s.split(".")
+        return parts[0].replace(new RegExp("\\B(?=(\\d{3})+(?!\\d))", "g"), ",") + "." + parts[1]
+    }
+    return val.toFixed(2)
+}
+
+func formatBytes(val) {
+    return String(val).replace(new RegExp("\\B(?=(\\d{3})+(?!\\d))", "g"), ",") + " B"
+}
+
+export func BenchmarksPage() {
+    return <div className="section">
+        <div className="container">
+            <p className="section-eyebrow">Performance</p>
+            <h1 className="section-title">Web Bundler Benchmarks</h1>
+            <p className="section-lead">
+                Measured cold bundle time on 50 interconnected modules with CSS, inline SVG assets, and Source Map v3. Switch between cold latency and relative throughput speedup.
+            </p>
+
+            <BundlerBenchmarkChart compact={false} />
+
+            <div style={{ marginTop: "48px", overflowX: "auto" }}>
+                <h2 className="section-title" style={{ fontSize: "22px" }}>Raw Measurements</h2>
+                <table className="docs-table tnum">
+                    <thead>
+                        <tr>
+                            <th>Bundler</th>
+                            <th>Cold Time (ms)</th>
+                            <th>Relative Speed</th>
+                            <th>Throughput</th>
+                            <th>Bundle Size</th>
+                            <th>Verified Stdout</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {BUNDLER_BENCH.rows.map((row) => <tr key={row.name}>
+                            <td><code>{row.name}</code></td>
+                            <td>{formatMs(row.timeMs)} ms</td>
+                            <td>{row.highlight ? "1.0x (baseline)" : row.relativeSlower.toFixed(1) + "x slower"}</td>
+                            <td>{row.buildsPerSec.toFixed(1)} builds/s</td>
+                            <td>{formatBytes(row.bundleBytes)}</td>
+                            <td><code>{row.stdout}</code></td>
+                        </tr>)}
+                    </tbody>
+                </table>
+            </div>
+
+            <div style={{ marginTop: "48px" }}>
+                <h2 className="section-title" style={{ fontSize: "22px" }}>Reproduce Locally</h2>
+                <p className="section-lead" style={{ marginBottom: "16px" }}>
+                    The full benchmark harness and raw results JSON live under <code>benchmarks/</code> in the repository. It generates identical 50-module graphs in a temporary directory, runs each bundler with 1 warmup and 5 timed runs, and verifies identical stdout under Node.js.
+                </p>
+                <CodeBlock
+                    title="shell"
+                    lang="bash"
+                    code={`git clone https://github.com/KennethanCeyer/uptrans.git
+cd uptrans
+python3 benchmarks/run.py && python3 benchmarks/render_charts.py`}
+                />
+            </div>
+        </div>
+    </div>
+}
