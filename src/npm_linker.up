@@ -632,16 +632,31 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
             relSrc = "../../" + mp.readN(len(projectRoot) + 1, len(mp) - len(projectRoot) - 1).toStr()
         }
         srcIdx = sm.addSource(relSrc, g.modOrigSrc[mid])
-        sb.append("  Object.defineProperty(exports, '__esModule', { value: true });\n")
+        sb.append("Object.defineProperty(exports, '__esModule', { value: true });\n")
         genLine += 1
         dm = g.modDeps[mid]
         rewritten = npmRewriteDynamicImports(g.modJs[mid], dm)
         lines = rewritten.split("\n")
         modExports = list<str>()
         impCounter = 0
+        inTpl = false
         for li in range(len(lines)) {
             ln = lines[li]
             tln = ln.trim()
+            if inTpl {
+                sb.append(ln + "\n")
+                genLine += 1
+                # Track unescaped backticks to detect template literal close
+                ti = 0
+                tn = len(ln)
+                while ti < tn {
+                    tb = ln.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
+                continue
+            }
             if tln.startsWith("import \"") || tln.startsWith("import '") {
                 continue
             }
@@ -738,8 +753,8 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 afterFn = rest.readN(9, len(rest) - 9).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
                 continue
@@ -749,8 +764,8 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 afterFn = rest.readN(15, len(rest) - 15).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
                 continue
@@ -761,8 +776,8 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 sp = afterCls.indexOf(" ")
                 cn = afterCls
                 if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(cn)
                 continue
@@ -773,24 +788,51 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 declPart = rest.readN(0, eq).toStr().trim()
                 sp = declPart.indexOf(" ")
                 vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(vn)
+                # Update template literal state if this declaration opens a multi-line template literal
+                ti = 0
+                tn = len(rest)
+                inSq = false
+                inDq = false
+                while ti < tn {
+                    tb = rest.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
                 continue
             }
             if tln.startsWith("export default ") {
                 rest = tln.readN(15, len(tln) - 15).toStr()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  exports.default = " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append("exports.default = " + rest + "\n")
                 genLine += 1
                 continue
             }
             if tln != "" {
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
             }
-            sb.append("  " + ln + "\n")
+            sb.append(ln + "\n")
             genLine += 1
+            # Update template literal state across regular lines
+            ti = 0
+            tn = len(ln)
+            inSq = false
+            inDq = false
+            while ti < tn {
+                tb = ln.byteAt(ti)
+                if tb == 92 { ti += 2; continue }
+                if !inTpl && !inSq && !inDq && tb == 47 && ti + 1 < tn && ln.byteAt(ti + 1) == 47 { break }
+                if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                ti += 1
+            }
         }
         for ei in range(len(modExports)) {
             me = modExports[ei]
