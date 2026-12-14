@@ -844,6 +844,18 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 sm.addMapping(genLine, 0, srcIdx, li, 0)
                 sb.append("exports.default = " + rest + "\n")
                 genLine += 1
+                ti = 0
+                tn = len(rest)
+                inSq = false
+                inDq = false
+                while ti < tn {
+                    tb = rest.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
                 continue
             }
             if tln != "" {
@@ -920,19 +932,44 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
     }
 
     # Rewrite HTML template to reference content-hashed JS & CSS assets!
+    # Preserve inline <script> blocks (e.g. anti-FOUC theme scripts); only replace an external entry <script ... src="...">.
     if htmlTemplate != "" && file.exists(htmlTemplate) {
         html = file.readAll(htmlTemplate)
         cssTag = ""
         if cssBase != "" {
-            cssTag = "\n    <link rel=\"stylesheet\" crossorigin href=\"/assets/" + cssBase + "\">"
+            cssTag = "\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/" + cssBase + "\" />"
         }
-        scriptStart = html.indexOf("<script")
-        if scriptStart >= 0 {
-            scriptEnd = html.indexOf("</script>", scriptStart)
-            if scriptEnd > scriptStart {
+        bundleTags = "<script type=\"module\" crossorigin src=\"/assets/" + jsBase + "\"></script>" + cssTag
+        replaced = false
+        scanPos = 0
+        while scanPos < len(html) {
+            tail = html.readN(scanPos, len(html) - scanPos).toStr()
+            relStart = tail.indexOf("<script")
+            if relStart < 0 { break }
+            scriptStart = scanPos + relStart
+            afterOpen = html.readN(scriptStart, len(html) - scriptStart).toStr()
+            relClose = afterOpen.indexOf(">")
+            relEnd = afterOpen.indexOf("</script>")
+            if relClose < 0 || relEnd < 0 { break }
+            openTag = afterOpen.readN(0, relClose + 1).toStr()
+            scriptEnd = scriptStart + relEnd
+            if openTag.contains("src=") {
                 before = html.readN(0, scriptStart).toStr()
                 after = html.readN(scriptEnd + 9, len(html) - scriptEnd - 9).toStr()
-                html = before + "<script type=\"module\" crossorigin src=\"/assets/" + jsBase + "\"></script>" + cssTag + after
+                html = before + bundleTags + after
+                replaced = true
+                break
+            }
+            scanPos = scriptEnd + 9
+        }
+        if !replaced {
+            headClose = html.indexOf("</head>")
+            if headClose >= 0 {
+                before = html.readN(0, headClose).toStr()
+                after = html.readN(headClose, len(html) - headClose).toStr()
+                html = before + "  " + bundleTags + "\n" + after
+            } else {
+                html = html + "\n" + bundleTags + "\n"
             }
         }
         file.writeAll(outDir + "/index.html", html)

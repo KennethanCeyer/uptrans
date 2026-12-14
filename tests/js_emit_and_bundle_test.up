@@ -7,6 +7,7 @@ import usEmitJs from js_emit
 import jsxParse from jsx_plugin
 import assetMimeType, assetMinifyCss, assetMinifySvg, assetProcessFile, assetProcessCss, assetBaseName, assetStripQuery, assetQuerySuffix from asset_pipeline
 import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot from bundler
+import npmLinkWebApp from npm_linker
 import TypeRegistry from upx_d_type
 
 test "SourceMapBuilder encodes standard VLQ Base64 and generates valid Source Map v3" {
@@ -156,4 +157,52 @@ if process.env.TRIGGER_ERR == "1" {
     errOut = process.capture("TRIGGER_ERR=1 node --enable-source-maps '" + br.outJsPath + "' 2>&1 || true")
     assertTrue(errOut.contains("upscript_boom"))
     assertTrue(errOut.contains("math.us"))
+}
+
+test "js_emit lowers weak()/.lock() to ES2021 WeakRef and listFill() to Array.fill" {
+    src = """func main() {
+    obj = { name: "upx" }
+    w = weak(obj)
+    got = w.lock()
+    arr = listFill(4, 7)
+    print(got.name + ":" + str(arr[0] + arr[3]))
+}
+main()
+"""
+    p = usParseSource(src, "weak_fill.up")
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "weak_fill.up", "weak_fill.mjs")
+    assertTrue(em.js.contains("new WeakRef("))
+    assertTrue(em.js.contains(".deref()"))
+    assertTrue(em.js.contains("new Array("))
+    tmp = "/tmp/uptrans_weak_fill.mjs"
+    file.writeAll(tmp, em.js)
+    out = process.capture("node '" + tmp + "'").trim()
+    assertEq(out, "upx:14")
+}
+
+test "bundleWeb preserves inline head scripts and exact multiline template indentation" {
+    base = "/tmp/uptrans_inline_html_test"
+    _ = process.exec("rm -rf '" + base + "' && mkdir -p '" + base + "/src' '" + base + "/dist'")
+    file.writeAll(base + "/index.html", """<!doctype html>
+<html>
+<head>
+  <script>document.documentElement.setAttribute("data-theme", "dark");</script>
+</head>
+<body><div id="root"></div></body>
+</html>""")
+    file.writeAll(base + "/src/main.upx", """const SNIP = `line1
+line2
+    line3`
+console.log(SNIP)
+""")
+    reg = TypeRegistry()
+    res = npmLinkWebApp(base + "/src/main.upx", base + "/dist", base, false, false, false, 4096, base + "/index.html", "", false, reg)
+    assertTrue(res.ok)
+    outHtml = file.readAll(base + "/dist/index.html")
+    assertTrue(outHtml.contains("setAttribute(\"data-theme\", \"dark\")"))
+    assertTrue(outHtml.contains("type=\"module\""))
+    outJs = file.readAll(res.outJsPath)
+    assertTrue(outJs.contains("line1\nline2\n    line3"))
+    _ = process.exec("rm -rf '" + base + "'")
 }

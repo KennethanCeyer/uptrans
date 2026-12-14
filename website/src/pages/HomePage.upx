@@ -84,27 +84,35 @@ const ADVANTAGES = [
 const FAQ_ITEMS = [
     {
         id: "uptrans-vs-upx",
-        title: "How is uptrans different from upx?",
-        body: "uptrans compiles .up and .upx source files to ES2022 JavaScript and bundles web apps for browsers and Node.js SSR. upx (upx.uplang.dev) is the native Bytecode VM and capability-sandboxed interpreter."
+        title: "How is `uptrans` different from `upx`?",
+        body: "`uptrans` compiles `.up` and `.upx` source files to ES2022 JavaScript and bundles web apps for browsers and Node.js SSR. [upx](https://upx.uplang.dev) is the native x86-64 JIT, Bytecode VM, and capability-sandboxed scripting engine.",
+        docHref: "/docs/emit-js",
+        docLabel: "Show more in Emit JS"
     },
     {
         id: "uptrans-npm",
-        title: "Can uptrans bundle React 19 and standard npm packages?",
-        body: "Yes. uptrans resolves package exports from node_modules directly, links ESM/CJS dependencies cleanly, and supports React 19 static SSR plus client hydration."
+        title: "Can `uptrans` bundle React 19 and standard `npm` packages?",
+        body: "Yes. `uptrans` resolves package `exports` maps from `node_modules` directly, links ESM/CJS dependencies cleanly, and supports React 19 static SSR plus client hydration.",
+        docHref: "/docs/web-bundle",
+        docLabel: "Show more in Web Bundler"
     },
     {
         id: "uptrans-sourcemaps",
         title: "Are Source Maps supported in browser DevTools and Node.js?",
-        body: "Pass --sourcemap to emit standards-compliant VLQ Source Map v3 files with inline sourcesContent so stack traces point back to the exact .up or .upx line."
+        body: "Pass `--sourcemap` to emit standards-compliant VLQ Source Map v3 files with inline `sourcesContent` so stack traces point back to the exact `.up` or `.upx` line.",
+        docHref: "/docs/emit-js",
+        docLabel: "Show more in Source Maps"
     },
     {
         id: "uptrans-dogfood",
-        title: "Is uptrans used to build production websites?",
-        body: "Yes. uplang.dev, upx.uplang.dev, uptrans.uplang.dev, upkg.uplang.dev, and the rest of the up ecosystem websites are written in .upx and bundled directly by uptrans."
+        title: "Is `uptrans` used to build production websites?",
+        body: "Yes. [uplang.dev](https://uplang.dev), [upx.uplang.dev](https://upx.uplang.dev), [uptrans.uplang.dev](https://uptrans.uplang.dev), and [upkg.uplang.dev](https://upkg.uplang.dev) are written in `.upx` and bundled directly by `uptrans`.",
+        docHref: "/docs/upx-jsx",
+        docLabel: "Show more in .upx JSX"
     }
 ]
 
-const QUICK_CMD = "uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html"
+const INSTALL_CMD = "UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src up build -O3 -o ~/.local/bin/uptrans src/main.up"
 
 export func HomePage({ navigate, openPlaygroundWith, theme }) {
     const [copiedCmd, setCopiedCmd] = useState(false)
@@ -126,7 +134,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
 
     const copyCmd = () => {
         if typeof navigator !== "undefined" && navigator.clipboard {
-            navigator.clipboard.writeText(QUICK_CMD).catch(() => {})
+            navigator.clipboard.writeText(INSTALL_CMD).catch(() => {})
         }
         setCopiedCmd(true)
         setTimeout(() => setCopiedCmd(false), 1600)
@@ -179,8 +187,8 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                             </a>
                         </div>
                         <div className="install-bar">
-                            <code className="install-cmd">{QUICK_CMD}</code>
-                            <button type="button" className="code-action-btn" onClick={copyCmd} aria-label="Copy bundle command">
+                            <code className="install-cmd">{INSTALL_CMD}</code>
+                            <button type="button" className="code-action-btn" onClick={copyCmd} aria-label="Copy build install command">
                                 <i className={copiedCmd ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                             </button>
                         </div>
@@ -331,7 +339,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
         <section className="section section-muted">
             <div className="container">
                 <h2 className="section-title">No Node toolchain required.</h2>
-                <Accordion items={ADVANTAGES} defaultOpenIndex={0} />
+                <Accordion items={ADVANTAGES} defaultOpenIndex={0} navigate={navigate} />
             </div>
         </section>
 
@@ -354,7 +362,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
         <section className="section section-muted">
             <div className="container">
                 <h2 className="section-title">Questions engineers ask.</h2>
-                <Accordion items={FAQ_ITEMS} defaultOpenIndex={0} />
+                <Accordion items={FAQ_ITEMS} defaultOpenIndex={0} navigate={navigate} />
             </div>
         </section>
     </div>

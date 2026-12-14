@@ -2261,6 +2261,54 @@ html[data-theme="dark"] .demo-img-dark {
   color: var(--text-secondary);
 }
 
+.inline-code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.accordion-title .inline-code {
+  font-size: 0.86em;
+  font-weight: 600;
+}
+
+.inline-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong, var(--border-subtle));
+  transition: opacity 0.15s ease;
+}
+
+.inline-link:hover {
+  opacity: 0.72;
+}
+
+.accordion-more {
+  margin: 0 0 16px 0;
+}
+
+.accordion-more-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+  transition: opacity 0.15s ease;
+}
+
+.accordion-more-link:hover {
+  opacity: 0.72;
+}
+
 /* Mobile & Tablet Responsive Polish */
 @media (max-width: 960px) {
   .impact-grid {

@@ -288,12 +288,28 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
     }
     if method == "textDocument/completion" {
-        items = ["func", "class", "interface", "enum", "type", "match", "up", "down", "side", "Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "Map", "Set", "list", "async", "await", "export", "import"]
+        kws = ["func", "class", "interface", "enum", "type", "const", "let", "if", "else", "for", "in", "while", "break", "continue", "match", "where", "orderby", "select", "return", "try", "catch", "finally", "throw", "with", "out", "up", "down", "side", "async", "await", "export", "import", "from", "as", "test", "true", "false", "nil", "this", "super"]
+        builtins = ["Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "listFill", "weak", "Map", "Set", "list", "array", "StrBuf"]
+        stmts = [
+            "{\"label\":\"func\",\"kind\":15,\"detail\":\"func declaration\",\"insertText\":\"func ${1:name}(${2}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"if\",\"kind\":15,\"detail\":\"if statement\",\"insertText\":\"if ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"for\",\"kind\":15,\"detail\":\"for-in loop\",\"insertText\":\"for ${1:i} in range(${2:n}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"while\",\"kind\":15,\"detail\":\"while loop\",\"insertText\":\"while ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"match\",\"kind\":15,\"detail\":\"match expression\",\"insertText\":\"match ${1:val} {\\n    ${2:_} => $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"class\",\"kind\":15,\"detail\":\"class declaration\",\"insertText\":\"class ${1:Name} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+            "{\"label\":\"try\",\"kind\":15,\"detail\":\"try / catch block\",\"insertText\":\"try {\\n    $1\\n} catch ${2:e} {\\n    $0\\n}\",\"insertTextFormat\":2}"
+        ]
         sb = StrBuf()
         sb.append("[")
-        for i in range(len(items)) {
+        for i in range(len(kws)) {
             if i > 0 { sb.append(",") }
-            sb.append("{\"label\":\"" + items[i] + "\",\"kind\":3}")
+            sb.append("{\"label\":\"" + kws[i] + "\",\"kind\":14}")
+        }
+        for i in range(len(stmts)) {
+            sb.append("," + stmts[i])
+        }
+        for i in range(len(builtins)) {
+            sb.append(",{\"label\":\"" + builtins[i] + "\",\"kind\":3}")
         }
         sb.append("]")
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"isIncomplete\":false,\"items\":" + sb.str() + "}}"

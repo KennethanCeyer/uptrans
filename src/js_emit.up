@@ -1283,6 +1283,20 @@ class JsEmitter {
         if k == NodeKind.Call {
             this.mapNode(n)
             fn = n.s1
+            if fn == "weak" && len(n.kids) == 1 {
+                this.w("new WeakRef(")
+                this.emitExpr(n.kids[0])
+                this.w(")")
+                return
+            }
+            if fn == "listFill" && len(n.kids) == 2 {
+                this.w("new Array(")
+                this.emitExpr(n.kids[0])
+                this.w(").fill(")
+                this.emitExpr(n.kids[1])
+                this.w(")")
+                return
+            }
             if fn == "len" { fn = "__upxLen" }
             else if fn == "range" { fn = "__upxRange" }
             else if fn == "print" || fn == "println" { fn = "__upxPrint" }
@@ -1346,6 +1360,7 @@ class JsEmitter {
             else if mn == "toLower" { mn = "toLowerCase" }
             else if mn == "toStr" { mn = "toString" }
             else if mn == "contains" { mn = "includes" }
+            else if mn == "lock" && len(n.kids) == 0 { mn = "deref" }
             this.emitExpr(n.a)
             this.w("." + mn + "(")
             # Handle up `.reduce(init) { acc, x => ... }` argument order flip to JS `.reduce(fn, init)`
