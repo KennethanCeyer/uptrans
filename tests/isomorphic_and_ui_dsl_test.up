@@ -35,7 +35,7 @@ test "isomorphic .up runs identically on up (LLVM), upx (interp), and upx web bu
     isoPath = dir + "/shared_lib.up"
     isoSrc = """# Identical .up file shared across native up, upx interp, and web JS bundle!
 func int.cube() -> int {
-    return this * this * this
+    return it * it * it
 }
 
 func sumFloor(n: int) -> int {

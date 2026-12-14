@@ -11,7 +11,7 @@ const HERO_TABS = [
         id: "extensions",
         label: "Extensions",
         file: "math.up",
-        code: `func int.cube() -> int => this * this * this
+        code: `func int.cube() -> int => it * it * it
 
 func main() {
     print("4 cubed =", (4).cube())

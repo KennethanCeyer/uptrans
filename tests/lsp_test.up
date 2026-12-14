@@ -91,7 +91,7 @@ test "upx LSP handles initialize, diagnostics, hover, Ctrl+Click definition (use
 
 test "isomorphic .up file executes identically in upx interpreter with // floor div and func main()" {
     isoSrc = """# Pure isomorphic .up program
-func int.cube() -> int => this * this * this
+func int.cube() -> int => it * it * it
 
 func main() {
     a = 17 // 5

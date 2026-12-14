@@ -32,7 +32,7 @@ test "SourceMapBuilder encodes standard VLQ Base64 and generates valid Source Ma
 
 test "js_emit transpiles up expressions, receivers, upquery, match, up/down, and executes identically in Node V8" {
     src = """
-func int.double() -> int => this * 2
+func int.double() -> int => it * 2
 
 enum Mode {
     Fast = 1,

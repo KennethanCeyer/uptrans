@@ -225,7 +225,7 @@ export func transpileUpToJs(source) {
             continue
         }
 
-        // Receiver method: func int.cube() -> int => this * this * this
+        // Receiver method: func int.cube() -> int => it * it * it
         const recvArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>]+)?\\s*=>\\s*(.+)$").exec(trimmed)
         if recvArrow {
             const rTy = recvArrow[1]
@@ -233,7 +233,7 @@ export func transpileUpToJs(source) {
             const rParams = stripTypeAnn(recvArrow[3])
             const rBody = recvArrow[4]
             const proto = rTy === "int" || rTy === "float" ? "Number.prototype" : (rTy === "str" ? "String.prototype" : "Array.prototype")
-            receivers.push(proto + "." + rName + " = function(" + rParams + ") { return (" + rBody + "); };")
+            receivers.push(proto + "." + rName + " = function(" + rParams + ") { const it = this; return (" + rBody + "); };")
             continue
         }
 

@@ -53,7 +53,7 @@ uptrans check src/
 `uptrans emit-js` preserves receiver methods, `upquery` pipelines, `match` statements, and structured `up`/`down` concurrency (lowered to `Promise` / `Promise.all`) while generating VLQ Source Map v3 mappings:
 
 ```up
-func int.cube() -> int => this * this * this
+func int.cube() -> int => it * it * it
 
 func main() {
     print((4).cube())

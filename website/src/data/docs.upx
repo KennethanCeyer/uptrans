@@ -44,7 +44,7 @@ node main.mjs`
                 codeTitle: "example.up",
                 codeLang: "up",
                 runnable: true,
-                code: `func int.cube() -> int => this * this * this
+                code: `func int.cube() -> int => it * it * it
 
 func main() {
     print((4).cube())

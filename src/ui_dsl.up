@@ -35,25 +35,25 @@ class UiElement {
 # Pure `up` receiver DSL methods on `UiElement`!
 func UiElement.div(cls: str) -> UiElement {
     el = UiElement("div", cls, "")
-    this.children.push(el)
+    it.children.push(el)
     return el
 }
 
 func UiElement.span(cls: str, text: str) -> UiElement {
     el = UiElement("span", cls, text)
-    this.children.push(el)
+    it.children.push(el)
     return el
 }
 
 func UiElement.button(cls: str, label: str) -> UiElement {
     el = UiElement("button", cls, label)
-    this.children.push(el)
+    it.children.push(el)
     return el
 }
 
 func UiElement.text(val: str) -> UiElement {
     el = UiElement("#text", "", val)
-    this.children.push(el)
+    it.children.push(el)
     return el
 }
 
@@ -71,26 +71,26 @@ func uiEscapeHtml(s: str) -> str {
 }
 
 func UiElement.renderHtml() -> str {
-    if this.tag == "#text" {
-        return uiEscapeHtml(this.textContent)
+    if it.tag == "#text" {
+        return uiEscapeHtml(it.textContent)
     }
     sb = StrBuf()
-    sb.append("<" + this.tag)
-    if this.className != "" {
-        sb.append(" class=\"" + uiEscapeHtml(this.className) + "\"")
+    sb.append("<" + it.tag)
+    if it.className != "" {
+        sb.append(" class=\"" + uiEscapeHtml(it.className) + "\"")
     }
-    for i in range(len(this.attrKeys)) {
-        k = this.attrKeys[i]
-        sb.append(" " + k + "=\"" + uiEscapeHtml(this.attrs[k]) + "\"")
+    for i in range(len(it.attrKeys)) {
+        k = it.attrKeys[i]
+        sb.append(" " + k + "=\"" + uiEscapeHtml(it.attrs[k]) + "\"")
     }
     sb.append(">")
-    if this.textContent != "" {
-        sb.append(uiEscapeHtml(this.textContent))
+    if it.textContent != "" {
+        sb.append(uiEscapeHtml(it.textContent))
     }
-    for i in range(len(this.children)) {
-        sb.append(this.children[i].renderHtml())
+    for i in range(len(it.children)) {
+        sb.append(it.children[i].renderHtml())
     }
-    sb.append("</" + this.tag + ">")
+    sb.append("</" + it.tag + ">")
     return sb.str()
 }
 

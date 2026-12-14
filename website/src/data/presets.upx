@@ -28,9 +28,9 @@ export const PLAYGROUND_PRESETS = [
         label: "Extensions",
         filename: "extensions.up",
         code: [
-            "func int.cube() -> int => this * this * this",
-            "func int.clamp(lo: int, hi: int) -> int => min(max(this, lo), hi)",
-            "func str.tag(name: str) -> str => `<${name}>${this}</${name}>`",
+            "func int.cube() -> int => it * it * it",
+            "func int.clamp(lo: int, hi: int) -> int => min(max(it, lo), hi)",
+            "func str.tag(name: str) -> str => `<${name}>${it}</${name}>`",
             "",
             "func main() {",
             "    print(\"4 cubed =\", (4).cube())",
