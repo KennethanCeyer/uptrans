@@ -1095,7 +1095,7 @@ class JsEmitter {
             return
         }
         if k == NodeKind.NewGen {
-            if n.s1 == "list" { this.w("[]") }
+            if n.s1 == "List" || n.s1 == "list" { this.w("[]") }
             else { this.w("new " + n.s1 + "()") }
             return
         }

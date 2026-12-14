@@ -28,12 +28,14 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
     const navItems = [
         { label: "Install", path: "/install" },
         { label: "Docs", path: "/docs" },
+        { label: "Reference", path: "/reference" },
         { label: "Benchmarks", path: "/benchmarks" },
         { label: "Playground", path: "/playground" }
     ]
 
     const isActive = (p) => {
         if p === "/docs" { return route === "/docs" || route.startsWith("/docs/") }
+        if p === "/reference" { return route === "/reference" || route.startsWith("/reference/") }
         return route === p
     }
 

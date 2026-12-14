@@ -289,7 +289,7 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
     }
     if method == "textDocument/completion" {
         kws = ["func", "class", "interface", "enum", "type", "const", "let", "if", "else", "for", "in", "while", "break", "continue", "match", "where", "orderby", "select", "return", "try", "catch", "finally", "throw", "with", "out", "up", "down", "side", "async", "await", "export", "import", "from", "as", "test", "true", "false", "nil", "this", "super"]
-        builtins = ["Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "listFill", "weak", "Map", "Set", "list", "array", "StrBuf"]
+        builtins = ["Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "listFill", "weak", "Map", "Set", "List", "Array", "Bytes", "UpFlow", "Side", "StrBuf"]
         stmts = [
             "{\"label\":\"func\",\"kind\":15,\"detail\":\"func declaration\",\"insertText\":\"func ${1:name}(${2}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
             "{\"label\":\"if\",\"kind\":15,\"detail\":\"if statement\",\"insertText\":\"if ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",

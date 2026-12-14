@@ -8,7 +8,9 @@ import { DocsPage } from './pages/DocsPage.upx'
 import { BenchmarksPage } from './pages/BenchmarksPage.upx'
 import { PlaygroundPage } from './pages/PlaygroundPage.upx'
 import { InstallPage } from './pages/InstallPage.upx'
+import { ReferencePage } from './pages/ReferencePage.upx'
 import { DOC_CHAPTERS } from './data/docs.upx'
+import { UPTRANS_REF_MODULES } from './data/reference.upx'
 
 func normalizePath(p) {
     if !p || p === "" { return "/" }
@@ -37,6 +39,21 @@ export func getRouteMeta(route) {
         return {
             title: "Playground | uptrans",
             description: "Interactive client-side .up to ES2022 JavaScript transpiler and runner with extension methods, null safety, pipelines, and Receiver UI DSL."
+        }
+    }
+    if p === "/reference" || p.startsWith("/reference/") {
+        const slug = p === "/reference" ? "cli" : p.slice(11)
+        for (let i = 0; i < UPTRANS_REF_MODULES.length; i = i + 1) {
+            if UPTRANS_REF_MODULES[i].slug === slug {
+                return {
+                    title: UPTRANS_REF_MODULES[i].name + " | uptrans Reference",
+                    description: UPTRANS_REF_MODULES[i].summary
+                }
+            }
+        }
+        return {
+            title: "API Reference | uptrans",
+            description: "CLI, ES2022/.upx lowering, native web bundler, VLQ source maps, and LSP reference for uptrans."
         }
     }
     if p === "/docs" || p.startsWith("/docs/") {
@@ -162,6 +179,9 @@ export func App({ initialPath }) {
         page = <BenchmarksPage />
     } else if route === "/playground" {
         page = <PlaygroundPage initialCode={pgCode} />
+    } else if route === "/reference" || route.startsWith("/reference/") {
+        const slug = route === "/reference" ? "cli" : route.slice(11)
+        page = <ReferencePage slug={slug} navigate={navigate} />
     } else if route === "/docs" || route.startsWith("/docs/") {
         const slug = route === "/docs" ? "emit-js" : route.slice(6)
         page = <DocsPage slug={slug} navigate={navigate} openPlaygroundWith={openPlaygroundWith} />

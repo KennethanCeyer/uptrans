@@ -287,9 +287,23 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         # Transform top-level ESM import/export lines into lightweight module-table bindings
         modExports = list<str>()
         lines = em.js.split("\n")
+        inTpl = false
         for li in range(len(lines)) {
             ln = lines[li]
             tln = ln.trim()
+            if inTpl {
+                sb.append(ln + "\n")
+                genLine += 1
+                ti = 0
+                tn = len(ln)
+                while ti < tn {
+                    tb = ln.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
+                continue
+            }
             if tln.startsWith("import \"") || tln.startsWith("import '") {
                 # Side-effect CSS/asset import already collected into bundle.css
                 continue
@@ -303,12 +317,12 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 lhs = tln.readN(7, fromIdx - 7).toStr().trim()
                 if lhs.startsWith("{") {
                     binding = lhs.replace(" as ", ": ")
-                    sb.append("  const " + binding + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
+                    sb.append("const " + binding + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
                 } else if lhs.startsWith("* as ") {
                     ns = lhs.readN(5, len(lhs) - 5).toStr().trim()
-                    sb.append("  const " + ns + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
+                    sb.append("const " + ns + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
                 } else {
-                    sb.append("  const " + lhs + " = __req(" + jsxEscapeStr(resolvedMod) + ").default;\n")
+                    sb.append("const " + lhs + " = __req(" + jsxEscapeStr(resolvedMod) + ").default;\n")
                 }
                 genLine += 1
                 continue
@@ -318,8 +332,8 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 afterFn = rest.readN(9, len(rest) - 9).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
                 continue
@@ -329,8 +343,8 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 afterFn = rest.readN(15, len(rest) - 15).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
                 continue
@@ -341,8 +355,8 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 sp = afterCls.indexOf(" ")
                 cn = afterCls
                 if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(cn)
                 continue
@@ -353,24 +367,61 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 declPart = rest.readN(0, eq).toStr().trim()
                 sp = declPart.indexOf(" ")
                 vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(vn)
+                ti = 0
+                tn = len(rest)
+                inSq = false
+                inDq = false
+                while ti < tn {
+                    tb = rest.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
                 continue
             }
             if tln.startsWith("export default ") {
                 rest = tln.readN(15, len(tln) - 15).toStr()
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
-                sb.append("  __exports.default = " + rest + "\n")
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                sb.append("__exports.default = " + rest + "\n")
                 genLine += 1
+                ti = 0
+                tn = len(rest)
+                inSq = false
+                inDq = false
+                while ti < tn {
+                    tb = rest.byteAt(ti)
+                    if tb == 92 { ti += 2; continue }
+                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                    ti += 1
+                }
                 continue
             }
             if tln != "" {
-                sm.addMapping(genLine, 2, srcIdx, li, 0)
+                sm.addMapping(genLine, 0, srcIdx, li, 0)
             }
-            sb.append("  " + ln + "\n")
+            sb.append(ln + "\n")
             genLine += 1
+            ti = 0
+            tn = len(ln)
+            inSq = false
+            inDq = false
+            while ti < tn {
+                tb = ln.byteAt(ti)
+                if tb == 92 { ti += 2; continue }
+                if !inTpl && !inSq && !inDq && tb == 47 && ti + 1 < tn && ln.byteAt(ti + 1) == 47 { break }
+                if !inTpl && !inDq && tb == 39 { inSq = !inSq }
+                else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
+                else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
+                ti += 1
+            }
         }
         for ei in range(len(modExports)) {
             sb.append("  __exports." + modExports[ei] + " = " + modExports[ei] + ";\n")

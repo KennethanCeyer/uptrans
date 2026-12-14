@@ -1,0 +1,114 @@
+// Complete structured API & CLI Reference for uptrans (ES2022 Transpiler, .upx JSX,
+// VLQ Source Map v3 Generator, Native Web Bundler, and Language Server).
+
+export const UPTRANS_REF_MODULES = [
+    {
+        slug: "cli",
+        name: "CLI commands",
+        group: "CLI & Bundler",
+        source: "src/cli.up, src/main.up",
+        summary: "Zero-dependency native CLI for ES2022 transpilation, TypeScript declaration output, production web bundling, local dev server, static checking, and LSP.",
+        symbols: [
+            {
+                kind: "func",
+                name: "uptrans web bundle",
+                sig: "uptrans web bundle <entry.upx> -o <dist> [--minify] [--sourcemap] [--html index.html] [--public-dir public] [--no-check] [--compress]",
+                summary: "Bundles .up, .upx, CJS/ESM npm packages, CSS imports, and public assets into content-hashed production bundles with VLQ Source Map v3 support (17.10 ms cold bundle).",
+                params: [
+                    { name: "-o <dir>", desc: "Output directory (writes dist/assets/index-<HASH>.js, .js.map, .css, and index.html)." },
+                    { name: "--minify", desc: "Strips whitespace/comments while preserving exact template literals and inline scripts." },
+                    { name: "--sourcemap", desc: "Emits VLQ Source Map v3 (.js.map) with original .up/.upx sourcesContent." },
+                    { name: "--html <file>", desc: "HTML template into which hashed bundle script and stylesheet tags are injected." },
+                    { name: "--public-dir <dir>", desc: "Copies static assets (favicons, og-image, .cast files) verbatim into dist/." }
+                ],
+                example: `uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html --public-dir public`
+            },
+            {
+                kind: "func",
+                name: "uptrans emit-js / emit-dts",
+                sig: "uptrans emit-js <file|dir> -o <outDir> [--sourcemap] [--no-check]\nuptrans emit-dts <file|dir> -o <outDir>",
+                summary: "Emits clean readable ES2022 ESM modules (ideal for Node SSR pre-rendering and npm package builds) or TypeScript .d.ts type declarations.",
+                example: `uptrans emit-js src -o .ssr --no-check\nuptrans emit-dts src -o types`
+            },
+            {
+                kind: "func",
+                name: "uptrans check / lsp / web dev / web preview",
+                sig: "uptrans check <file|dir>\nuptrans lsp\nuptrans web dev <entry.upx> [--port 5173]\nuptrans web preview <dist> [--port 4173]",
+                summary: "Runs strict static checking across .up/.upx modules, launches the JSON-RPC Language Server with keyword/builtin completion, or serves local development and production preview builds."
+            }
+        ]
+    },
+    {
+        slug: "js-lowering",
+        name: "ES2022 & .upx Lowering",
+        group: "Language & Interop",
+        source: "src/js_emit.up, plugins/jsx/src/jsx_emit.up",
+        summary: "Deterministic source-to-source lowering of up syntax, JSX (.upx), null safety, collections, and weak references into clean ES2022 JavaScript.",
+        symbols: [
+            {
+                kind: "class",
+                name: "Types & Containers",
+                sig: "List<T>() -> []\nMap<K, V>() -> new Map()\nSet<T>() -> new Set()\nlistFill(n, v) -> Array(n).fill(v)\nweak(x) -> new WeakRef(x)",
+                summary: "Canonical PascalCase up container constructors (List<T>, Map<K, V>, Set<T>, Array[T|N], Bytes) and ownership helpers lower directly to native zero-wrapper ES2022 equivalents.",
+                methods: [
+                    { sig: "List<T>() / list<T>()", desc: "Lowers to native JS array literal []." },
+                    { sig: "Map<K, V>() / Set<T>()", desc: "Lowers to native ES2015 Map and Set." },
+                    { sig: "weak(obj) / w.lock()", desc: "Lowers to ES2021 WeakRef and .deref()." },
+                    { sig: "listFill(n, v)", desc: "Lowers to new Array(n).fill(v)." },
+                    { sig: "a // b", desc: "Floor division lowered to Math.floor(a / b)." },
+                    { sig: "a ?: b / a ?? b", desc: "Elvis and null-coalescing lowered cleanly to ES2020 ??." }
+                ]
+            },
+            {
+                kind: "class",
+                name: "JSX (.upx) Automatic Runtime",
+                sig: "<Component prop={val}>children</Component> -> _jsx(Component, { prop: val, children })",
+                summary: "Compiles React 19 automatic JSX runtime calls (_jsx, _jsxs, _Fragment) directly without Babel, SWC, or esbuild.",
+                example: `export func Badge({ label }) {\n    return <span className="badge">{label}</span>\n}`
+            }
+        ]
+    },
+    {
+        slug: "bundler-sourcemaps",
+        name: "Bundler, npm & Source Maps",
+        group: "CLI & Bundler",
+        source: "src/bundler.up, src/npm_linker.up, src/sourcemap.up",
+        summary: "Zero-dependency CJS + pure-ESM npm linker, CSS aggregator, inline-script preservation, template-literal-safe module wrapping, and VLQ Source Map v3.",
+        symbols: [
+            {
+                kind: "class",
+                name: "npm_linker & bundler",
+                sig: "module graph resolver (CJS + ESM + .up/.upx + .css)",
+                summary: "Resolves package.json exports/module/main fields, supports both CommonJS and pure-ESM npm dependencies, preserves multi-line template literals verbatim without injecting leading indentation, and keeps inline HTML scripts untouched."
+            },
+            {
+                kind: "class",
+                name: "SourceMapBuilder (VLQ v3)",
+                sig: "version: 3, sources[], sourcesContent[], mappings (Base64 VLQ)",
+                summary: "Tracks exact source-to-bundle line/column mappings across multi-module bundles so browser DevTools display original .up and .upx source files during debugging."
+            }
+        ]
+    },
+    {
+        slug: "lsp",
+        name: "uptrans lsp",
+        group: "Language & Interop",
+        source: "src/uptrans_lsp.up",
+        summary: "Built-in JSON-RPC Language Server providing real-time diagnostics, hover docs, and completions for .up and .upx web projects.",
+        symbols: [
+            {
+                kind: "class",
+                name: "LSP Capabilities",
+                sig: "initialize | textDocument/didOpen | didChange | hover | completion | definition | shutdown",
+                summary: "Provides live parse/type diagnostics, .d.ts type completions for npm packages, and built-in documentation for List, Map, Set, Array, Bytes, UpFlow, Side, Pipe, FlowGroup, weak, freeze, and readN."
+            }
+        ]
+    }
+]
+
+export func findUptransRefModule(slug) {
+    for (let i = 0; i < UPTRANS_REF_MODULES.length; i = i + 1) {
+        if UPTRANS_REF_MODULES[i].slug === slug { return UPTRANS_REF_MODULES[i] }
+    }
+    return UPTRANS_REF_MODULES[0]
+}
