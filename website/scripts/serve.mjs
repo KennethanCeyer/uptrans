@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import transpileHandler from "../api/transpile.js";
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const distDir = path.join(rootDir, "dist");
@@ -22,6 +23,14 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  if (urlPath === "/api/transpile") {
+    Promise.resolve(transpileHandler(req, res)).catch((err) => {
+      res.statusCode = 500;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ ok: false, error: err?.message || "Internal error" }));
+    });
+    return;
+  }
   const clean = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, "");
   const candidates = [
     path.join(distDir, clean),

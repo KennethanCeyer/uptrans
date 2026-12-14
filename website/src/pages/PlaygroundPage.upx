@@ -1,52 +1,406 @@
-import { useEffect, useState } from 'react'
+import { Component, createElement, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PLAYGROUND_PRESETS } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
 import { PlaygroundEditor } from '../components/PlaygroundEditor.upx'
 
+func hasJsxTag(source) {
+    if !source { return false }
+    if source.indexOf("<>") >= 0 || source.indexOf("</>") >= 0 { return true }
+    if new RegExp("</[A-Za-z][A-Za-z0-9._-]*\\s*>").test(source) {
+        if source.indexOf("`") >= 0 && source.indexOf("return <") < 0 && source.indexOf("className=") < 0 {
+            return false
+        }
+        return true
+    }
+    return false
+}
+
+func inferFilename(source, currentFilename) {
+    if currentFilename && currentFilename.endsWith(".upx") { return currentFilename }
+    if hasJsxTag(source) {
+        if currentFilename && currentFilename.endsWith(".up") {
+            return currentFilename.slice(0, currentFilename.length - 3) + ".upx"
+        }
+        return "App.upx"
+    }
+    return currentFilename || "main.up"
+}
+
+func makeJsxRuntime() {
+    const _jsx = (type, props, key) => {
+        const src = props || {}
+        const nextProps = {}
+        const keys = Object.keys(src)
+        let hasChildren = false
+        let children = undefined
+        for (let i = 0; i < keys.length; i = i + 1) {
+            const k = keys[i]
+            if k === "children" {
+                hasChildren = true
+                children = src[k]
+            } else {
+                nextProps[k] = src[k]
+            }
+        }
+        if key !== undefined { nextProps.key = key }
+        if !hasChildren || children === undefined {
+            return createElement(type, nextProps)
+        }
+        if Array.isArray(children) {
+            return createElement.apply(null, [type, nextProps].concat(children))
+        }
+        return createElement(type, nextProps, children)
+    }
+    return { _jsx: _jsx, _jsxs: _jsx, _Fragment: Fragment }
+}
+
+func compileUpxComponent(emittedJs) {
+    try {
+        const lines = String(emittedJs || "").split("\n")
+        const bodyLines = []
+        const exported = []
+        let defaultExport = ""
+
+        for (let i = 0; i < lines.length; i = i + 1) {
+            const line = lines[i]
+            const trimmed = line.trim()
+            if trimmed.startsWith("import ") || trimmed.startsWith("//# sourceMappingURL=") {
+                continue
+            }
+            const defFn = new RegExp("^export\\s+default\\s+function\\s+([A-Za-z_][A-Za-z0-9_]*)").exec(trimmed)
+            if defFn {
+                defaultExport = defFn[1]
+                bodyLines.push(line.replace("export default ", ""))
+                continue
+            }
+            if trimmed.startsWith("export default ") {
+                defaultExport = "__upxDefaultExport"
+                bodyLines.push(line.replace("export default ", "const __upxDefaultExport = "))
+                continue
+            }
+            const expFn = new RegExp("^export\\s+(?:async\\s+)?function\\s+([A-Za-z_][A-Za-z0-9_]*)").exec(trimmed)
+            if expFn {
+                exported.push(expFn[1])
+                bodyLines.push(line.replace("export ", ""))
+                continue
+            }
+            const expVar = new RegExp("^export\\s+(?:const|let|var|class)\\s+([A-Za-z_][A-Za-z0-9_]*)").exec(trimmed)
+            if expVar {
+                exported.push(expVar[1])
+                bodyLines.push(line.replace("export ", ""))
+                continue
+            }
+            bodyLines.push(line)
+        }
+
+        let pickName = defaultExport
+        if !pickName {
+            for (let i = 0; i < exported.length; i = i + 1) {
+                const c = exported[i].charAt(0)
+                if c >= "A" && c <= "Z" {
+                    pickName = exported[i]
+                    break
+                }
+            }
+        }
+        if !pickName && exported.length > 0 {
+            pickName = exported[0]
+        }
+
+        if !pickName {
+            return { ok: true, name: "", component: null, error: "" }
+        }
+
+        const rt = makeJsxRuntime()
+        const body = bodyLines.join("\n") + "\nreturn typeof " + pickName + " === \"function\" ? " + pickName + " : null;"
+        const factory = new Function(
+            "_jsx", "_jsxs", "_Fragment", "Fragment", "createElement",
+            "useState", "useEffect", "useMemo", "useRef", "useCallback",
+            body
+        )
+        const comp = factory(
+            rt._jsx, rt._jsxs, rt._Fragment, Fragment, createElement,
+            useState, useEffect, useMemo, useRef, useCallback
+        )
+        return { ok: true, name: pickName, component: comp, error: "" }
+    } catch (err) {
+        return {
+            ok: false,
+            name: "",
+            component: null,
+            error: err && err.message ? err.message : String(err)
+        }
+    }
+}
+
+class PreviewBoundary extends Component {
+    func init(props) {
+        super(props)
+        this.state = { err: "" }
+    }
+
+    func componentDidCatch(error) {
+        this.setState({ err: error && error.message ? error.message : String(error) })
+    }
+
+    func render() {
+        if this.state.err {
+            return <div className="pg-error">Preview render error: {this.state.err}</div>
+        }
+        return this.props.children
+    }
+}
+
+PreviewBoundary.getDerivedStateFromError = (error) => {
+    return { err: error && error.message ? error.message : String(error) }
+}
+
 export func PlaygroundPage({ initialCode }) {
-    const startCode = initialCode || PLAYGROUND_PRESETS[0].code
-    const [presetId, setPresetId] = useState(initialCode ? "custom" : PLAYGROUND_PRESETS[0].id)
+    const firstPreset = PLAYGROUND_PRESETS[0]
+    const startCode = initialCode || firstPreset.code
+    const startFile = initialCode ? inferFilename(initialCode, "") : firstPreset.filename
+    const [presetId, setPresetId] = useState(initialCode ? "custom" : firstPreset.id)
+    const [filename, setFilename] = useState(startFile)
     const [code, setCode] = useState(startCode)
     const [outTab, setOutTab] = useState("js")
-    const [copiedJs, setCopiedJs] = useState(false)
+    const [copied, setCopied] = useState(false)
+    const [loading, setLoading] = useState(false)
     const [result, setResult] = useState(null)
+    const reqIdRef = useRef(0)
+
+    const runTranspile = useCallback(async (srcCode, targetFile) => {
+        if typeof fetch === "undefined" { return }
+        const reqId = reqIdRef.current + 1
+        reqIdRef.current = reqId
+        const resolvedFile = inferFilename(srcCode, targetFile)
+        setLoading(true)
+
+        try {
+            const resp = await fetch("/api/transpile", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ code: srcCode, filename: resolvedFile })
+            })
+            const data = await resp.json()
+            if reqId !== reqIdRef.current { return }
+
+            const outFilename = data.filename || resolvedFile
+            const isUpx = outFilename.endsWith(".upx") || (data.js && data.js.indexOf("react/jsx-runtime") >= 0)
+
+            if !data.ok {
+                setFilename(outFilename)
+                setResult({
+                    ok: false,
+                    isUpx: isUpx,
+                    js: data.js || "",
+                    sourcemap: data.sourcemap || "",
+                    output: "",
+                    outputError: "",
+                    error: data.error || "uptrans emit-js failed.",
+                    elapsedMs: data.elapsedMs || 0,
+                    engine: data.engine || "uptrans emit-js",
+                    filename: outFilename,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+                setLoading(false)
+                return
+            }
+
+            setFilename(outFilename)
+
+            if isUpx {
+                const compiled = compileUpxComponent(data.js)
+                setResult({
+                    ok: true,
+                    isUpx: true,
+                    js: data.js || "",
+                    sourcemap: data.sourcemap || "",
+                    output: "",
+                    outputError: "",
+                    error: "",
+                    elapsedMs: data.elapsedMs || 0,
+                    engine: data.engine || "uptrans emit-js",
+                    filename: outFilename,
+                    previewComponent: compiled.component,
+                    previewName: compiled.name,
+                    previewError: compiled.error,
+                    runKey: reqId
+                })
+            } else {
+                const localRun = runUpInBrowser(srcCode, false)
+                setResult({
+                    ok: true,
+                    isUpx: false,
+                    js: data.js || "",
+                    sourcemap: data.sourcemap || "",
+                    output: localRun.output || "",
+                    outputError: localRun.ok ? "" : localRun.error,
+                    error: "",
+                    elapsedMs: data.elapsedMs || 0,
+                    engine: data.engine || "uptrans emit-js",
+                    filename: outFilename,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+            }
+            setLoading(false)
+        } catch (err) {
+            if reqId !== reqIdRef.current { return }
+            const isUpx = resolvedFile.endsWith(".upx")
+            if !isUpx {
+                const fallback = runUpInBrowser(srcCode, false)
+                setResult({
+                    ok: fallback.ok,
+                    isUpx: false,
+                    js: fallback.js,
+                    sourcemap: "",
+                    output: fallback.output,
+                    outputError: fallback.ok ? "" : fallback.error,
+                    error: fallback.error,
+                    elapsedMs: fallback.elapsedMs || 0,
+                    engine: "local fallback",
+                    filename: resolvedFile,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+            } else {
+                setResult({
+                    ok: false,
+                    isUpx: true,
+                    js: "",
+                    sourcemap: "",
+                    output: "",
+                    outputError: "",
+                    error: "Unable to reach /api/transpile for .upx compilation.",
+                    elapsedMs: 0,
+                    engine: "uptrans emit-js",
+                    filename: resolvedFile,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+            }
+            setLoading(false)
+        }
+    }, [])
 
     useEffect(() => {
         if initialCode {
+            const nextFile = inferFilename(initialCode, "")
             setPresetId("custom")
+            setFilename(nextFile)
             setCode(initialCode)
-            setResult(null)
+            runTranspile(initialCode, nextFile)
+        } else {
+            runTranspile(firstPreset.code, firstPreset.filename)
         }
-    }, [initialCode])
+    }, [initialCode, runTranspile])
 
     const handleRun = () => {
-        setResult(runUpInBrowser(code, false))
+        const nextFile = inferFilename(code, filename)
+        runTranspile(code, nextFile)
     }
 
     const selectPreset = (preset) => {
         setPresetId(preset.id)
+        setFilename(preset.filename)
         setCode(preset.code)
-        setResult(null)
+        setCopied(false)
+        runTranspile(preset.code, preset.filename)
     }
 
-    const copyEmittedJs = () => {
+    const copyActiveText = () => {
         if !result { return }
+        const text = outTab === "map" ? result.sourcemap : result.js
+        if !text { return }
         if typeof navigator !== "undefined" && navigator.clipboard {
-            navigator.clipboard.writeText(result.js).catch(() => {})
+            navigator.clipboard.writeText(text).catch(() => {})
         }
-        setCopiedJs(true)
-        setTimeout(() => setCopiedJs(false), 1600)
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1600)
     }
 
-    const statusLabel = !result
-        ? "ready"
-        : (result.ok ? "ok · " + result.elapsedMs + " ms" : "error · " + result.elapsedMs + " ms")
+    const statusLabel = loading
+        ? "compiling..."
+        : (!result
+            ? "ready"
+            : (result.ok ? result.engine + " | " + result.elapsedMs + " ms" : "error | " + result.elapsedMs + " ms"))
+
+    const canCopy = Boolean(result && result.ok && ((outTab === "js" && result.js) || (outTab === "map" && result.sourcemap)))
+
+    let outputPanel = null
+    if !result {
+        outputPanel = <div className="pg-idle">
+            <i className="ri-terminal-line" aria-hidden="true" />
+            <span>{loading ? "Compiling with uptrans emit-js..." : <>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to emit ES2022 JS and Source Map v3 live.</>}</span>
+        </div>
+    } else if outTab === "js" {
+        outputPanel = result.ok
+            ? <pre className="pg-output">{result.js}</pre>
+            : <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+    } else if outTab === "map" {
+        if !result.ok {
+            outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+        } else if result.sourcemap {
+            outputPanel = <pre className="pg-output">{result.sourcemap}</pre>
+        } else {
+            outputPanel = <pre className="pg-output">Source map unavailable for this run.</pre>
+        }
+    } else {
+        if !result.ok {
+            outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+        } else if result.isUpx {
+            if result.previewComponent {
+                const PreviewComp = result.previewComponent
+                outputPanel = <div className="pg-preview-stage">
+                    <div className="pg-preview-meta">
+                        <span className="pg-preview-tag">
+                            <i className="ri-reactjs-line" aria-hidden="true" />
+                            <span>{"<" + result.previewName + " title=\"uptrans React 19\" />"}</span>
+                        </span>
+                        <span className="chart-unit tnum">Live React 19 mount</span>
+                    </div>
+                    <div className="pg-preview-mount">
+                        <PreviewBoundary key={result.runKey}>
+                            {createElement(PreviewComp, { title: "uptrans React 19" })}
+                        </PreviewBoundary>
+                    </div>
+                </div>
+            } else if result.previewError {
+                outputPanel = <pre className="pg-output"><div className="pg-error">Preview error: {result.previewError}</div></pre>
+            } else {
+                outputPanel = <div className="pg-preview-stage">
+                    <div className="pg-preview-meta">
+                        <span className="pg-preview-tag">
+                            <i className="ri-reactjs-line" aria-hidden="true" />
+                            <span>{result.filename}</span>
+                        </span>
+                        <span className="chart-unit tnum">Compiled JSX module</span>
+                    </div>
+                    <pre className="pg-output">Compiled .upx module cleanly. Export a React component to mount a live interactive preview.</pre>
+                </div>
+            }
+        } else {
+            outputPanel = <pre className="pg-output">
+                {result.output}
+                {result.outputError && <div className="pg-error">{result.output ? "\n" : ""}Error: {result.outputError}</div>}
+            </pre>
+        }
+    }
 
     return <div className="section-tight">
         <div className="container">
             <h1 className="section-title">uptrans Playground</h1>
             <p className="section-lead" style={{ marginBottom: "20px" }}>
-                Edit .up code with live IntelliSense, then click Run to inspect emitted ES2022 JavaScript and live output.
+                Edit .upx React JSX or .up code with live IntelliSense, then click Transpile & Run to compile with uptrans emit-js and inspect ES2022 JavaScript, Source Map v3, and live output.
             </p>
 
             <div className="pg-tabs-bar">
@@ -68,10 +422,10 @@ export func PlaygroundPage({ initialCode }) {
                 <div className="pg-pane">
                     <div className="pg-bar">
                         <span className="code-title">
-                            <i className="ri-file-code-line" aria-hidden="true" />
-                            <span>main.up</span>
+                            <i className={filename.endsWith(".upx") ? "ri-reactjs-line" : "ri-file-code-line"} aria-hidden="true" />
+                            <span>{filename}</span>
                         </span>
-                        <span className="pg-bar-hint">Ctrl+Space · IntelliSense</span>
+                        <span className="pg-bar-hint">Ctrl+Space | IntelliSense</span>
                     </div>
                     <PlaygroundEditor
                         value={code}
@@ -79,10 +433,10 @@ export func PlaygroundPage({ initialCode }) {
                         onRun={handleRun}
                         ariaLabel="uptrans source editor"
                     />
-                    <button type="button" className="pg-run-bar" onClick={handleRun}>
+                    <button type="button" className="pg-run-bar" onClick={handleRun} disabled={loading}>
                         <span className="pg-run-bar-main">
-                            <i className="ri-play-fill" aria-hidden="true" />
-                            <span>Transpile & Run</span>
+                            <i className={loading ? "ri-loader-4-line" : "ri-play-fill"} aria-hidden="true" />
+                            <span>{loading ? "Transpiling..." : "Transpile & Run"}</span>
                         </span>
                         <span className="pg-run-bar-kbd">Ctrl+Enter</span>
                     </button>
@@ -98,7 +452,16 @@ export func PlaygroundPage({ initialCode }) {
                                 className={outTab === "js" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("js")}
                             >
-                                Emitted JS
+                                Emitted ES2022 JS
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={outTab === "map"}
+                                className={outTab === "map" ? "tab-btn is-active" : "tab-btn"}
+                                onClick={() => setOutTab("map")}
+                            >
+                                Source Map v3
                             </button>
                             <button
                                 type="button"
@@ -107,24 +470,18 @@ export func PlaygroundPage({ initialCode }) {
                                 className={outTab === "stdout" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("stdout")}
                             >
-                                Output
+                                Live Output
                             </button>
                         </div>
                         <div className="code-actions">
-                            {result && outTab === "js" && <button type="button" className="code-action-btn" onClick={copyEmittedJs} aria-label="Copy emitted JavaScript">
-                                <i className={copiedJs ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                                <span>{copiedJs ? "Copied" : "Copy"}</span>
+                            {canCopy && <button type="button" className="code-action-btn" onClick={copyActiveText} aria-label={outTab === "map" ? "Copy Source Map v3 JSON" : "Copy emitted ES2022 JavaScript"}>
+                                <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                <span>{copied ? "Copied" : "Copy"}</span>
                             </button>}
                             <span className="chart-unit tnum">{statusLabel}</span>
                         </div>
                     </div>
-                    {!result ? <div className="pg-idle">
-                        <i className="ri-terminal-line" aria-hidden="true" />
-                        <span>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to emit ES2022 JS live.</span>
-                    </div> : (outTab === "js" ? <pre className="pg-output">{result.js}</pre> : <pre className="pg-output">
-                        {result.output}
-                        {!result.ok && <div className="pg-error">{result.output ? "\n" : ""}Error: {result.error}</div>}
-                    </pre>)}
+                    {outputPanel}
                 </div>
             </div>
         </div>
