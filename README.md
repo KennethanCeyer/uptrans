@@ -116,7 +116,7 @@ Cold bundle time across 50 interconnected modules with CSS, inline SVG assets, a
 <summary>Reproduce bundler benchmarks locally</summary>
 
 ```bash
-python3 benchmarks/run.py && python3 benchmarks/render_charts.py
+up run benchmarks/run.up && up run benchmarks/render_charts.up
 ```
 
 </details>

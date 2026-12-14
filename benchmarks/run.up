@@ -1,0 +1,247 @@
+##! Pure-up reproducible web bundler benchmark runner comparing uptrans against Webpack 5 and Vite 6.
+
+import os
+import io
+import file
+import time
+import process
+
+class MeasureResult {
+    medianMs: float
+    output: str
+
+    func init(medianMs: float, output: str) {
+        this.medianMs = medianMs
+        this.output = output
+    }
+}
+
+class BundlerEntry {
+    name: str
+    timeMs: float
+    bundleBytes: int
+    output: str
+
+    func init(name: str, timeMs: float, bundleBytes: int, output: str) {
+        this.name = name
+        this.timeMs = timeMs
+        this.bundleBytes = bundleBytes
+        this.output = output
+    }
+}
+
+## Shell-quotes an argument safely with single quotes.
+func shQuote(s: str) -> str {
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+## Resolves an executable on PATH or returns an empty string if unavailable.
+func findExe(name: str) -> str {
+    return process.capture("command -v " + shQuote(name) + " 2>/dev/null").trim()
+}
+
+## Escapes a string literal for JSON output.
+func jsonStr(s: str) -> str {
+    esc = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return "\"" + esc + "\""
+}
+
+## Pads a string on the right with spaces to reach `width`.
+func alignLeft(s: str, width: int) -> str {
+    if len(s) >= width { return s }
+    return s + " ".repeat(width - len(s))
+}
+
+## Pads a string on the left with spaces to reach `width`.
+func alignRight(s: str, width: int) -> str {
+    if len(s) >= width { return s }
+    return " ".repeat(width - len(s)) + s
+}
+
+## Computes the median of a non-empty list of floats.
+func medianFloat(vals: list<float>) -> float {
+    n = len(vals)
+    if n == 0 { return 0.0 }
+    arr = list<float>()
+    for i in range(n) { arr.push(vals[i]) }
+    for i in range(1, n) {
+        key = arr[i]
+        j = i - 1
+        while j >= 0 && arr[j] > key {
+            arr[j + 1] = arr[j]
+            j -= 1
+        }
+        arr[j + 1] = key
+    }
+    mid = n / 2
+    if (n % 2) == 1 { return arr[mid] }
+    return (arr[mid - 1] + arr[mid]) / 2.0
+}
+
+## Executes a command with optional working directory, returning trimmed stdout or exiting on failure.
+func runChecked(cmd: str, cwd: str, outFile: str, errFile: str) -> str {
+    fullCmd = "NO_COLOR=1 " + cmd + " >" + shQuote(outFile) + " 2>" + shQuote(errFile)
+    if cwd != "" {
+        fullCmd = "cd " + shQuote(cwd) + " && " + fullCmd
+    }
+    rc = process.exec(fullCmd)
+    out = ""
+    if file.exists(outFile) { out = file.readAll(outFile).trim() }
+    if rc != 0 {
+        err = ""
+        if file.exists(errFile) { err = file.readAll(errFile).trim() }
+        print("Error: command failed (rc=" + str(rc) + "): " + cmd)
+        if out != "" { print(out) }
+        if err != "" { print(err) }
+        os.exit(1)
+    }
+    return out
+}
+
+## Measures median wall-clock execution time in milliseconds across `runs` trials after `warmup`.
+func measure(cmd: str, runs: int, warmup: int, cwd: str, tmpDir: str) -> MeasureResult {
+    outFile = tmpDir + "/_stdout.txt"
+    errFile = tmpDir + "/_stderr.txt"
+    out0 = ""
+    for _ in range(warmup) {
+        out0 = runChecked(cmd, cwd, outFile, errFile)
+    }
+    times = list<float>()
+    for _ in range(runs) {
+        t0 = time.nowNs()
+        out = runChecked(cmd, cwd, outFile, errFile)
+        dt = float(time.nowNs() - t0) / 1000000.0
+        if out0 == "" { out0 = out }
+        times.push(dt)
+    }
+    med = medianFloat(times)
+    return MeasureResult(med, out0)
+}
+
+func main() {
+    cwd = os.cwd()
+    benchDir = cwd
+    if file.exists(cwd + "/benchmarks/run.up") {
+        benchDir = cwd + "/benchmarks"
+    }
+
+    uptransBin = findExe("uptrans")
+    if uptransBin == "" { uptransBin = os.env("HOME") + "/.local/bin/uptrans" }
+    webpackBin = findExe("webpack")
+    if webpackBin == "" { webpackBin = "/tmp/upx_bench_tools/node_modules/.bin/webpack" }
+    viteBin = findExe("vite")
+    if viteBin == "" { viteBin = "/tmp/upx_bench_tools/node_modules/.bin/vite" }
+
+    td = "/tmp/uptrans_wb_bench_" + str(os.pid()) + "_" + str(time.nowMs())
+    usSrc = td + "/us_proj/src"
+    jsSrc = td + "/js_proj/src"
+    file.mkdirAll(usSrc)
+    file.mkdirAll(jsSrc)
+
+    svg = "<!-- icon --><svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><circle cx='12' cy='12' r='10'/></svg>"
+    css = "/* bench */\n.badge { background: url('./icon.svg'); color: #111; padding: 8px; }\n"
+    file.writeAll(usSrc + "/icon.svg", svg)
+    file.writeAll(usSrc + "/style.css", css)
+    file.writeAll(jsSrc + "/icon.svg", svg)
+    file.writeAll(jsSrc + "/style.css", css)
+
+    numMods = 50
+    for i in range(numMods) {
+        if i == 0 {
+            file.writeAll(usSrc + "/m0.up", "export func calc0(x: int) -> int { return x + 1 }\n")
+            file.writeAll(jsSrc + "/m0.js", "export function calc0(x) { return x + 1; }\n")
+        } else {
+            prev = str(i - 1)
+            cur = str(i)
+            addVal = str(i + 1)
+            file.writeAll(usSrc + "/m" + cur + ".up", "import { calc" + prev + " } from './m" + prev + "'\nexport func calc" + cur + "(x: int) -> int { return calc" + prev + "(x) + " + addVal + " }\n")
+            file.writeAll(jsSrc + "/m" + cur + ".js", "import { calc" + prev + " } from './m" + prev + ".js';\nexport function calc" + cur + "(x) { return calc" + prev + "(x) + " + addVal + "; }\n")
+        }
+    }
+
+    last = str(numMods - 1)
+    file.writeAll(usSrc + "/entry.up", "import './style.css'\nimport { calc" + last + " } from './m" + last + "'\nconsole.log(calc" + last + "(10))\n")
+    file.writeAll(jsSrc + "/entry.js", "import { calc" + last + " } from './m" + last + ".js';\nconsole.log(calc" + last + "(10));\n")
+
+    entries = list<BundlerEntry>()
+    outFile = td + "/_node_out.txt"
+    errFile = td + "/_node_err.txt"
+
+    usOut = td + "/us_dist/bundle.js"
+    utCmd = shQuote(uptransBin) + " web bundle " + shQuote(usSrc + "/entry.up") + " -o " + shQuote(usOut) + " --sourcemap --minify"
+    resUt = measure(utCmd, 5, 1, "", td)
+    outUt = runChecked("node " + shQuote(usOut), "", outFile, errFile)
+    utSize = file.size(usOut)
+    entries.push(BundlerEntry("uptrans web bundle", resUt.medianMs, utSize, outUt))
+    print("[bundler 50 mods] " + alignLeft("uptrans web bundle", 20) + ": " + alignRight(resUt.medianMs.toFloat(2), 8) + " ms  (" + str(utSize) + " B, out=" + outUt + ")")
+    io.flush()
+
+    if file.exists(webpackBin) {
+        wpCfg = td + "/js_proj/webpack.config.cjs"
+        wpOutDir = td + "/wp_dist"
+        wpTmpl = """module.exports = {
+  mode: 'production',
+  devtool: 'source-map',
+  entry: './src/entry.js',
+  output: { path: __WP_OUT__, filename: 'bundle.js' },
+};
+"""
+        file.writeAll(wpCfg, wpTmpl.replace("__WP_OUT__", jsonStr(wpOutDir)))
+        wpCmd = shQuote(webpackBin) + " --config " + shQuote(wpCfg)
+        resWp = measure(wpCmd, 5, 1, td + "/js_proj", td)
+        outWp = runChecked("node " + shQuote(wpOutDir + "/bundle.js"), "", outFile, errFile)
+        if outWp != outUt {
+            print("Error: Webpack 5 output mismatch: got " + outWp + ", expected " + outUt)
+            _ = process.exec("rm -rf " + shQuote(td))
+            os.exit(1)
+        }
+        wpSize = file.size(wpOutDir + "/bundle.js")
+        entries.push(BundlerEntry("Webpack 5", resWp.medianMs, wpSize, outWp))
+        print("[bundler 50 mods] " + alignLeft("Webpack 5", 20) + ": " + alignRight(resWp.medianMs.toFloat(2), 8) + " ms  (" + str(wpSize) + " B, out=" + outWp + ")")
+        io.flush()
+    }
+
+    if file.exists(viteBin) {
+        vtCfg = td + "/js_proj/vite.config.mjs"
+        vtOut = td + "/vt_dist"
+        vtTmpl = """export default {
+  build: {
+    outDir: __VT_OUT__,
+    sourcemap: true,
+    lib: { entry: 'src/entry.js', formats: ['es'], fileName: () => 'bundle.js' }
+  }
+};
+"""
+        file.writeAll(vtCfg, vtTmpl.replace("__VT_OUT__", jsonStr(vtOut)))
+        vtCmd = shQuote(viteBin) + " build --config " + shQuote(vtCfg)
+        resVt = measure(vtCmd, 5, 1, td + "/js_proj", td)
+        outVt = runChecked("node " + shQuote(vtOut + "/bundle.js"), "", outFile, errFile)
+        if outVt != outUt {
+            print("Error: Vite 6 output mismatch: got " + outVt + ", expected " + outUt)
+            _ = process.exec("rm -rf " + shQuote(td))
+            os.exit(1)
+        }
+        vtSize = file.size(vtOut + "/bundle.js")
+        entries.push(BundlerEntry("Vite 6", resVt.medianMs, vtSize, outVt))
+        print("[bundler 50 mods] " + alignLeft("Vite 6", 20) + ": " + alignRight(resVt.medianMs.toFloat(2), 8) + " ms  (" + str(vtSize) + " B, out=" + outVt + ")")
+        io.flush()
+    }
+
+    sb = StrBuf()
+    sb.append("{\n  \"bundler\": {\n")
+    for i in range(len(entries)) {
+        e = entries[i]
+        if i > 0 { sb.append(",\n") }
+        sb.append("    " + jsonStr(e.name) + ": {\n" +
+            "      \"time_ms\": " + e.timeMs.toFloat(2) + ",\n" +
+            "      \"bundle_bytes\": " + str(e.bundleBytes) + ",\n" +
+            "      \"output\": " + jsonStr(e.output) + "\n" +
+            "    }")
+    }
+    sb.append("\n  }\n}\n")
+
+    outJson = benchDir + "/results.json"
+    file.writeAll(outJson, sb.str())
+    _ = process.exec("rm -rf " + shQuote(td))
+    print("\nSaved bundler benchmark results to " + outJson)
+}
