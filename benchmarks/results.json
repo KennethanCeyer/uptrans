@@ -1,0 +1,19 @@
+{
+  "bundler": {
+    "uptrans web bundle": {
+      "time_ms": 17.1,
+      "bundle_bytes": 13135,
+      "output": "1285"
+    },
+    "Webpack 5": {
+      "time_ms": 864.5,
+      "bundle_bytes": 76,
+      "output": "1285"
+    },
+    "Vite 6": {
+      "time_ms": 1145.54,
+      "bundle_bytes": 1943,
+      "output": "1285"
+    }
+  }
+}

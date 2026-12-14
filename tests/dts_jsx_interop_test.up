@@ -1,0 +1,63 @@
+import file
+import TypeRegistry from upx_d_type
+import dtsLoadSource, dtsResolvePackage from dts_provider
+import jsxIsJsxFile, jsxParse, jsxUsesJsx, jsxCleanText, jsxIsIntrinsicTag, jsxEscapeStr from jsx_plugin
+import interopLoadTypes, interopNormalizePath, interopStripJsExt from js_interop
+
+test "dts plugin parses TypeScript .d.ts into TypeRegistry" {
+    reg = TypeRegistry()
+    dtsSrc = """
+declare module "react" {
+    export function useState<T>(initial: T): [T, (v: T) => void];
+    export interface ReactNode {
+        key?: string;
+    }
+    export type FC<P> = (props: P) => ReactNode;
+}
+declare global {
+    const __BUILD_ID__: string;
+}
+"""
+    cnt = dtsLoadSource(reg, dtsSrc, "react.d.ts", "react")
+    assertTrue(cnt >= 3)
+    assertTrue(reg.hasSymbol("react", "useState"))
+    assertTrue(reg.lookupGlobal("__BUILD_ID__") >= 0)
+    tmpPkg = "/tmp/uptrans_dts_pkg_test"
+    file.mkdirAll(tmpPkg + "/node_modules/@types/react")
+    file.writeAll(tmpPkg + "/node_modules/@types/react/index.d.ts", "export function useState<T>(v: T): [T, (x: T) => void];\n")
+    p = dtsResolvePackage(tmpPkg, "react")
+    assertTrue(p.endsWith(".d.ts"))
+}
+
+test "jsx plugin isolates JSX syntax from pure .up core" {
+    assertTrue(jsxIsJsxFile("App.upx"))
+    assertTrue(jsxIsJsxFile("App.usx"))
+    assertFalse(jsxIsJsxFile("math.up"))
+    assertTrue(jsxIsIntrinsicTag("div"))
+    assertFalse(jsxIsIntrinsicTag("TapButton"))
+    assertEq(jsxCleanText("hello\n  world\n"), "hello world")
+    assertEq(jsxEscapeStr("a\"b\nc"), "\"a\\\"b\\nc\"")
+
+    jsxCode = "export func Btn(label: str) { return <button className=\"b\">{label}</button> }"
+    pUsx = jsxParse(jsxCode, "Btn.upx")
+    assertEq(len(pUsx.errs), 0)
+    assertTrue(jsxUsesJsx(pUsx))
+}
+
+test "js_interop resolves .up, .ts, .js + .up.d.type declarations" {
+    tmpDir = "/tmp/uptrans_interop_test"
+    file.mkdirAll(tmpDir)
+    file.writeAll(tmpDir + "/legacy.js", "export function mul(a, b) { return a * b; }\n")
+    file.writeAll(tmpDir + "/legacy.up.d.type", "func mul(a: int, b: int) -> int\n")
+    file.writeAll(tmpDir + "/helper.ts", "export function greet(name: string): string { return name; }\n")
+    reg = TypeRegistry()
+    tJs = interopLoadTypes(reg, tmpDir + "/main.up", "./legacy", tmpDir)
+    assertEq(tJs.kind, "js")
+    assertFalse(tJs.needsDType)
+    assertTrue(reg.hasSymbol("./legacy", "mul"))
+    tTs = interopLoadTypes(reg, tmpDir + "/main.up", "./helper", tmpDir)
+    assertEq(tTs.kind, "ts")
+    assertTrue(reg.hasSymbol("./helper", "greet"))
+    assertEq(interopNormalizePath("/a/b/c", "../d/./e"), "/a/b/d/e")
+    assertEq(interopStripJsExt("foo.upx"), "foo")
+}

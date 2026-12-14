@@ -1,0 +1,235 @@
+# Coverage tests for uptrans ES2022 emitter, bundler, npm linker, plugins, LSP, and CLI.
+
+import file
+import process
+import UsParser, usParseSource from upx_parser
+import TypeRegistry, usLoadDTypeFile from upx_d_type
+import UsTypeChecker from upx_types
+import usEmitJs from js_emit
+import dtsLoadFile, dtsResolvePackage, dtsLoadPackage from dts_provider
+import jsxParse from jsx_plugin
+import interopResolveImport, interopLoadTypes, interopNormalizePath from js_interop
+import assetMimeType, assetMinifyCss, assetProcessFile, assetProcessCss from asset_pipeline
+import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
+import usLspResolveSymbol, usLspFormatDiags, usLspHandleMessage from uptrans_lsp
+import uptransRunCli from cli
+
+test "cov: js_emit full language matrix (up + TS + JS + JSX)" {
+    fullSrc = """
+import DefaultPkg from 'pkg-a'
+import DefaultPkg2, { a as aAlias, type TypeOnly } from 'pkg-b'
+import DefaultPkg3, * as nsB from 'pkg-c'
+import * as allC from 'pkg-d'
+import type { PureType } from 'pkg-e'
+import './app.css'
+import helperMod as hmod
+import x1, x2 as x2a from sub.mod
+
+export type Cond<T> = T extends str ? int : bool
+export interface BaseI<T = int> extends Record<str, T> {
+    readonly code: int
+    run<U>(v: U): T
+}
+export enum Status {
+    Neg = -1,
+    Ok = 0,
+    Done = "done"
+}
+export abstract class Animal<T> extends BaseObj implements BaseI<T> {
+    static count: int = 0
+    private readonly id?: str = "a"
+    constructor(public name: str, ...tags: str[]) {
+        super(name)
+        this.name = name
+    }
+    static async *genItems(n: int = 2) {
+        yield n
+        yield* [1, 2]
+    }
+    get label(): str { return this.name }
+    set label(v: str) { this.name = v }
+    func speak() -> str => this.name
+    side func steps() -> int { down 1 }
+}
+
+export default func mainEntry<T>({ a, b: b2 = 1, ...rest }: { a: int; b?: int }, [h, , ...tail]: list<int>) -> int where T: Numeric {
+    arr = [1, ...[2, 3]]
+    obj = { a, "str-k": 1, [a]: 3, ...rest }
+    fn4 = x => x * 2
+    v2 = a |> fn4
+    v3 = obj?.a ?? 0
+    v14 = 10 ~/ 3
+    v25 = up fn4(5)
+    ui = <>
+        <App.Header key="k1" title="Hi" disabled data-x={1} {...obj}>
+            Hello world {a}
+            <br />
+        </App.Header>
+    </>
+    return a
+}
+
+export * from './re1'
+export * as nsRe from './re2'
+export { a1, a2 as a2Exp, type Cond } from './re3'
+export const CONST_VAL: int = 10
+export let LET_VAL = 20
+"""
+    p = jsxParse(fullSrc, "full.upx")
+    if len(p.errs) > 0 { throw "full parse err: " + p.errs[0] }
+    em = usEmitJs(p, fullSrc, "full.upx", "full.js")
+    assertTrue(len(em.js) > 500)
+    assertTrue(em.usedJsx)
+    assertTrue(em.usedConcurrency)
+    assertTrue(em.sourceMapJson.contains("\"version\": 3"))
+}
+
+test "cov: bundler with npm React .upx app, HTML template, public dir, and error paths" {
+    tmpApp = "/tmp/uptrans_react_web_test"
+    process.exec("rm -rf '" + tmpApp + "'")
+    file.mkdirAll(tmpApp + "/src")
+    file.mkdirAll(tmpApp + "/public")
+    file.writeAll(tmpApp + "/package.json", "{\"name\":\"demo\"}\n")
+    file.mkdirAll(tmpApp + "/node_modules/react")
+    file.mkdirAll(tmpApp + "/node_modules/react-dom")
+    file.mkdirAll(tmpApp + "/node_modules/@types/react")
+    file.writeAll(tmpApp + "/node_modules/react/package.json", "{\"name\":\"react\",\"main\":\"index.js\",\"exports\":{\".\":\"./index.js\",\"./jsx-runtime\":\"./jsx-runtime.js\"}}\n")
+    file.writeAll(tmpApp + "/node_modules/react/index.js", "exports.createElement = function(t, p, c) { return { t: t, p: p, c: c }; };\n")
+    file.writeAll(tmpApp + "/node_modules/react/jsx-runtime.js", "exports.jsx = function(t, p) { return { t: t, p: p }; }; exports.jsxs = exports.jsx; exports.Fragment = 'frag';\n")
+    file.writeAll(tmpApp + "/node_modules/react-dom/package.json", "{\"name\":\"react-dom\",\"exports\":{\"./client\":\"./client.js\"}}\n")
+    file.writeAll(tmpApp + "/node_modules/react-dom/client.js", "exports.createRoot = function(el) { return { render: function(v) { return v; } }; };\n")
+    file.writeAll(tmpApp + "/node_modules/@types/react/index.d.ts", "export function useState<T>(init: T): [T, (v: T) => void];\n")
+    file.writeAll(tmpApp + "/public/robots.txt", "User-agent: *\n")
+    file.writeAll(tmpApp + "/index.html", "<!doctype html><html><head><script type=\"module\" src=\"/src/main.upx\"></script></head><body><div id=\"root\"></div></body></html>")
+    file.writeAll(tmpApp + "/src/app.css", "body { color: #fff; }\n")
+    file.writeAll(tmpApp + "/src/App.upx", """export func App() {
+    return <main data-testid="ok">uptrans React</main>
+}
+""")
+    file.writeAll(tmpApp + "/src/main.upx", """import { createRoot } from 'react-dom/client'
+import './app.css'
+import { App } from './App'
+const root = document.getElementById('root')
+if root {
+    createRoot(root).render(<App />)
+}
+""")
+    opts = BundleOptions(tmpApp + "/src/main.upx", tmpApp + "/dist")
+    opts.htmlTemplate = tmpApp + "/index.html"
+    opts.publicDir = tmpApp + "/public"
+    opts.minify = true
+    opts.compress = true
+    opts.sourceMap = true
+    br = bundleWeb(opts)
+    if !br.ok { throw "react web bundle failed: " + br.errMsg }
+    assertTrue(file.exists(br.outJsPath))
+    assertTrue(file.exists(br.outMapPath))
+    assertTrue(file.exists(tmpApp + "/dist/index.html"))
+    assertTrue(file.exists(tmpApp + "/dist/robots.txt"))
+    smJson = file.readAll(br.outMapPath)
+    assertTrue(smJson.contains("App.upx"))
+
+    badOpts = BundleOptions("/tmp/nonexistent_entry.up", "/tmp/out_none")
+    assertFalse(bundleWeb(badOpts).ok)
+    reg = TypeRegistry()
+    assertFalse(bundleEmitSingleFile("/tmp/nonexistent.up", "/tmp/x.js", false, false, reg).ok)
+    assertEq(assetMimeType("a.woff"), "font/woff")
+    assertEq(assetMimeType("a.ttf"), "font/ttf")
+    assertEq(assetMimeType("a.eot"), "application/vnd.ms-fontobject")
+    assertEq(assetMimeType("a.jpg"), "image/jpeg")
+    assertEq(assetMimeType("a.webp"), "image/webp")
+    assertEq(assetMimeType("a.ico"), "image/x-icon")
+    assertEq(assetMimeType("a.bin"), "application/octet-stream")
+    dtsLoadPackage(reg, tmpApp, "react")
+    assertTrue(reg.loadedMods.has("react"))
+    assertEq(interopResolveImport(tmpApp + "/src/main.upx", "./does_not_exist", tmpApp).kind, "missing")
+    assertEq(interopResolveImport(tmpApp + "/src/main.upx", "./data.json", tmpApp).kind, "json")
+}
+
+test "edge: js_emit, bundler, web_assets, js_interop, dts, lsp, and cli branches" {
+    tmpB = "/tmp/uptrans_bundle_edge"
+    process.exec("rm -rf '" + tmpB + "'")
+    file.mkdirAll(tmpB + "/src")
+    file.writeAll(tmpB + "/src/lib.up", """export async func fetchVal() -> int { return 1 }
+export class Box { v: int = 1 }
+export const K = 7
+export let M = 8
+export default 99
+""")
+    file.writeAll(tmpB + "/src/entry.up", """import defVal from './lib'
+import * as libNs from './lib'
+console.log(defVal, libNs.K, libNs.M)
+""")
+    opts = BundleOptions(tmpB + "/src/entry.up", tmpB + "/out_dir")
+    opts.compress = true
+    br = bundleWeb(opts)
+    if !br.ok { throw "native edge bundle failed: " + br.errMsg }
+    assertTrue(file.exists(tmpB + "/out_dir/bundle.js"))
+    outN = process.capture("node '" + tmpB + "/out_dir/bundle.js' 2>&1").trim()
+    assertEq(outN, "99 7 8")
+
+    file.writeAll(tmpB + "/src/bad_parse.up", "func ( {")
+    file.writeAll(tmpB + "/src/bad_type.up", "const x: any = 1")
+    reg = TypeRegistry()
+    assertFalse(bundleEmitSingleFile(tmpB + "/src/bad_parse.up", tmpB + "/x1.js", false, true, reg).ok)
+    assertFalse(bundleEmitSingleFile(tmpB + "/src/bad_type.up", tmpB + "/x2.js", false, true, reg).ok)
+    assertFalse(bundleEmitDir(tmpB + "/src", tmpB + "/emit_fail", false, true).ok)
+    assertFalse(bundleWeb(BundleOptions(tmpB + "/src/bad_parse.up", tmpB + "/bp")).ok)
+    assertFalse(bundleWeb(BundleOptions(tmpB + "/src/bad_type.up", tmpB + "/bt")).ok)
+
+    file.writeAll(tmpB + "/src/tiny.png", "PNGDATA")
+    arInline = assetProcessFile(tmpB + "/src/tiny.png", tmpB + "/out_dir", 1024, false)
+    assertTrue(arInline.inlined)
+    assertTrue(arInline.publicUrl.startsWith("data:image/png;base64,"))
+    arFile = assetProcessFile(tmpB + "/src/tiny.png", tmpB + "/out_dir", 0, true)
+    assertFalse(arFile.inlined)
+    assertTrue(file.exists(arFile.emittedPath))
+    assertEq(assetProcessFile(tmpB + "/src/nope.png", tmpB + "/out_dir", 0, false).rawBytes, 0)
+    assertEq(assetProcessCss(tmpB + "/src/nope.css", tmpB + "/out_dir", 0, true, false), "")
+    assertEq(assetMinifyCss("a { content: \"a\\\"b\"; }"), "a { content: \"a\\\"b\"; }")
+
+    file.mkdirAll(tmpB + "/sub_js"); file.writeAll(tmpB + "/sub_js/index.js", "export const D = 1;\n")
+    file.writeAll(tmpB + "/sub_js/index.d.ts", "export declare const D: number;\n")
+    assertEq(interopNormalizePath("a", "../../b"), "../b")
+    assertEq(dtsLoadFile(reg, tmpB + "/no_such.d.ts", "x"), 0)
+    assertEq(usLoadDTypeFile(reg, tmpB + "/no_such.up.d.type", "x"), 0)
+    file.mkdirAll(tmpB + "/node_modules/@types/node")
+    file.writeAll(tmpB + "/node_modules/@types/node/index.d.ts", "export function readFileSync(p: string): string;\n")
+    assertTrue(dtsResolvePackage(tmpB, "node:fs").endsWith(".d.ts"))
+    assertEq(dtsResolvePackage(tmpB, "no_such_pkg_xyz"), "")
+
+    docs = Map<str, str>()
+    lspUri = "file://" + tmpB + "/src/lsp_demo.up"
+    lspCode = """import { D } from '../sub_js'
+class MyCls {}
+enum MyEnum { X = 1 }
+interface MyIface { a: int }
+type MyAlias = int
+let myVar = 1
+const myConst = 2
+const badAny: any = 3
+"""
+    docs[lspUri] = lspCode
+    assertTrue(usLspFormatDiags(lspUri, lspCode).contains("E_DYNAMIC_TYPE"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 0, 9).defUri.endsWith(".d.ts"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 1, 7).markdown.contains("class MyCls"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 2, 6).markdown.contains("enum MyEnum"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 3, 11).markdown.contains("interface MyIface"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 4, 6).markdown.contains("type MyAlias"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 5, 5).markdown.contains("myVar"))
+    assertTrue(usLspResolveSymbol(lspUri, lspCode, 6, 7).markdown.contains("myConst"))
+    assertFalse(usLspResolveSymbol(lspUri, lspCode, 1, 0).found)
+    assertTrue(usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///missing\"},\"position\":{\"line\":0,\"character\":0}}}", docs).contains("null"))
+    assertEq(usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"method\":\"unknown/notif\"}", docs), "")
+
+    c3 = list<str>(); c3.push("uptrans"); c3.push("check"); c3.push(tmpB + "/src/bad_type.up")
+    assertEq(uptransRunCli(c3), 1)
+    c4 = list<str>(); c4.push("uptrans"); c4.push("check"); c4.push(tmpB + "/src/missing.up")
+    assertEq(uptransRunCli(c4), 1)
+    c7 = list<str>(); c7.push("uptrans"); c7.push("emit-js"); c7.push(tmpB + "/src/lib.up"); c7.push("--no-sourcemap"); c7.push("--no-check")
+    assertEq(uptransRunCli(c7), 0)
+    c8 = list<str>(); c8.push("uptrans"); c8.push("emit-js"); c8.push(tmpB + "/src/bad_parse.up"); c8.push("-o"); c8.push(tmpB + "/fail.js")
+    assertEq(uptransRunCli(c8), 1)
+    c10 = list<str>(); c10.push("uptrans"); c10.push("web"); c10.push("bundle"); c10.push(tmpB + "/src/bad_parse.up"); c10.push("--no-sourcemap"); c10.push("--no-check"); c10.push("--inline-limit"); c10.push("0"); c10.push("--html"); c10.push("x"); c10.push("--public-dir"); c10.push("y")
+    assertEq(uptransRunCli(c10), 1)
+}

@@ -1,0 +1,8 @@
+# uptrans CLI entrypoint delegating to testable `cli.up`
+import os
+import uptransRunCli from cli
+
+func main() {
+    rc = uptransRunCli(os.args())
+    if rc != 0 { os.exit(rc) }
+}

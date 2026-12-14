@@ -1,0 +1,55 @@
+import file
+import process
+import uptransRunCli, uptransUsage from cli
+
+test "uptrans CLI dispatches version, help, check, emit-js, and web bundle" {
+    assertTrue(uptransUsage().contains("uptrans web bundle"))
+
+    a0 = list<str>(); a0.push("uptrans")
+    assertEq(uptransRunCli(a0), 0)
+
+    av = list<str>(); av.push("uptrans"); av.push("version")
+    assertEq(uptransRunCli(av), 0)
+
+    ah = list<str>(); ah.push("uptrans"); ah.push("help")
+    assertEq(uptransRunCli(ah), 0)
+
+    au = list<str>(); au.push("uptrans"); au.push("unknown_cmd")
+    assertEq(uptransRunCli(au), 1)
+
+    tmpDir = "/tmp/uptrans_cli_test"
+    process.exec("rm -rf '" + tmpDir + "'")
+    file.mkdirAll(tmpDir + "/src")
+    file.writeAll(tmpDir + "/src/hello.up", """
+func double(x: int) -> int => x * 2
+print(double(21))
+""")
+
+    ac = list<str>(); ac.push("uptrans"); ac.push("check"); ac.push(tmpDir + "/src")
+    assertEq(uptransRunCli(ac), 0)
+
+    acFile = list<str>(); acFile.push("uptrans"); acFile.push("check"); acFile.push(tmpDir + "/src/hello.up")
+    assertEq(uptransRunCli(acFile), 0)
+
+    acEmpty = list<str>(); acEmpty.push("uptrans"); acEmpty.push("check")
+    assertEq(uptransRunCli(acEmpty), 1)
+
+    aej = list<str>(); aej.push("uptrans"); aej.push("emit-js"); aej.push(tmpDir + "/src/hello.up"); aej.push("-o"); aej.push(tmpDir + "/out/hello.js"); aej.push("--sourcemap")
+    assertEq(uptransRunCli(aej), 0)
+    assertTrue(file.exists(tmpDir + "/out/hello.js"))
+    assertTrue(file.exists(tmpDir + "/out/hello.js.map"))
+
+    aejDir = list<str>(); aejDir.push("uptrans"); aejDir.push("emit-js"); aejDir.push(tmpDir + "/src"); aejDir.push("-o"); aejDir.push(tmpDir + "/out_dir")
+    assertEq(uptransRunCli(aejDir), 0)
+
+    aejMiss = list<str>(); aejMiss.push("uptrans"); aejMiss.push("emit-js")
+    assertEq(uptransRunCli(aejMiss), 1)
+
+    awb = list<str>(); awb.push("uptrans"); awb.push("web"); awb.push("bundle"); awb.push(tmpDir + "/src/hello.up"); awb.push("-o"); awb.push(tmpDir + "/web/bundle.js"); awb.push("--minify"); awb.push("--compress")
+    assertEq(uptransRunCli(awb), 0)
+    assertTrue(file.exists(tmpDir + "/web/bundle.js"))
+    assertTrue(file.exists(tmpDir + "/web/bundle.js.map"))
+
+    awbMiss = list<str>(); awbMiss.push("uptrans"); awbMiss.push("web"); awbMiss.push("bundle")
+    assertEq(uptransRunCli(awbMiss), 1)
+}

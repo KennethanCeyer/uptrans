@@ -1,0 +1,196 @@
+# uptrans: ES2022 transpiler, .upx JSX compiler, and zero-dependency web bundler for up.
+# Shares compiler frontend/diagnostics with `up` (`../src`) and `upx` (`../upx/src`).
+
+import os
+import io
+import file
+import process
+import Diag, diagRender from diag
+import loaderDirOf from loader
+import TypeRegistry from upx_d_type
+import usCheckProgram from upx_types
+import UsNode from upx_ast
+import BundleOptions, bundleParseAny, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot from bundler
+import interopLoadTypes from js_interop
+import usLspRun from uptrans_lsp
+
+func uptransUsage() -> str {
+    return """uptrans 0.1.0 (ES2022 Transpiler and Web Bundler for up)
+
+Usage:
+  uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--no-check]
+  uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check]
+  uptrans check <file.up|file.upx|dir>          Strict static type-check (.up.d.type + .d.ts)
+  uptrans lsp                                   Start uptrans Language Server (stdio)
+  uptrans version                               Print version"""
+}
+
+func uptransPrintDiags(diags: list<Diag>, sources: Map<str, str>) -> nil {
+    for i in range(len(diags)) {
+        io.eprintln(diagRender(diags[i], sources))
+    }
+}
+
+func uptransCheckOneFile(fp: str, reg: TypeRegistry) -> int {
+    if !file.exists(fp) {
+        io.eprintln("uptrans check: file not found: " + fp)
+        return 1
+    }
+    src = file.readAll(fp)
+    p = bundleParseAny(src, fp)
+    srcs = Map<str, str>(); srcs[fp] = src
+    if len(p.errs) > 0 {
+        uptransPrintDiags(p.diags, srcs)
+        return 1
+    }
+    projRoot = bundleFindProjectRoot(loaderDirOf(fp))
+    for i in range(len(p.imports)) {
+        imp = p.nodes[p.imports[i]]
+        if imp.kind == UsNode.UsImportDecl {
+            interopLoadTypes(reg, fp, imp.s1, projRoot)
+        }
+    }
+    td = usCheckProgram(p, reg)
+    if len(td) > 0 {
+        uptransPrintDiags(td, srcs)
+        return 1
+    }
+    return 0
+}
+
+func uptransCmdCheck(args: list<str>) -> int {
+    if len(args) < 3 {
+        io.eprintln("uptrans check: specify a .up/.upx file or directory")
+        return 1
+    }
+    target = args[2]
+    reg = TypeRegistry()
+    if file.isDir(target) {
+        found = process.capture("find '" + target + "' \\( -name '*.up' -o -name '*.upx' -o -name '*.us' -o -name '*.usx' \\) -not -path '*/node_modules/*' | sort")
+        lines = found.split("\n")
+        checked = 0
+        errs = 0
+        for i in range(len(lines)) {
+            fp = lines[i].trim()
+            if fp == "" { continue }
+            if uptransCheckOneFile(fp, reg) != 0 { errs += 1 }
+            checked += 1
+        }
+        if errs > 0 { return 1 }
+        print("uptrans check: " + str(checked) + " file(s) OK")
+        return 0
+    }
+    if uptransCheckOneFile(target, reg) != 0 { return 1 }
+    print("uptrans check: " + target + " OK")
+    return 0
+}
+
+func uptransCmdEmitJs(args: list<str>) -> int {
+    inPath = ""
+    outPath = ""
+    emitMap = true
+    strictTypes = true
+    i = 2
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
+        else if a == "--sourcemap" { emitMap = true }
+        else if a == "--no-sourcemap" { emitMap = false }
+        else if a == "--no-check" { strictTypes = false }
+        else if !a.startsWith("-") { inPath = a }
+        i += 1
+    }
+    if inPath == "" {
+        io.eprintln("uptrans emit-js: missing input file or directory")
+        return 1
+    }
+    if file.isDir(inPath) {
+        if outPath == "" { outPath = "dist" }
+        r = bundleEmitDir(inPath, outPath, emitMap, strictTypes)
+        if !r.ok {
+            io.eprintln("uptrans emit-js failed: " + r.errMsg)
+            return 1
+        }
+        print("uptrans emit-js: emitted " + str(r.moduleCount) + " module(s) to " + outPath)
+        return 0
+    }
+    if outPath == "" { outPath = inPath + ".js" }
+    reg = TypeRegistry()
+    r = bundleEmitSingleFile(inPath, outPath, emitMap, strictTypes, reg)
+    if !r.ok {
+        io.eprintln("uptrans emit-js failed: " + r.errMsg)
+        return 1
+    }
+    print("uptrans emit-js: " + outPath)
+    return 0
+}
+
+func uptransCmdWebBundle(args: list<str>) -> int {
+    entry = ""
+    outPath = "dist"
+    sourceMap = true
+    minify = false
+    compress = false
+    inlineLimit = 4096
+    htmlTpl = ""
+    pubDir = ""
+    strictTypes = true
+    i = 3
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
+        else if a == "--sourcemap" { sourceMap = true }
+        else if a == "--no-sourcemap" { sourceMap = false }
+        else if a == "--minify" { minify = true }
+        else if a == "--compress" { compress = true }
+        else if a == "--inline-limit" && i + 1 < len(args) { i += 1; inlineLimit = args[i].toInt() }
+        else if a == "--html" && i + 1 < len(args) { i += 1; htmlTpl = args[i] }
+        else if a == "--public-dir" && i + 1 < len(args) { i += 1; pubDir = args[i] }
+        else if a == "--no-check" { strictTypes = false }
+        else if !a.startsWith("-") { entry = a }
+        i += 1
+    }
+    if entry == "" {
+        io.eprintln("uptrans web bundle: missing entry .up/.upx file")
+        return 1
+    }
+    opts = BundleOptions(entry, outPath)
+    opts.sourceMap = sourceMap
+    opts.minify = minify
+    opts.compress = compress
+    opts.inlineLimit = inlineLimit
+    opts.htmlTemplate = htmlTpl
+    opts.publicDir = pubDir
+    opts.strictTypes = strictTypes
+    r = bundleWeb(opts)
+    if !r.ok {
+        io.eprintln("uptrans web bundle failed: " + r.errMsg)
+        return 1
+    }
+    print("uptrans web bundle: " + r.outJsPath + " (" + str(r.moduleCount) + " module(s))")
+    if r.outMapPath != "" { print("  sourcemap: " + r.outMapPath) }
+    if r.outCssPath != "" { print("  css:       " + r.outCssPath) }
+    return 0
+}
+
+func uptransRunCli(args: list<str>) -> int {
+    if len(args) < 2 {
+        print(uptransUsage())
+        return 0
+    }
+    cmd = args[1]
+    if cmd == "version" || cmd == "--version" || cmd == "-v" {
+        print("uptrans 0.1.0 (ES2022 Transpiler and Web Bundler for up)")
+        return 0
+    }
+    if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        print(uptransUsage())
+        return 0
+    }
+    if cmd == "check" { return uptransCmdCheck(args) }
+    if cmd == "emit-js" { return uptransCmdEmitJs(args) }
+    if cmd == "web" && len(args) >= 3 && args[2] == "bundle" { return uptransCmdWebBundle(args) }
+    if cmd == "lsp" { return usLspRun() }
+    io.eprintln("uptrans: unknown command '" + cmd + "'")
+    return 1
+}
