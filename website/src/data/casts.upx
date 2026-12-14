@@ -1,0 +1,60 @@
+const ESC = String.fromCharCode(27)
+const RESET = ESC + "[0m"
+const BOLD = ESC + "[1m"
+const DIM = ESC + "[2m"
+const GREEN = ESC + "[32m"
+const CYAN = ESC + "[36m"
+
+func roundTime(t) {
+    return Math.round(t * 1000) / 1000
+}
+
+func buildCast(title, width, height, entries) {
+    const header = JSON.stringify({
+        version: 2,
+        width: width,
+        height: height,
+        idle_time_limit: 1.5,
+        title: title
+    })
+    const lines = [header]
+    let t = 0.25
+
+    for (let i = 0; i < entries.length; i = i + 1) {
+        const step = entries[i]
+        if step.kind === "cmd" {
+            lines.push(JSON.stringify([roundTime(t), "o", BOLD + "$ " + RESET]))
+            t = t + 0.22
+            const text = step.text
+            let pos = 0
+            while pos < text.length {
+                const chunk = text.slice(pos, pos + 3)
+                lines.push(JSON.stringify([roundTime(t), "o", chunk]))
+                t = t + 0.065
+                pos = pos + 3
+            }
+            t = t + 0.14
+            lines.push(JSON.stringify([roundTime(t), "o", "\r\n"]))
+            t = t + 0.16
+        } else if step.kind === "out" {
+            lines.push(JSON.stringify([roundTime(t), "o", step.text + "\r\n"]))
+            t = t + (step.delay || 0.2)
+        }
+    }
+
+    lines.push(JSON.stringify([roundTime(t), "o", BOLD + "$ " + RESET]))
+    lines.push(JSON.stringify([roundTime(t + 1.8), "o", ""]))
+    return lines.join("\n")
+}
+
+export const UPTRANS_HOME_CAST = buildCast("uptrans - ES2022 & bundler", 80, 16, [
+    { kind: "cmd", text: "uptrans emit-js src/app.up -o dist/app.js --sourcemap" },
+    { kind: "out", text: "  " + GREEN + "[ok]" + RESET + " dist/app.js      4.2 KB " + DIM + "(ES2022)" + RESET, delay: 0.18 },
+    { kind: "out", text: "  " + GREEN + "[ok]" + RESET + " dist/app.js.map  1.8 KB " + DIM + "(VLQ Source Map v3, 2.4 ms)" + RESET, delay: 0.45 },
+    { kind: "cmd", text: "uptrans web bundle src/main.upx -o dist --minify" },
+    { kind: "out", text: "  " + DIM + "graph: 50 modules (React 19 + CSS + inline SVG)" + RESET, delay: 0.22 },
+    { kind: "out", text: "  " + GREEN + "[ok]" + RESET + " " + CYAN + "dist/main.js" + RESET + "     48.6 KB minified", delay: 0.18 },
+    { kind: "out", text: "  " + GREEN + "[ok]" + RESET + " dist/index.html   3.2 KB  " + DIM + "|  cold bundle: 17.1 ms" + RESET, delay: 0.45 },
+    { kind: "cmd", text: "uptrans check src/" },
+    { kind: "out", text: "  " + GREEN + "[ok]" + RESET + " checked 14 files (.up/.upx/.d.ts) -> 0 errors, 0 warnings " + DIM + "(3.8 ms)" + RESET, delay: 0.45 }
+])

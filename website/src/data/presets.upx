@@ -3,7 +3,7 @@
 export const PLAYGROUND_PRESETS = [
     {
         id: "extensions",
-        label: "Extension Methods",
+        label: "Extensions",
         code: `func int.cube() -> int => this * this * this
 func int.clamp(lo: int, hi: int) -> int => min(max(this, lo), hi)
 func str.tag(name: str) -> str => \`<{name}>{this}</{name}>\`
@@ -16,7 +16,7 @@ func main() {
     },
     {
         id: "nullsafe",
-        label: "Null-Safe ?. & Elvis ?:",
+        label: "Null Safety",
         code: `class BundleConfig {
     entry: str
     outDir: str
@@ -43,7 +43,7 @@ func main() {
     },
     {
         id: "pipelines",
-        label: "Functional Pipelines",
+        label: "Pipelines",
         code: `func main() {
     modules = [
         { name: "main.upx", ms: 4.2, cached: false },
@@ -65,7 +65,7 @@ func main() {
     },
     {
         id: "ui-dsl",
-        label: "Receiver UI DSL",
+        label: "UI DSL",
         code: `import uiRoot from ui_dsl
 
 func renderCard(title: str, subtitle: str) -> str {

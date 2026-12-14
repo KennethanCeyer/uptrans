@@ -1,108 +1,128 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AsciiHeroCanvas } from '../components/AsciiHeroCanvas.upx'
-import { CodeBlock } from '../components/CodeBlock.upx'
 import { BundlerBenchmarkChart } from '../components/BundlerBenchmarkChart.upx'
+import { Accordion } from '../components/Accordion.upx'
+import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
+import { UPTRANS_HOME_CAST } from '../data/casts.upx'
+import { runUpInBrowser } from '../lib/upRunner.upx'
 
-const HERO_SNIPPET = `func int.cube() -> int => this * this * this
+const HERO_TABS = [
+    {
+        id: "extensions",
+        label: "Extensions",
+        file: "math.up",
+        code: `func int.cube() -> int => this * this * this
 
 func main() {
-    print((4).cube())
+    print("4 cubed =", (4).cube())
 }`
-
-const QUICK_CMD = "uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public"
-
-const QUICK_EXAMPLES = [
-    {
-        id: "emit-js",
-        label: "emit-js",
-        title: "Compile .up to ES2022 + Source Map v3",
-        lang: "bash",
-        runnable: false,
-        code: `# Transpile one file with VLQ Source Map v3
-uptrans emit-js src/app.up -o dist/app.js --sourcemap
-
-# Mirror an entire directory tree for Node.js or SSR
-uptrans emit-js src -o dist --sourcemap`
     },
     {
-        id: "web-bundle",
-        label: "web bundle",
-        title: "Zero-Dependency Browser Bundle",
-        lang: "bash",
-        runnable: false,
-        code: `# Bundle .upx React 19 app, CSS, fonts, SVG, and node_modules
-uptrans web bundle src/main.upx -o dist \\
-  --sourcemap --minify \\
-  --html index.html \\
-  --public-dir public`
-    },
-    {
-        id: "check",
-        label: "check",
-        title: "Static Type Checking (.up.d.type + .d.ts)",
-        lang: "bash",
-        runnable: false,
-        code: `# Type-check all .up and .upx files against local and npm declarations
-uptrans check src/`
-    },
-    {
-        id: "ui-dsl",
-        label: "Receiver UI DSL",
-        title: "card.up | Escaped HTML Without JSX",
-        lang: "up",
-        runnable: true,
-        code: `import uiRoot from ui_dsl
-
-func renderCard(title: str) -> str {
-    card = uiRoot("section", "card").attr("id", "hero")
-    hdr = card.div("card-header")
-    hdr.span("title", title)
-    hdr.button("btn-primary", "Run").attr("type", "button")
-    return card.renderHtml()
+        id: "nullsafe",
+        label: "Null Safety",
+        file: "config.up",
+        code: `class Config {
+    outDir: str
+    func init(outDir: str) { this.outDir = outDir }
 }
 
 func main() {
-    print(renderCard("uptrans ui_dsl"))
+    cfg: Config? = nil
+    print("outDir:", cfg?.outDir ?: "dist")
+}`
+    },
+    {
+        id: "ui-dsl",
+        label: "UI DSL",
+        file: "card.up",
+        code: `import uiRoot from ui_dsl
+
+func main() {
+    card = uiRoot("section", "card")
+    card.span("title", "uptrans")
+    print(card.renderHtml())
 }`
     }
 ]
 
-const CAPABILITIES = [
+const ADVANTAGES = [
     {
-        icon: "ri-code-s-slash-line",
-        title: "ES2022 Transpiler",
-        text: "Compiles .up and .upx modules to clean ES2022 JavaScript with extension methods, null-safe operators, classes, and expression queries."
-    },
-    {
-        icon: "ri-reactjs-line",
-        title: ".upx JSX & React 19",
-        text: "Decoupled JSX plugin transforms .upx components for React 19 client hydration and Node.js static SSR while keeping core .up syntax clean."
-    },
-    {
-        icon: "ri-map-pin-line",
-        title: "VLQ Source Map v3",
-        text: "Built-in Base64 VLQ encoder embeds sourcesContent so browser DevTools and Node.js stack traces point back to the original .up line."
-    },
-    {
+        id: "zero-dep-bundler",
         icon: "ri-archive-stack-line",
-        title: "Zero-Dependency Web Bundler",
-        text: "Bundles modules, node_modules packages, CSS, fonts, and inline SVG assets natively without esbuild, Webpack, or Rollup."
+        title: "Zero-dependency native web bundler",
+        meta: "17.10 ms cold build",
+        body: "uptrans compiles and bundles .up, .upx React 19 components, node_modules, CSS, fonts, and inline SVG assets in a single native binary with no esbuild, Webpack, Rollup, or Babel.",
+        bullets: [
+            "50.6x faster than Webpack 5 (864.5 ms) and 67.0x faster than Vite 6 (1,145.5 ms)",
+            "All 11 uplang.dev ecosystem sites are compiled and bundled by uptrans itself"
+        ]
     },
     {
+        id: "es2022-jsx",
+        icon: "ri-reactjs-line",
+        title: "Clean ES2022 emission and .upx React 19 JSX",
+        meta: "SSR + Hydration",
+        body: "Emit readable ES2022 JavaScript with extension methods, null-safe ?./?: operators, upquery pipelines, and React 19 JSX for static pre-rendering and client hydration.",
+        bullets: [
+            "Built-in Base64 VLQ Source Map v3 with embedded sourcesContent",
+            "Pure .up Receiver UI DSL (ui_dsl) for escaped HTML without JSX"
+        ]
+    },
+    {
+        id: "type-check-lsp",
         icon: "ri-shield-check-line",
-        title: ".d.ts & .up.d.type Checker",
-        text: "Static checker loads sibling .up.d.type files and TypeScript .d.ts declarations into a neutral TypeRegistry before JS emission."
-    },
-    {
-        icon: "ri-terminal-box-line",
-        title: "Built-in uptrans lsp",
-        text: "Single binary includes a stdio JSON-RPC Language Server with sub-5ms diagnostics, hover signatures, and Ctrl+Click go-to-definition."
+        title: "Static .d.ts / .up.d.type checker and built-in LSP",
+        meta: "< 5 ms diagnostics",
+        body: "Load sibling .up.d.type files and TypeScript .d.ts declarations into a neutral TypeRegistry before JS emission, backed by a stdio JSON-RPC uptrans lsp server.",
+        bullets: [
+            "uptrans check catches type mismatches before bundling",
+            "Hover signatures, diagnostics, and go-to-definition directly in VS Code"
+        ]
     }
 ]
 
+const FAQ_ITEMS = [
+    {
+        id: "uptrans-vs-upx",
+        title: "How is uptrans different from upx?",
+        body: "uptrans compiles .up and .upx source files to ES2022 JavaScript and bundles web apps for browsers and Node.js SSR. upx (upx.uplang.dev) is the native Bytecode VM and capability-sandboxed interpreter."
+    },
+    {
+        id: "uptrans-npm",
+        title: "Can uptrans bundle React 19 and standard npm packages?",
+        body: "Yes. uptrans resolves package exports from node_modules directly, links ESM/CJS dependencies cleanly, and supports React 19 static SSR plus client hydration."
+    },
+    {
+        id: "uptrans-sourcemaps",
+        title: "Are Source Maps supported in browser DevTools and Node.js?",
+        body: "Pass --sourcemap to emit standards-compliant VLQ Source Map v3 files with inline sourcesContent so stack traces point back to the exact .up or .upx line."
+    },
+    {
+        id: "uptrans-dogfood",
+        title: "Is uptrans used to build production websites?",
+        body: "Yes. uplang.dev, upx.uplang.dev, uptrans.uplang.dev, upkg.uplang.dev, and the rest of the up ecosystem websites are written in .upx and bundled directly by uptrans."
+    }
+]
+
+const QUICK_CMD = "uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html"
+
 export func HomePage({ navigate, openPlaygroundWith, theme }) {
     const [copiedCmd, setCopiedCmd] = useState(false)
-    const [activeEx, setActiveEx] = useState("emit-js")
+    const [heroTabId, setHeroTabId] = useState(HERO_TABS[0].id)
+    const [heroOutMode, setHeroOutMode] = useState("js")
+    const [heroResult, setHeroResult] = useState(null)
+    const [animReady, setAnimReady] = useState(false)
+    const [replayTick, setReplayTick] = useState(0)
+
+    useEffect(() => {
+        const t = setTimeout(() => setAnimReady(true), 60)
+        return () => clearTimeout(t)
+    }, [replayTick])
+
+    const replayMetrics = () => {
+        setAnimReady(false)
+        setTimeout(() => setReplayTick((n) => n + 1), 40)
+    }
 
     const copyCmd = () => {
         if typeof navigator !== "undefined" && navigator.clipboard {
@@ -117,12 +137,21 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
         navigate(path)
     }
 
-    let currentEx = QUICK_EXAMPLES[0]
-    for (let i = 0; i < QUICK_EXAMPLES.length; i = i + 1) {
-        if QUICK_EXAMPLES[i].id === activeEx {
-            currentEx = QUICK_EXAMPLES[i]
+    let activeHero = HERO_TABS[0]
+    for (let i = 0; i < HERO_TABS.length; i = i + 1) {
+        if HERO_TABS[i].id === heroTabId {
+            activeHero = HERO_TABS[i]
             break
         }
+    }
+
+    const selectHeroTab = (id) => {
+        setHeroTabId(id)
+        setHeroResult(null)
+    }
+
+    const runHero = () => {
+        setHeroResult(runUpInBrowser(activeHero.code, false))
     }
 
     return <div>
@@ -131,23 +160,22 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
             <div className="container">
                 <div className="hero-grid">
                     <div>
-                        <p className="section-eyebrow">ES2022 Transpiler & Native Web Bundler</p>
                         <h1 className="hero-title">Compile up to JS.<br />Bundle with zero deps.</h1>
                         <p className="hero-desc">
-                            uptrans is an ahead-of-time ES2022 transpiler, .upx JSX compiler, VLQ Source Map v3 generator, and native web bundler for up. This website itself is compiled and bundled by uptrans without esbuild, Webpack, or Rollup.
+                            Native ES2022 transpiler, .upx JSX compiler, and zero-dependency web bundler.
                         </p>
                         <div className="btn-row">
                             <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>
                                 <i className="ri-play-line" aria-hidden="true" />
-                                <span>Live Playground</span>
+                                <span>Playground</span>
                             </a>
                             <a href="/install" className="btn-secondary" onClick={(e) => go(e, "/install")}>
                                 <i className="ri-download-line" aria-hidden="true" />
-                                <span>Build & Install</span>
+                                <span>Install</span>
                             </a>
                             <a href="/docs" className="btn-secondary" onClick={(e) => go(e, "/docs")}>
                                 <i className="ri-book-open-line" aria-hidden="true" />
-                                <span>Reference Docs</span>
+                                <span>Docs</span>
                             </a>
                         </div>
                         <div className="install-bar">
@@ -158,176 +186,175 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                         </div>
                     </div>
 
-                    <div>
-                        <CodeBlock
-                            title="main.up | Transpile & Run"
-                            lang="up"
-                            code={HERO_SNIPPET}
-                            runnable={true}
-                            onRun={openPlaygroundWith}
-                        />
+                    <div className="hero-runner">
+                        <div className="hero-runner-head">
+                            <div className="tab-strip tab-strip-compact" role="tablist" aria-label="uptrans examples">
+                                {HERO_TABS.map((tab) => <button
+                                    key={tab.id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={tab.id === heroTabId}
+                                    className={tab.id === heroTabId ? "tab-btn is-active" : "tab-btn"}
+                                    onClick={() => selectHeroTab(tab.id)}
+                                >
+                                    {tab.label}
+                                </button>)}
+                            </div>
+                            <button
+                                type="button"
+                                className="code-action-btn"
+                                onClick={() => openPlaygroundWith(activeHero.code)}
+                                title="Open in Playground"
+                            >
+                                <i className="ri-external-link-line" aria-hidden="true" />
+                                <span>Edit</span>
+                            </button>
+                        </div>
+
+                        <pre className="hero-runner-code"><code>{activeHero.code}</code></pre>
+
+                        <button type="button" className="pg-run-bar" onClick={runHero}>
+                            <span className="pg-run-bar-main">
+                                <i className="ri-play-fill" aria-hidden="true" />
+                                <span>Transpile & Run {activeHero.file}</span>
+                            </span>
+                            <span className="pg-run-bar-kbd tnum">
+                                {heroResult ? (heroResult.ok ? "ok · " + heroResult.elapsedMs + " ms" : "error") : "ES2022 live"}
+                            </span>
+                        </button>
+
+                        {heroResult && <div className="hero-runner-out">
+                            <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+                                <button type="button" className="code-action-btn" onClick={() => setHeroOutMode("js")} style={{ fontWeight: heroOutMode === "js" ? 700 : 400 }}>JS</button>
+                                <button type="button" className="code-action-btn" onClick={() => setHeroOutMode("stdout")} style={{ fontWeight: heroOutMode === "stdout" ? 700 : 400 }}>Output</button>
+                            </div>
+                            <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                                {heroOutMode === "js" ? heroResult.js : (heroResult.output || heroResult.error)}
+                            </pre>
+                        </div>}
                     </div>
                 </div>
             </div>
         </section>
 
         <section className="container">
-            <div className="metric-strip">
-                <div className="metric-item">
-                    <span className="metric-value tnum">17.10 ms</span>
-                    <span className="metric-label">Cold 50-module web bundle</span>
-                </div>
-                <div className="metric-item">
-                    <span className="metric-value tnum">50.6x</span>
-                    <span className="metric-label">Faster than Webpack 5 (864.50 ms)</span>
-                </div>
-                <div className="metric-item">
-                    <span className="metric-value tnum">67.0x</span>
-                    <span className="metric-label">Faster than Vite 6 (1,145.54 ms)</span>
-                </div>
-                <div className="metric-item">
-                    <span className="metric-value tnum">0 JS tools</span>
-                    <span className="metric-label">No esbuild, Webpack, or Rollup</span>
-                </div>
+            <div className="impact-head">
+                <span className="impact-caption">Measured cold 50-module web bundle impact</span>
+                <button type="button" className="code-action-btn" onClick={replayMetrics} aria-label="Replay metric bars">
+                    <i className="ri-restart-line" aria-hidden="true" />
+                    <span>Replay</span>
+                </button>
             </div>
-        </section>
-
-        <section className="section">
-            <div className="container">
-                <p className="section-eyebrow">CLI Walkthrough</p>
-                <h2 className="section-title">From .up source to minified browser output</h2>
-                <p className="section-lead">
-                    Transpile a .up file to ES2022 with Source Map v3, bundle into a minified web artifact, and execute it on Node.js.
-                </p>
-                <div className="demo-frame">
-                    <img
-                        className="demo-img demo-img-light"
-                        src="/assets/demo_light.svg"
-                        alt="uptrans CLI transpiler and web bundler terminal session"
-                    />
-                    <img
-                        className="demo-img demo-img-dark"
-                        src="/assets/demo_dark.svg"
-                        alt="uptrans CLI transpiler and web bundler terminal session"
-                    />
-                </div>
-                <p className="demo-caption">
-                    Recorded natively with termrec. Switch theme in the header to view Light and Dark terminal palettes.
-                </p>
-            </div>
-        </section>
-
-        <section className="section section-muted">
-            <div className="container">
-                <p className="section-eyebrow">Quick Examples</p>
-                <h2 className="section-title">One binary for emit, bundle, check, and UI DSL</h2>
-                <p className="section-lead">
-                    Inspect the core CLI subcommands and pure .up Receiver UI DSL without external plugins or config files.
-                </p>
-                <div className="chart-toolbar">
-                    <div className="tab-strip" role="tablist" aria-label="Quick examples">
-                        {QUICK_EXAMPLES.map((ex) => <button
-                            key={ex.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={ex.id === activeEx}
-                            className={ex.id === activeEx ? "tab-btn is-active" : "tab-btn"}
-                            onClick={() => setActiveEx(ex.id)}
-                        >
-                            {ex.label}
-                        </button>)}
+            <div className="impact-grid">
+                <div className="impact-card">
+                    <div className="impact-top">
+                        <span className="impact-num tnum">50.6x</span>
+                        <span className="impact-tag">faster than Webpack 5</span>
+                    </div>
+                    <p className="impact-sub">50 modules + CSS + SVG + Source Map v3</p>
+                    <div className="mini-bars">
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl is-up">up</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill is-up" style={{ width: animReady ? "4%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">17.1 ms</span>
+                        </div>
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl">WP5</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill" style={{ width: animReady ? "100%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">864 ms</span>
+                        </div>
                     </div>
                 </div>
-                <CodeBlock
-                    title={currentEx.title}
-                    lang={currentEx.lang}
-                    code={currentEx.code}
-                    runnable={currentEx.runnable}
-                    onRun={openPlaygroundWith}
-                />
+
+                <div className="impact-card">
+                    <div className="impact-top">
+                        <span className="impact-num tnum">67.0x</span>
+                        <span className="impact-tag">faster than Vite 6</span>
+                    </div>
+                    <p className="impact-sub">Cold production bundle without JS runtime boot</p>
+                    <div className="mini-bars">
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl is-up">up</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill is-up" style={{ width: animReady ? "3%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">17.1 ms</span>
+                        </div>
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl">Vite</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill" style={{ width: animReady ? "100%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">1,146 ms</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="impact-card">
+                    <div className="impact-top">
+                        <span className="impact-num tnum">58.5</span>
+                        <span className="impact-tag">builds / sec</span>
+                    </div>
+                    <p className="impact-sub">Single native LLVM binary with zero Node boot</p>
+                    <div className="pulse-lanes" aria-hidden="true">
+                        <span className={animReady ? "pulse-lane is-active" : "pulse-lane"} style={{ animationDelay: "0ms" }} />
+                        <span className={animReady ? "pulse-lane is-active" : "pulse-lane"} style={{ animationDelay: "220ms" }} />
+                        <span className={animReady ? "pulse-lane is-active" : "pulse-lane"} style={{ animationDelay: "440ms" }} />
+                    </div>
+                </div>
+
+                <div className="impact-card">
+                    <div className="impact-top">
+                        <span className="impact-num tnum">0</span>
+                        <span className="impact-tag">JS build deps</span>
+                    </div>
+                    <p className="impact-sub">No esbuild, Webpack, Rollup, or Babel</p>
+                    <svg className="gc-spark" viewBox="0 0 180 34" aria-hidden="true">
+                        <path className={animReady ? "gc-spark-up is-drawn" : "gc-spark-up"} d="M2 29 L178 29" fill="none" strokeWidth="2" />
+                    </svg>
+                </div>
             </div>
         </section>
 
         <section className="section">
             <div className="container">
-                <p className="section-eyebrow">Architecture</p>
-                <h2 className="section-title">Built for predictable web compilation</h2>
-                <p className="section-lead">
-                    Every stage from lexing and .d.ts type loading to VLQ source map emission and asset hashing compiles into a single native binary via up LLVM 18.
-                </p>
-                <div className="feature-grid">
-                    {CAPABILITIES.map((c) => <div key={c.title} className="feature-item">
-                        <i className={c.icon + " feature-icon"} aria-hidden="true" />
-                        <h3 className="feature-title">{c.title}</h3>
-                        <p className="feature-text">{c.text}</p>
-                    </div>)}
+                <p className="section-eyebrow">Live Bundler Session</p>
+                <h2 className="section-title">From .up source to production bundle.</h2>
+                <div className="cast-player-wrap">
+                    <TermrecCastPlayer
+                        cast={UPTRANS_HOME_CAST}
+                        title="uptrans - emit-js & web bundle"
+                        autoplay={true}
+                        loop={true}
+                    />
+                    <p className="cast-player-caption">Powered by termrec (.cast)</p>
                 </div>
             </div>
         </section>
 
         <section className="section section-muted">
             <div className="container">
-                <p className="section-eyebrow">Benchmarks</p>
-                <h2 className="section-title">Measured cold bundle performance</h2>
+                <h2 className="section-title">No Node toolchain required.</h2>
+                <Accordion items={ADVANTAGES} defaultOpenIndex={0} />
+            </div>
+        </section>
+
+        <section className="section">
+            <div className="container">
+                <h2 className="section-title">17 ms cold bundles.</h2>
                 <p className="section-lead">
-                    50 interconnected modules with CSS, inline SVG, and Source Map v3 compared directly against Webpack 5 and Vite 6.
+                    50 modules, CSS, inline SVG, and Source Map v3.
                 </p>
                 <BundlerBenchmarkChart compact={false} />
                 <div style={{ marginTop: "24px" }}>
                     <a href="/benchmarks" className="btn-secondary" onClick={(e) => go(e, "/benchmarks")}>
-                        <span>Full benchmark details & reproduction</span>
+                        <span>Full benchmark details</span>
                         <i className="ri-arrow-right-line" aria-hidden="true" />
                     </a>
                 </div>
             </div>
         </section>
 
-        <section className="section">
+        <section className="section section-muted">
             <div className="container">
-                <p className="section-eyebrow">Tooling Boundaries</p>
-                <h2 className="section-title">uptrans vs upx</h2>
-                <p className="section-lead">
-                    The web toolchain and the Bytecode VM are separate repositories with distinct responsibilities. Pick the binary that matches your execution target.
-                </p>
-                <div className="two-col-grid">
-                    <div className="compare-panel">
-                        <div className="compare-head">
-                            <h3 className="feature-title">uptrans</h3>
-                            <span className="compare-badge">JavaScript & Browser Target</span>
-                        </div>
-                        <p className="feature-text">
-                            Transpiles .up and .upx code to ES2022 JavaScript and bundles web apps for browsers, Node.js, and static SSR.
-                        </p>
-                        <ul className="compare-list">
-                            <li>CLI commands: emit-js, web bundle, check, lsp</li>
-                            <li>.upx React 19 JSX compiler and pure .up Receiver UI DSL</li>
-                            <li>VLQ Source Map v3, CSS/SVG/font pipeline, and npm linking</li>
-                            <li>Type-checking against .up.d.type and TypeScript .d.ts files</li>
-                        </ul>
-                    </div>
-
-                    <div className="compare-panel">
-                        <div className="compare-head">
-                            <h3 className="feature-title">upx</h3>
-                            <span className="compare-badge">Native Bytecode VM</span>
-                        </div>
-                        <p className="feature-text">
-                            Runs .up scripts natively on a standalone register-based Bytecode VM without emitting JavaScript or requiring Node.js.
-                        </p>
-                        <ul className="compare-list">
-                            <li>Compiles and executes .upb bytecode with fast cold startup</li>
-                            <li>Embeddable sandboxed scripting host for native applications</li>
-                            <li>Independent runtime with deterministic resource limits</li>
-                            <li>Documentation available at upx.uplang.dev</li>
-                        </ul>
-                        <div style={{ marginTop: "8px" }}>
-                            <a href="https://upx.uplang.dev" className="btn-secondary" target="_blank" rel="noopener noreferrer">
-                                <span>Visit upx.uplang.dev</span>
-                                <i className="ri-arrow-right-up-line" aria-hidden="true" />
-                            </a>
-                        </div>
-                    </div>
-                </div>
+                <h2 className="section-title">Questions engineers ask.</h2>
+                <Accordion items={FAQ_ITEMS} defaultOpenIndex={0} />
             </div>
         </section>
     </div>

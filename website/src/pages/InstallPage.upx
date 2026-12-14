@@ -53,7 +53,6 @@ export func InstallPage({ navigate }) {
 
     return <div className="section">
         <div className="container" style={{ maxWidth: "840px" }}>
-            <p className="section-eyebrow">Install</p>
             <h1 className="section-title">Build & Use uptrans</h1>
             <p className="section-lead">
                 uptrans compiles with the up LLVM 18 compiler into a single native binary containing the ES2022 transpiler, .upx JSX compiler, web bundler, static checker, and Language Server.

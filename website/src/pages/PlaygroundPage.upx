@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { PLAYGROUND_PRESETS } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
+import { PlaygroundEditor } from '../components/PlaygroundEditor.upx'
 
 export func PlaygroundPage({ initialCode }) {
     const startCode = initialCode || PLAYGROUND_PRESETS[0].code
@@ -8,14 +9,13 @@ export func PlaygroundPage({ initialCode }) {
     const [code, setCode] = useState(startCode)
     const [outTab, setOutTab] = useState("js")
     const [copiedJs, setCopiedJs] = useState(false)
-    // Deterministic initial evaluation so SSR HTML and client hydration match identically
-    const [result, setResult] = useState(() => runUpInBrowser(startCode, true))
+    const [result, setResult] = useState(null)
 
     useEffect(() => {
         if initialCode {
             setPresetId("custom")
             setCode(initialCode)
-            setResult(runUpInBrowser(initialCode, false))
+            setResult(null)
         }
     }, [initialCode])
 
@@ -26,10 +26,11 @@ export func PlaygroundPage({ initialCode }) {
     const selectPreset = (preset) => {
         setPresetId(preset.id)
         setCode(preset.code)
-        setResult(runUpInBrowser(preset.code, false))
+        setResult(null)
     }
 
     const copyEmittedJs = () => {
+        if !result { return }
         if typeof navigator !== "undefined" && navigator.clipboard {
             navigator.clipboard.writeText(result.js).catch(() => {})
         }
@@ -37,34 +38,30 @@ export func PlaygroundPage({ initialCode }) {
         setTimeout(() => setCopiedJs(false), 1600)
     }
 
-    const onKeyDown = (e) => {
-        if (e.ctrlKey || e.metaKey) && e.key === "Enter" {
-            e.preventDefault()
-            handleRun()
-        }
-    }
-
-    const statusLabel = result.elapsedMs === null
-        ? (result.ok ? "ready" : "error")
-        : (result.ok ? "ok " + result.elapsedMs + " ms" : "error " + result.elapsedMs + " ms")
+    const statusLabel = !result
+        ? "ready"
+        : (result.ok ? "ok · " + result.elapsedMs + " ms" : "error · " + result.elapsedMs + " ms")
 
     return <div className="section-tight">
         <div className="container">
-            <p className="section-eyebrow">Client-Side ES2022 Transpiler</p>
-            <h1 className="section-title">Live Transpiler Playground</h1>
+            <h1 className="section-title">uptrans Playground</h1>
             <p className="section-lead" style={{ marginBottom: "20px" }}>
-                Edit .up code on the left to inspect emitted ES2022 JavaScript and live execution output directly in your browser. Press Ctrl+Enter to transpile and run.
+                Edit .up code with live IntelliSense, then click Run to inspect emitted ES2022 JavaScript and live output.
             </p>
 
-            <div className="pg-presets" role="group" aria-label="Transpiler presets">
-                {PLAYGROUND_PRESETS.map((p) => <button
-                    key={p.id}
-                    type="button"
-                    className={presetId === p.id ? "preset-pill is-active" : "preset-pill"}
-                    onClick={() => selectPreset(p)}
-                >
-                    {p.label}
-                </button>)}
+            <div className="pg-tabs-bar">
+                <div className="tab-strip" role="tablist" aria-label="Transpiler presets">
+                    {PLAYGROUND_PRESETS.map((p) => <button
+                        key={p.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={presetId === p.id}
+                        className={presetId === p.id ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => selectPreset(p)}
+                    >
+                        {p.label}
+                    </button>)}
+                </div>
             </div>
 
             <div className="pg-shell">
@@ -74,55 +71,60 @@ export func PlaygroundPage({ initialCode }) {
                             <i className="ri-file-code-line" aria-hidden="true" />
                             <span>main.up</span>
                         </span>
-                        <div className="code-actions">
-                            <button type="button" className="btn-primary" style={{ minHeight: "32px", padding: "0 12px", fontSize: "13px" }} onClick={handleRun}>
-                                <i className="ri-play-fill" aria-hidden="true" />
-                                <span>Transpile & Run</span>
-                            </button>
-                        </div>
+                        <span className="pg-bar-hint">Ctrl+Space · IntelliSense</span>
                     </div>
-                    <textarea
-                        className="pg-editor"
+                    <PlaygroundEditor
                         value={code}
-                        onChange={(e) => setCode(e.target.value)}
-                        onKeyDown={onKeyDown}
-                        spellCheck={false}
-                        aria-label="up source editor"
+                        onChange={(next) => setCode(next)}
+                        onRun={handleRun}
+                        ariaLabel="uptrans source editor"
                     />
+                    <button type="button" className="pg-run-bar" onClick={handleRun}>
+                        <span className="pg-run-bar-main">
+                            <i className="ri-play-fill" aria-hidden="true" />
+                            <span>Transpile & Run</span>
+                        </span>
+                        <span className="pg-run-bar-kbd">Ctrl+Enter</span>
+                    </button>
                 </div>
 
                 <div className="pg-pane">
-                    <div className="pg-bar">
-                        <div className="tab-strip" style={{ padding: "2px" }}>
+                    <div className="pg-bar pg-bar-tabs">
+                        <div className="tab-strip tab-strip-compact" role="tablist" aria-label="Output view">
                             <button
                                 type="button"
+                                role="tab"
+                                aria-selected={outTab === "js"}
                                 className={outTab === "js" ? "tab-btn is-active" : "tab-btn"}
-                                style={{ minHeight: "28px", padding: "4px 10px", fontSize: "12px" }}
                                 onClick={() => setOutTab("js")}
                             >
-                                Emitted ES2022 JS
+                                Emitted JS
                             </button>
                             <button
                                 type="button"
+                                role="tab"
+                                aria-selected={outTab === "stdout"}
                                 className={outTab === "stdout" ? "tab-btn is-active" : "tab-btn"}
-                                style={{ minHeight: "28px", padding: "4px 10px", fontSize: "12px" }}
                                 onClick={() => setOutTab("stdout")}
                             >
-                                Live Output
+                                Output
                             </button>
                         </div>
                         <div className="code-actions">
-                            {outTab === "js" && <button type="button" className="code-action-btn" onClick={copyEmittedJs} aria-label="Copy emitted JavaScript">
+                            {result && outTab === "js" && <button type="button" className="code-action-btn" onClick={copyEmittedJs} aria-label="Copy emitted JavaScript">
                                 <i className={copiedJs ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                                 <span>{copiedJs ? "Copied" : "Copy"}</span>
                             </button>}
                             <span className="chart-unit tnum">{statusLabel}</span>
                         </div>
                     </div>
-                    {outTab === "js" ? <pre className="pg-output">{result.js}</pre> : <pre className="pg-output">
+                    {!result ? <div className="pg-idle">
+                        <i className="ri-terminal-line" aria-hidden="true" />
+                        <span>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to emit ES2022 JS live.</span>
+                    </div> : (outTab === "js" ? <pre className="pg-output">{result.js}</pre> : <pre className="pg-output">
                         {result.output}
                         {!result.ok && <div className="pg-error">{result.output ? "\n" : ""}Error: {result.error}</div>}
-                    </pre>}
+                    </pre>)}
                 </div>
             </div>
         </div>

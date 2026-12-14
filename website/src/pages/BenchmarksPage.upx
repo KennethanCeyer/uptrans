@@ -18,7 +18,6 @@ func formatBytes(val) {
 export func BenchmarksPage() {
     return <div className="section">
         <div className="container">
-            <p className="section-eyebrow">Performance</p>
             <h1 className="section-title">Web Bundler Benchmarks</h1>
             <p className="section-lead">
                 Measured cold bundle time on 50 interconnected modules with CSS, inline SVG assets, and Source Map v3. Switch between cold latency and relative throughput speedup.

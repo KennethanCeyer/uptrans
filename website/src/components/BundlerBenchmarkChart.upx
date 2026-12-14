@@ -49,7 +49,19 @@ export func BundlerBenchmarkChart({ compact }) {
         <div className="chart-panel">
             <div className="chart-meta">
                 <h3 className="chart-heading">{BUNDLER_BENCH.title}</h3>
-                <span className="chart-unit tnum">Median of 5 runs after 1 warmup</span>
+                <div className="chart-meta-right">
+                    <span className="chart-unit tnum">Median of 5 runs after 1 warmup</span>
+                    <a
+                        href="https://github.com/KennethanCeyer/uptrans/tree/main/benchmarks"
+                        className="chart-src-btn"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <i className="ri-code-s-slash-line" aria-hidden="true" />
+                        <span>View Source</span>
+                        <i className="ri-arrow-right-up-line" aria-hidden="true" />
+                    </a>
+                </div>
             </div>
 
             <div className="chart-rows">
