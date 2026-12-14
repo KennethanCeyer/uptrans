@@ -340,7 +340,7 @@ func makeUiElement(tag, className, textContent) {
     const children = []
 
     const escapeHtml = (s) => String(s)
-        .replace(new RegExp("&", "g"), "&amp;")
+        .replace(new RegExp("&", "g"), "&")
         .replace(new RegExp("<", "g"), "&lt;")
         .replace(new RegExp(">", "g"), "&gt;")
         .replace(new RegExp("\"", "g"), "&quot;")

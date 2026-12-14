@@ -102,7 +102,7 @@ if root != null {
                 table: {
                     headers: ["Pattern", "Recommended in .upx", "Reason"],
                     rows: [
-                        ["Special text chars", "Plain & or JS expressions {\"<in.up>\"}", "Avoid raw HTML entities like &amp; in JSX text nodes."],
+                        ["Special text chars", "Plain & or JS expressions {\"<in.up>\"}", "Avoid raw HTML entities like & in JSX text nodes."],
                         ["Regular expressions", "new RegExp(\"pattern\", \"g\")", "Avoid ambiguity between /regex/ literals and JSX closing tags."],
                         ["Global CSS imports", "Import CSS once in src/main.upx", "Keeps SSR Node.js imports free of CSS loaders."],
                         ["Initial state timing", "Compute performance.now() on events only", "Prevents React hydration mismatches (#418) between SSR and client."]
