@@ -192,9 +192,9 @@ func renderCodeCompareSvg(
     isIos: bool,
     title: str,
     leftLabel: str,
-    leftLines: list<str>,
+    leftLines: List<str>,
     rightLabel: str,
-    rightLines: list<str>,
+    rightLines: List<str>,
     footer: str,
     dark: bool,
     outPath: str
@@ -363,9 +363,10 @@ func main() {
         "  override func viewDidLoad() {",
         "    super.viewDidLoad()",
         "    taps = UserDefaults.standard",
-        "      .integer(forKey = \"taps\")",
+        "      .integer(forKey: \"taps\")",
         "    lbl.text = \"Taps: \\(taps)\"",
         "  }",
+        "  func next() -> Int { taps.doubled() }",
         "}"
     ]
     renderCodeCompareSvg(

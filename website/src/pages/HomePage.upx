@@ -490,7 +490,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                             onClick={() => {
                                 if onZoomImage {
                                     onZoomImage(
-                                        theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3",
+                                        theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4",
                                         "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
                                         "uptrans emit-swift lowering"
                                     )
@@ -499,7 +499,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                             aria-label="Zoom iOS lowering diagram"
                         >
                             <img
-                                src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
+                                src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4"}
                                 alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
                                 className="target-showcase-svg"
                                 loading="lazy"
