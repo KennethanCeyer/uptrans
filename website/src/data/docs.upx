@@ -4,8 +4,9 @@ export const DOC_CHAPTERS = [
     {
         slug: "emit-js",
         group: "Compiler",
-        title: "emit-js & Source Map v3",
-        description: "Compile individual .up/.upx files or full source trees to clean ES2022 JavaScript with standard Base64 VLQ Source Map v3.",
+        title: "emit-js (ES2022)",
+        subtitle: "Single-file and tree ES2022 compilation",
+        description: "Compile individual .up/.upx files or full source trees to clean ES2022 JavaScript with optional Source Map v3.",
         sections: [
             {
                 id: "overview",
@@ -53,9 +54,84 @@ func main() {
         ]
     },
     {
+        slug: "source-maps",
+        group: "Compiler",
+        title: "Source Maps (VLQ v3)",
+        subtitle: "DevTools & Node.js stack trace debugging",
+        description: "Step-by-step guide to generating, verifying, and debugging Base64 VLQ Source Map v3 files across browser DevTools, Node.js SSR, and production bundles.",
+        sections: [
+            {
+                id: "sm-overview",
+                heading: "How uptrans Source Maps Work",
+                body: "Every ES2022 emission from uptrans emit-js and uptrans web bundle generates a standards-compliant Source Map v3 (.js.map) built by src/sourcemap.up. Each map encodes 0-based (genLine, genCol) -> (srcIdx, srcLine, srcCol) deltas in Base64 VLQ and embeds original .up/.upx source text in sourcesContent so debuggers display your exact source lines without needing local file mounts.",
+                table: {
+                    headers: ["Field", "Value", "Purpose"],
+                    rows: [
+                        ["version", "3", "Standard ECMA-426 / Source Map v3 revision."],
+                        ["file", "index-<HASH>.js", "Emitted JavaScript filename bound to the map."],
+                        ["sources", "[\"src/App.upx\", ...]", "Ordered list of original .up and .upx source paths."],
+                        ["sourcesContent", "[\"import ...\", ...]", "Embedded original source text for self-contained DevTools debugging."],
+                        ["mappings", "Base64 VLQ stream", "Line-by-line (;) and segment-by-segment (,) delta mappings."]
+                    ]
+                }
+            },
+            {
+                id: "sm-generate",
+                heading: "Generating Source Maps",
+                body: "Source maps are enabled by default in emit-js and opted into via --sourcemap in web bundle. Each emitted JavaScript file automatically ends with a //# sourceMappingURL=<file>.map directive.",
+                steps: [
+                    { title: "Single module with companion .js.map", text: "Run uptrans emit-js src/app.up -o dist/app.js --sourcemap to emit both dist/app.js and dist/app.js.map." },
+                    { title: "Production bundle with merged multi-module map", text: "Run uptrans web bundle src/main.upx -o dist --minify --sourcemap to produce a single merged dist/assets/index-<HASH>.js.map covering all imported .up and .upx modules." },
+                    { title: "Inspect emitted sourceMappingURL and JSON structure", text: "Verify the trailing //# sourceMappingURL comment and confirm sources[] and mappings are populated." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Single-file ES2022 + Source Map v3
+uptrans emit-js src/app.up -o dist/app.js --sourcemap
+
+# Full minified web bundle with merged multi-module Source Map v3
+uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html
+
+# Inspect the generated map header
+node -e '
+  const m = JSON.parse(require("fs").readFileSync("dist/app.js.map", "utf8"));
+  console.log({ version: m.version, file: m.file, sources: m.sources, mappingsLen: m.mappings.length });
+'`
+            },
+            {
+                id: "sm-debugging",
+                heading: "Debugging in Chrome DevTools & Node.js",
+                body: "Because sourcesContent is embedded directly inside .js.map, both browser DevTools and Node.js map runtime exceptions, stack traces, and breakpoints directly back to the original .up or .upx line numbers.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Node.js 18+: automatically translate stack traces back to .up line numbers
+node --enable-source-maps dist/app.js
+
+# Browser DevTools:
+# 1. Open DevTools -> Sources -> Page tree
+# 2. Expand your original src/*.up or src/*.upx files
+# 3. Click any gutter line to set a breakpoint directly in .up code`
+            },
+            {
+                id: "sm-production",
+                heading: "Production Deployment Best Practices",
+                body: "In production, decide whether to keep source maps public for open-source libraries or upload .js.map files privately to your error tracker (Sentry, Datadog, OpenTelemetry) and strip them from public CDN edges.",
+                table: {
+                    headers: ["Deployment Mode", "CLI Flags", "Behavior"],
+                    rows: [
+                        ["Public open-source / docs", "--minify --sourcemap", "Serves dist/assets/index-<HASH>.js.map alongside the bundle."],
+                        ["Private error tracking", "--minify --sourcemap, upload .map, delete .map from public/", "Crash reports decode original .up lines without exposing source publicly."],
+                        ["Zero-map minimal edge build", "--minify --no-sourcemap", "Skips .map emission and omits the //# sourceMappingURL trailer."]
+                    ]
+                }
+            }
+        ]
+    },
+    {
         slug: "upx-jsx",
         group: "Compiler",
         title: ".upx JSX & React 19",
+        subtitle: "Typed React 19 components & SSR hydration",
         description: "Write typed React 19 components in .upx using uptrans's decoupled JSX plugin while keeping core .up syntax untouched.",
         sections: [
             {
@@ -115,6 +191,7 @@ if root != null {
         slug: "web-bundle",
         group: "Bundler",
         title: "web bundle & Assets",
+        subtitle: "Zero-dep browser bundler, CSS & npm linker",
         description: "Bundle browser applications including node_modules, CSS, SVG, fonts, HTML templates, and public assets without esbuild, Webpack, or Rollup.",
         sections: [
             {
@@ -167,6 +244,7 @@ if root != null {
         slug: "ui-dsl",
         group: "Bundler",
         title: "Receiver UI DSL (ui_dsl)",
+        subtitle: "Pure .up HTML trees without JSX",
         description: "Build escaped HTML trees in pure .up using receiver methods without JSX or XML syntax.",
         sections: [
             {
@@ -214,6 +292,7 @@ func main() {
         slug: "type-check",
         group: "Tooling",
         title: "Static Checking & .d.ts Interop",
+        subtitle: "Strict type checks with .d.ts packages",
         description: "Type-check .up and .upx projects against local .up.d.type files and npm TypeScript .d.ts declarations.",
         sections: [
             {
@@ -248,6 +327,7 @@ uptrans check src/`
         slug: "lsp",
         group: "Tooling",
         title: "Built-in uptrans lsp",
+        subtitle: "Sub-5ms diagnostics, hover & definitions",
         description: "Zero-config JSON-RPC Language Server over stdio with sub-5ms diagnostics, hover docs, and Ctrl+Click navigation.",
         sections: [
             {
@@ -278,6 +358,7 @@ uptrans lsp`
         slug: "android-interop",
         group: "Mobile Targets",
         title: "Android Java SDK & JNI Bridge",
+        subtitle: "Java 8 Activities, DEX & native NDK .so",
         description: "Transpile .up Android Activities to Java 8+ with emit-java and generate native public static native JNI bridges, LLVM 18 thunks, SDK adapters, and Gradle modules.",
         sections: [
             {
@@ -417,7 +498,8 @@ public class SdkDemoActivity extends Activity {
         slug: "ios-interop",
         group: "Mobile Targets",
         title: "iOS Swift & Mach-O C-ABI Bridge",
-        description: "Transpile .up UIKit/SwiftUI controllers and extensions to Swift 5.9+ and package zero-leak Mach-O arm64/simulator static libraries with Swift Package Manager.",
+        subtitle: "Direct LLVM Mach-O, UIKit & Swift 5.9",
+        description: "Compile .up directly to native iOS Mach-O arm64 libraries via LLVM 18, or transpile UIKit/SwiftUI controllers to Swift 5.9+ with Swift Package Manager C-ABI bridges.",
         sections: [
             {
                 id: "ios-step-by-step",
@@ -446,10 +528,13 @@ UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll \\
 # Step 4: Verify Mach-O arm64 symbols
 llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                 preview: {
-                    light: "/assets/ios_workflow_light.webp",
-                    dark: "/assets/ios_workflow_dark.webp",
-                    alt: "Animated recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and exported symbol verification",
-                    caption: "Live recording of emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and exported C-ABI symbol verification."
+                    light: "/assets/ios_swift_preview_light.svg?v=3",
+                    dark: "/assets/ios_swift_preview_dark.svg?v=3",
+                    phoneLight: "/assets/ios_uikit_demo_light.webp",
+                    phoneDark: "/assets/ios_uikit_demo_dark.webp",
+                    phoneAlt: "Animated iOS UIKit live render preview of ProfileViewController",
+                    alt: "uptrans emit-swift lowering diagram for iOS UIKit and Swift 5.9",
+                    caption: "Left: .up to Swift 5.9 lowering. Right: animated iOS UIKit live render preview (click either image to zoom)."
                 },
                 table: {
                     headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],
@@ -460,6 +545,30 @@ llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                         ["uptrans ios bridge --spm", "UpBridge.h + module.modulemap + *_ios.ll + Package.swift", "strdup strings freed via defer { up_ios_free_str(ptr) }"]
                     ]
                 }
+            },
+            {
+                id: "direct-llvm-no-swift",
+                heading: "Building iOS Without Swift (Direct LLVM Mach-O)",
+                body: "You do not have to route through Swift to ship native iOS code in up. The up compiler emits native ARM64 Mach-O object files and static archives (--target aarch64-apple-ios and aarch64-apple-ios-simulator) straight from LLVM 18. Using @c.extern, .up can even talk directly to Foundation and UIKit through the C-ABI Objective-C runtime (objc_getClass, sel_registerName, objc_msgSend) with zero Swift files. Choose uptrans emit-swift / ios bridge only when you want ergonomic SwiftUI views, property wrappers, or Xcode Swift Package integration.",
+                table: {
+                    headers: ["iOS Architecture Path", "Toolchain", "When to Use"],
+                    rows: [
+                        ["Pure Native LLVM Mach-O (no Swift)", "up build --target aarch64-apple-ios + @c.extern (libobjc)", "Games, Metal/Canvas renderers, audio/crypto engines, or UIKit via Objective-C runtime."],
+                        ["Hybrid C-ABI + SwiftUI (Model B)", "up build --target aarch64-apple-ios + uptrans ios bridge --spm", "High-performance .up core compiled to native Mach-O linked into a SwiftUI/Xcode app."],
+                        ["Swift Source Lowering (Model A)", "uptrans emit-swift", "Direct UIKit/SwiftUI view controllers, Combine pipelines, and Swift extensions authored in .up."]
+                    ]
+                },
+                codeTitle: "direct_uikit_objc.up",
+                codeLang: "up",
+                code: `# Direct iOS UIKit/Foundation call from native up LLVM Mach-O without Swift
+@c.extern(lib = "libobjc.A.dylib", sym = "objc_getClass")
+func objcGetClass(name: str) -> Ptr
+
+@c.extern(lib = "libobjc.A.dylib", sym = "sel_registerName")
+func selRegister(name: str) -> Ptr
+
+# Compile directly to iPhone ARM64 Mach-O archive (no Swift compiler involved):
+# up build -O2 --target aarch64-apple-ios -o libapp_ios.a direct_uikit_objc.up`
             },
             {
                 id: "ios-source",

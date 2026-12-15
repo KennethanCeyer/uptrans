@@ -3,6 +3,7 @@ import { Header } from './components/Header.upx'
 import { Footer } from './components/Footer.upx'
 import { ScrollToTop } from './components/ScrollToTop.upx'
 import { SearchModal } from './components/SearchModal.upx'
+import { ImageLightbox } from './components/ImageLightbox.upx'
 import { HomePage } from './pages/HomePage.upx'
 import { DocsPage } from './pages/DocsPage.upx'
 import { BenchmarksPage } from './pages/BenchmarksPage.upx'
@@ -86,6 +87,7 @@ export func App({ initialPath }) {
     const [theme, setTheme] = useState("light")
     const [pgCode, setPgCode] = useState("")
     const [searchOpen, setSearchOpen] = useState(false)
+    const [lightboxItem, setLightboxItem] = useState(null)
 
     useEffect(() => {
         if typeof window === "undefined" { return }
@@ -172,19 +174,23 @@ export func App({ initialPath }) {
         navigate("/playground")
     }
 
-    let page = <HomePage navigate={navigate} openPlaygroundWith={openPlaygroundWith} theme={theme} />
+    const openLightbox = (src, alt, caption) => {
+        setLightboxItem({ src: src, alt: alt || "", caption: caption || "" })
+    }
+
+    let page = <HomePage navigate={navigate} openPlaygroundWith={openPlaygroundWith} theme={theme} onZoomImage={openLightbox} />
     if route === "/install" {
         page = <InstallPage navigate={navigate} />
     } else if route === "/benchmarks" {
         page = <BenchmarksPage />
     } else if route === "/playground" {
-        page = <PlaygroundPage initialCode={pgCode} theme={theme} />
+        page = <PlaygroundPage initialCode={pgCode} theme={theme} onZoomImage={openLightbox} />
     } else if route === "/reference" || route.startsWith("/reference/") {
         const slug = route === "/reference" ? "cli" : route.slice(11)
         page = <ReferencePage slug={slug} navigate={navigate} />
     } else if route === "/docs" || route.startsWith("/docs/") {
         const slug = route === "/docs" ? "emit-js" : route.slice(6)
-        page = <DocsPage slug={slug} navigate={navigate} openPlaygroundWith={openPlaygroundWith} theme={theme} />
+        page = <DocsPage slug={slug} navigate={navigate} openPlaygroundWith={openPlaygroundWith} theme={theme} onZoomImage={openLightbox} />
     }
 
     return <div>
@@ -198,5 +204,6 @@ export func App({ initialPath }) {
             navigate={navigate}
             openPlaygroundWith={openPlaygroundWith}
         />
+        <ImageLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
     </div>
 }

@@ -150,7 +150,7 @@ const FAQ_ITEMS = [
 
 const INSTALL_CMD = "UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src up build -O3 -o ~/.local/bin/uptrans src/main.up"
 
-export func HomePage({ navigate, openPlaygroundWith, theme }) {
+export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
     const [copiedCmd, setCopiedCmd] = useState(false)
     const [heroTabId, setHeroTabId] = useState(HERO_TABS[0].id)
     const [heroOutMode, setHeroOutMode] = useState("js")
@@ -419,21 +419,47 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                 {mobileTargetTab === "android" && <div className="target-showcase-panel">
                     <div className="target-showcase-split">
                         <div className="target-showcase-diagram">
-                            <img
-                                src={theme === "dark" ? "/assets/android_java_preview_dark.svg?v=3" : "/assets/android_java_preview_light.svg?v=3"}
-                                alt="uptrans emit-java lowering .up Activity to Java 8 Android SDK"
-                                className="target-showcase-svg"
-                                loading="lazy"
-                            />
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage(
+                                            theme === "dark" ? "/assets/android_java_preview_dark.svg?v=3" : "/assets/android_java_preview_light.svg?v=3",
+                                            "uptrans emit-java lowering .up Activity to Java 8 Android SDK",
+                                            "uptrans emit-java --android lowering"
+                                        )
+                                    }
+                                }}
+                                aria-label="Zoom Android lowering diagram"
+                            >
+                                <img
+                                    src={theme === "dark" ? "/assets/android_java_preview_dark.svg?v=3" : "/assets/android_java_preview_light.svg?v=3"}
+                                    alt="uptrans emit-java lowering .up Activity to Java 8 Android SDK"
+                                    className="target-showcase-svg"
+                                    loading="lazy"
+                                />
+                            </button>
                         </div>
                         <figure className="target-showcase-phone-card">
-                            <img
-                                src="/assets/android_sdk_demo.webp"
-                                alt="Animated recording of SdkDemoActivity running on Android 14 API 34 emulator"
-                                className="target-showcase-phone-img"
-                                loading="lazy"
-                            />
-                            <figcaption className="target-showcase-cap">Android 14 (API 34) live capture</figcaption>
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage("/assets/android_sdk_demo.webp", "Animated recording of SdkDemoActivity running on Android 14 API 34 emulator", "Android 14 (API 34) emulator capture")
+                                    }
+                                }}
+                                aria-label="Zoom Android emulator capture"
+                            >
+                                <img
+                                    src="/assets/android_sdk_demo.webp"
+                                    alt="Animated recording of SdkDemoActivity running on Android 14 API 34 emulator"
+                                    className="target-showcase-phone-img"
+                                    loading="lazy"
+                                />
+                            </button>
+                            <figcaption className="target-showcase-cap">Android 14 (API 34) capture</figcaption>
                         </figure>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>
@@ -453,13 +479,54 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                 </div>}
 
                 {mobileTargetTab === "ios" && <div className="target-showcase-panel">
-                    <div className="target-showcase-diagram">
-                        <img
-                            src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
-                            alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
-                            className="target-showcase-svg"
-                            loading="lazy"
-                        />
+                    <div className="target-showcase-split">
+                        <div className="target-showcase-diagram">
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage(
+                                            theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3",
+                                            "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
+                                            "uptrans emit-swift lowering"
+                                        )
+                                    }
+                                }}
+                                aria-label="Zoom iOS lowering diagram"
+                            >
+                                <img
+                                    src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
+                                    alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
+                                    className="target-showcase-svg"
+                                    loading="lazy"
+                                />
+                            </button>
+                        </div>
+                        <figure className="target-showcase-phone-card">
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage(
+                                            theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp",
+                                            "Animated iOS UIKit live preview of ProfileViewController",
+                                            "iOS UIKit live render preview"
+                                        )
+                                    }
+                                }}
+                                aria-label="Zoom iOS UIKit live preview"
+                            >
+                                <img
+                                    src={theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp"}
+                                    alt="Animated iOS UIKit live preview of ProfileViewController"
+                                    className="target-showcase-phone-img"
+                                    loading="lazy"
+                                />
+                            </button>
+                            <figcaption className="target-showcase-cap">iOS UIKit live preview</figcaption>
+                        </figure>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>
                         <button
@@ -479,12 +546,27 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
 
                 {mobileTargetTab === "arch" && <div className="target-showcase-panel">
                     <div className="target-showcase-diagram">
-                        <img
-                            src={theme === "dark" ? "/assets/ecosystem_arch_dark.svg?v=3" : "/assets/ecosystem_arch_light.svg?v=3"}
-                            alt="uptrans multi-target architecture across Web, Android, and iOS"
-                            className="target-showcase-svg"
-                            loading="lazy"
-                        />
+                        <button
+                            type="button"
+                            className="zoomable-media-btn"
+                            onClick={() => {
+                                if onZoomImage {
+                                    onZoomImage(
+                                        theme === "dark" ? "/assets/ecosystem_arch_dark.svg?v=3" : "/assets/ecosystem_arch_light.svg?v=3",
+                                        "uptrans multi-target architecture across Web, Android, and iOS",
+                                        "uptrans multi-target architecture"
+                                    )
+                                }
+                            }}
+                            aria-label="Zoom architecture diagram"
+                        >
+                            <img
+                                src={theme === "dark" ? "/assets/ecosystem_arch_dark.svg?v=3" : "/assets/ecosystem_arch_light.svg?v=3"}
+                                alt="uptrans multi-target architecture across Web, Android, and iOS"
+                                className="target-showcase-svg"
+                                loading="lazy"
+                            />
+                        </button>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>
                         <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>

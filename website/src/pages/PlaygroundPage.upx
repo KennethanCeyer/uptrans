@@ -200,7 +200,7 @@ PreviewBoundary.getDerivedStateFromError = (error) => {
     return { err: error && error.message ? error.message : String(error) }
 }
 
-func AndroidInteractivePreview() {
+func AndroidInteractivePreview({ onZoomImage }) {
     const [clicks, setClicks] = useState(2)
     const [toastMsg, setToastMsg] = useState("")
 
@@ -210,13 +210,15 @@ func AndroidInteractivePreview() {
         setToastMsg("Saved click #" + next)
     }
 
+    const imgSrc = "/assets/android_sdk_demo.webp"
+    const imgAlt = "Animated Android 14 emulator capture of SdkDemoActivity"
+
     return <div className="pg-preview-stage">
         <div className="pg-preview-meta">
             <span className="pg-preview-tag">
                 <i className="ri-android-line" aria-hidden="true" />
-                <span>SdkDemoActivity (Android 14 / API 34)</span>
+                <span>SdkDemoActivity · Android 14 (API 34)</span>
             </span>
-            <span className="chart-unit tnum">Interactive + Emulator</span>
         </div>
         <div className="mobile-live-grid">
             <div className="mobile-sim-card">
@@ -226,39 +228,55 @@ func AndroidInteractivePreview() {
                 </div>
                 <div className="mobile-sim-body">
                     <h4 className="mobile-sim-title">up + Android SDK Interop</h4>
-                    <p className="mobile-sim-sub">Device: Google sdk_gphone64_x86_64 (API 34)</p>
+                    <p className="mobile-sim-sub">Google sdk_gphone64_x86_64 (API 34)</p>
                     <p className="mobile-sim-counter tnum">Saved clicks: {clicks}</p>
                     <button type="button" className="mobile-sim-btn" onClick={onTap}>
-                        INCREMENT & SAVE TO SHAREDPREFERENCES
+                        Increment & Save to SharedPreferences
                     </button>
                     {toastMsg && <div className="mobile-sim-toast" role="status">{toastMsg}</div>}
                 </div>
             </div>
             <figure className="mobile-emu-figure">
-                <img
-                    src="/assets/android_sdk_demo.webp"
-                    alt="Animated Android 14 emulator capture of SdkDemoActivity"
-                    className="mobile-emu-img"
-                />
-                <figcaption className="mobile-emu-cap">Verified on Android 14 emulator (API 34)</figcaption>
+                <button
+                    type="button"
+                    className="zoomable-media-btn"
+                    onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Android 14 (API 34) emulator capture") } }}
+                    aria-label="Zoom Android 14 emulator capture"
+                >
+                    <img
+                        src={imgSrc}
+                        alt={imgAlt}
+                        className="mobile-emu-img"
+                    />
+                </button>
+                <figcaption className="mobile-emu-cap">Android 14 emulator capture (click to zoom)</figcaption>
             </figure>
         </div>
     </div>
 }
 
-func IosInteractivePreview({ theme }) {
+func IosInteractivePreview({ theme, onZoomImage }) {
     const [taps, setTaps] = useState(1)
+    const [savedMsg, setSavedMsg] = useState("")
     const doubled = taps * 2
+
+    const onTap = () => {
+        const next = taps + 1
+        setTaps(next)
+        setSavedMsg("Saved tap #" + next + " (doubled = " + (next * 2) + ")")
+    }
+
+    const imgSrc = theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp"
+    const imgAlt = "Animated iOS UIKit live render preview of ProfileViewController"
 
     return <div className="pg-preview-stage">
         <div className="pg-preview-meta">
             <span className="pg-preview-tag">
                 <i className="ri-apple-line" aria-hidden="true" />
-                <span>ProfileViewController (UIKit / Swift 5.9)</span>
+                <span>ProfileViewController · UIKit / Swift 5.9</span>
             </span>
-            <span className="chart-unit tnum">Interactive + Preview</span>
         </div>
-        <div className="mobile-live-stack">
+        <div className="mobile-live-grid">
             <div className="mobile-sim-card">
                 <div className="mobile-sim-status">
                     <span>9:41</span>
@@ -266,20 +284,28 @@ func IosInteractivePreview({ theme }) {
                 </div>
                 <div className="mobile-sim-body">
                     <h4 className="mobile-sim-title">ProfileViewController</h4>
-                    <p className="mobile-sim-sub tnum">iOS Device: iPhone (taps: {taps})</p>
+                    <p className="mobile-sim-sub tnum">iPhone 15 Pro (taps: {taps})</p>
                     <p className="mobile-sim-counter tnum">{"incrementAndSave() -> " + doubled}</p>
-                    <button type="button" className="mobile-sim-btn" onClick={() => setTaps(taps + 1)}>
+                    <button type="button" className="mobile-sim-btn" onClick={onTap}>
                         Tap & Save to UserDefaults
                     </button>
+                    {savedMsg && <div className="mobile-sim-toast" role="status">{savedMsg}</div>}
                 </div>
             </div>
             <figure className="mobile-emu-figure">
-                <img
-                    src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg" : "/assets/ios_swift_preview_light.svg"}
-                    alt="uptrans emit-swift lowering diagram for iOS UIKit and Swift 5.9"
-                    className="mobile-emu-svg"
-                />
-                <figcaption className="mobile-emu-cap">Swift 5.9 extension + UIViewController lowering</figcaption>
+                <button
+                    type="button"
+                    className="zoomable-media-btn"
+                    onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "iOS UIKit live render preview") } }}
+                    aria-label="Zoom iOS UIKit live render preview"
+                >
+                    <img
+                        src={imgSrc}
+                        alt={imgAlt}
+                        className="mobile-emu-img"
+                    />
+                </button>
+                <figcaption className="mobile-emu-cap">iOS UIKit live preview (click to zoom)</figcaption>
             </figure>
         </div>
     </div>
@@ -303,7 +329,7 @@ func presetIcon(p) {
     return "ri-code-s-slash-line"
 }
 
-export func PlaygroundPage({ initialCode, theme }) {
+export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
     const firstPreset = PLAYGROUND_PRESETS[0]
     const matchedInit = findMatchingPreset(initialCode)
     const startTarget = matchedInit
@@ -602,9 +628,9 @@ export func PlaygroundPage({ initialCode, theme }) {
         if !result.ok {
             outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
         } else if result.target === "java" {
-            outputPanel = <AndroidInteractivePreview />
+            outputPanel = <AndroidInteractivePreview onZoomImage={onZoomImage} />
         } else if result.target === "swift" {
-            outputPanel = <IosInteractivePreview theme={theme} />
+            outputPanel = <IosInteractivePreview theme={theme} onZoomImage={onZoomImage} />
         } else if result.isUpx {
             if result.previewComponent {
                 const PreviewComp = result.previewComponent

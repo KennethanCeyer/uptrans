@@ -45,3 +45,90 @@ export const BUNDLER_BENCH = {
         "Every build is executed under node and checked against the exact expected output (1285) before timing is recorded."
     ]
 }
+
+export const ANDROID_MOBILE_BENCH = {
+    title: "Android 14 (API 34) Runtime & Packaging Benchmarks",
+    environment: "GCP n2-standard-8 (Intel Ice Lake, 8 vCPU, 31.3 GiB RAM), Android 14 API 34 x86_64 KVM emulator (4 vCPU, 4 GB RAM), NDK 27.2, Kotlin 2.1.10 / JDK 21, Flutter 3.50.3 Release.",
+    protocol: "7 cold-start runs and 3 compute/UI runs per stack with am force-stop, pm clear, dumpsys gfxinfo reset, and Linux page-cache drop between every run. Identical checksums verified across all four stacks (UI 491475398, N-body -0.169096567, binary_trees 3222190, JSON 510850816).",
+    rows: [
+        {
+            stack: "up (LLVM 18 -O2 JNI)",
+            apkKb: 148.5,
+            coldStartMs: 634,
+            idlePssMb: 26.68,
+            nbodyMs: 33.41,
+            uiMedianMs: 25.67,
+            highlight: true
+        },
+        {
+            stack: "Native Android Kit (C++17 NDK -O2)",
+            apkKb: 564.5,
+            coldStartMs: 669,
+            idlePssMb: 26.96,
+            nbodyMs: 36.75,
+            uiMedianMs: 21.77,
+            highlight: false
+        },
+        {
+            stack: "Kotlin Android (ART)",
+            apkKb: 1344.4,
+            coldStartMs: 761,
+            idlePssMb: 33.32,
+            nbodyMs: 37.70,
+            uiMedianMs: 19.28,
+            highlight: false
+        },
+        {
+            stack: "Flutter 3 Release (AOT Dart)",
+            apkKb: 16235.7,
+            coldStartMs: 904,
+            idlePssMb: 65.62,
+            nbodyMs: 135.20,
+            uiMedianMs: 15.37,
+            highlight: false
+        }
+    ]
+}
+
+export const IOS_MOBILE_BENCH = {
+    title: "iOS & Mobile Transpiler / Mach-O Cross-Compile Benchmarks",
+    note: "Measured median latency across 5 to 7 runs after warmup on Linux x86_64. iOS device/simulator runtime execution requires macOS Xcode hardware; these metrics track the uptrans emitter, bridge generator, and LLVM 18 Mach-O archive pipeline verified on Linux CI.",
+    rows: [
+        {
+            stage: "uptrans emit-swift (ProfileViewController.up)",
+            medianMs: 10.01,
+            artifact: "Swift 5.9 source",
+            notes: "UIKit UIViewController + Int extension + named arguments"
+        },
+        {
+            stage: "uptrans ios bridge --spm (calc_engine.up)",
+            medianMs: 9.88,
+            artifact: "UpBridge.h + _ios.ll + Package.swift",
+            notes: "C-ABI header, modulemap, LLVM thunks & ObservableObject wrapper"
+        },
+        {
+            stage: "up build -O2 --target aarch64-apple-ios",
+            medianMs: 53.24,
+            artifact: "14.2 KB Mach-O arm64 (.a)",
+            notes: "Direct LLVM 18 ARM64 device static archive (0 live heap leaks)"
+        },
+        {
+            stage: "up build -O2 --target aarch64-apple-ios-simulator",
+            medianMs: 47.07,
+            artifact: "14.2 KB Mach-O arm64 sim (.a)",
+            notes: "Apple Silicon iOS Simulator static archive for XCFramework"
+        },
+        {
+            stage: "uptrans emit-java --android (SdkDemoActivity.up)",
+            medianMs: 11.09,
+            artifact: "Java 8 source",
+            notes: "Android SDK Activity + SharedPreferences + Toast + lambdas"
+        },
+        {
+            stage: "uptrans android bridge --gradle (calc_engine.up)",
+            medianMs: 9.88,
+            artifact: "JNI .java + _jni.ll + Gradle",
+            notes: "public static native JNI bindings, LLVM thunks & Kotlin adapter"
+        }
+    ]
+}

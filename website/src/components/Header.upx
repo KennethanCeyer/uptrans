@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { DOC_CHAPTERS } from '../data/docs.upx'
 
 export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
     const [hidden, setHidden] = useState(false)
     const [mobileOpen, setMobileOpen] = useState(false)
+    const [docsOpen, setDocsOpen] = useState(false)
     const [isMac, setIsMac] = useState(false)
     const lastY = useRef(0)
+    const closeTimer = useRef(null)
+    const openedByHoverAt = useRef(0)
+    const headerRef = useRef(null)
 
     useEffect(() => {
         if typeof window === "undefined" { return }
@@ -21,9 +26,81 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
             else { setHidden(false) }
             lastY.current = cur
         }
+        const onKeyDown = (e) => {
+            if e.key === "Escape" {
+                setDocsOpen(false)
+                setMobileOpen(false)
+            }
+        }
         window.addEventListener("scroll", onScroll, { passive: true })
-        return () => window.removeEventListener("scroll", onScroll)
+        window.addEventListener("keydown", onKeyDown)
+        return () => {
+            window.removeEventListener("scroll", onScroll)
+            window.removeEventListener("keydown", onKeyDown)
+        }
     }, [])
+
+    useEffect(() => {
+        setDocsOpen(false)
+    }, [route])
+
+    const clearCloseTimer = () => {
+        if closeTimer.current != null {
+            clearTimeout(closeTimer.current)
+            closeTimer.current = null
+        }
+    }
+
+    const openDocsMenu = () => {
+        clearCloseTimer()
+        if !docsOpen {
+            openedByHoverAt.current = Date.now()
+            setDocsOpen(true)
+        }
+    }
+
+    const handleDocsClick = () => {
+        clearCloseTimer()
+        if docsOpen && (Date.now() - openedByHoverAt.current) < 350 {
+            return
+        }
+        setDocsOpen((prev) => !prev)
+    }
+
+    const scheduleCloseDocsMenu = () => {
+        clearCloseTimer()
+        closeTimer.current = setTimeout(() => {
+            setDocsOpen(false)
+        }, 160)
+    }
+
+    const handleDocsBlur = (e) => {
+        const nextFocus = e.relatedTarget
+        if headerRef.current && nextFocus && headerRef.current.contains(nextFocus) {
+            return
+        }
+        scheduleCloseDocsMenu()
+    }
+
+    const isActive = (p) => {
+        if p === "/docs" { return route === "/docs" || route.startsWith("/docs/") }
+        if p === "/reference" { return route === "/reference" || route.startsWith("/reference/") }
+        return route === p
+    }
+
+    const activeDocSlug = route === "/docs" ? "emit-js" : (route.startsWith("/docs/") ? route.slice(6) : "")
+
+    const go = (e, path) => {
+        e.preventDefault()
+        clearCloseTimer()
+        setDocsOpen(false)
+        setMobileOpen(false)
+        navigate(path)
+    }
+
+    const webChapters = DOC_CHAPTERS.filter((c) => c.group === "Compiler" || c.group === "Bundler")
+    const mobileChapters = DOC_CHAPTERS.filter((c) => c.group === "Mobile Targets")
+    const toolingChapters = DOC_CHAPTERS.filter((c) => c.group === "Tooling")
 
     const navItems = [
         { label: "Install", path: "/install" },
@@ -33,20 +110,12 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
         { label: "Playground", path: "/playground" }
     ]
 
-    const isActive = (p) => {
-        if p === "/docs" { return route === "/docs" || route.startsWith("/docs/") }
-        if p === "/reference" { return route === "/reference" || route.startsWith("/reference/") }
-        return route === p
-    }
-
-    const go = (e, path) => {
-        e.preventDefault()
-        setMobileOpen(false)
-        navigate(path)
-    }
-
     return <>
-        <header className={hidden ? "site-header is-hidden" : "site-header"}>
+        <header
+            ref={headerRef}
+            className={hidden && !docsOpen ? "site-header is-hidden" : "site-header"}
+            onMouseLeave={scheduleCloseDocsMenu}
+        >
             <div className="header-inner">
                 <a href="/" className="brand-link" onClick={(e) => go(e, "/")} aria-label="uptrans home">
                     <span className="brand-mark" aria-hidden="true">
@@ -59,21 +128,69 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                 </a>
 
                 <nav className="nav-links" aria-label="Primary">
-                    {navItems.map((item) => <a
-                        key={item.path}
-                        href={item.path}
-                        className={isActive(item.path) ? "nav-link is-active" : "nav-link"}
-                        onClick={(e) => go(e, item.path)}
-                    >
-                        {item.label}
-                    </a>)}
                     <a
-                        href="https://upx.uplang.dev"
+                        href="/install"
+                        className={isActive("/install") ? "nav-link is-active" : "nav-link"}
+                        onClick={(e) => go(e, "/install")}
+                        onMouseEnter={() => setDocsOpen(false)}
+                    >
+                        Install
+                    </a>
+
+                    <div
+                        className="nav-docs-trigger"
+                        onMouseEnter={openDocsMenu}
+                        onMouseLeave={scheduleCloseDocsMenu}
+                        onFocus={openDocsMenu}
+                        onBlur={handleDocsBlur}
+                    >
+                        <button
+                            type="button"
+                            className={isActive("/docs") || docsOpen ? "nav-link is-active" : "nav-link"}
+                            aria-expanded={docsOpen}
+                            aria-haspopup="true"
+                            onClick={handleDocsClick}
+                        >
+                            <span>Docs</span>
+                            <i className={docsOpen ? "ri-arrow-up-s-line nav-chevron" : "ri-arrow-down-s-line nav-chevron"} aria-hidden="true" />
+                        </button>
+                    </div>
+
+                    <a
+                        href="/reference"
+                        className={isActive("/reference") ? "nav-link is-active" : "nav-link"}
+                        onClick={(e) => go(e, "/reference")}
+                        onMouseEnter={() => setDocsOpen(false)}
+                    >
+                        Reference
+                    </a>
+
+                    <a
+                        href="/benchmarks"
+                        className={isActive("/benchmarks") ? "nav-link is-active" : "nav-link"}
+                        onClick={(e) => go(e, "/benchmarks")}
+                        onMouseEnter={() => setDocsOpen(false)}
+                    >
+                        Benchmarks
+                    </a>
+
+                    <a
+                        href="/playground"
+                        className={isActive("/playground") ? "nav-link is-active" : "nav-link"}
+                        onClick={(e) => go(e, "/playground")}
+                        onMouseEnter={() => setDocsOpen(false)}
+                    >
+                        Playground
+                    </a>
+
+                    <a
+                        href="https://uplang.dev"
                         className="nav-link"
                         target="_blank"
                         rel="noopener noreferrer"
+                        onMouseEnter={() => setDocsOpen(false)}
                     >
-                        <span>upx VM</span>
+                        <span>up</span>
                         <i className="ri-arrow-right-up-line" aria-hidden="true" />
                     </a>
                 </nav>
@@ -119,6 +236,79 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                     </button>
                 </div>
             </div>
+
+            {docsOpen && <div
+                className="docs-mega-panel"
+                role="region"
+                aria-label="Documentation menu"
+                onMouseEnter={openDocsMenu}
+                onMouseLeave={scheduleCloseDocsMenu}
+                onFocus={openDocsMenu}
+                onBlur={handleDocsBlur}
+            >
+                <div className="docs-mega-inner">
+                    <div className="docs-mega-col">
+                        <p className="docs-mega-heading">Web & Compiler</p>
+                        <div className="docs-mega-list">
+                            {webChapters.map((ch) => <a
+                                key={ch.slug}
+                                href={"/docs/" + ch.slug}
+                                className={activeDocSlug === ch.slug ? "docs-mega-link is-active" : "docs-mega-link"}
+                                onClick={(e) => go(e, "/docs/" + ch.slug)}
+                            >
+                                <span className="docs-mega-title">{ch.title}</span>
+                                {ch.subtitle && <span className="docs-mega-sub">{ch.subtitle}</span>}
+                            </a>)}
+                        </div>
+                    </div>
+
+                    <div className="docs-mega-col">
+                        <p className="docs-mega-heading">Mobile Targets</p>
+                        <div className="docs-mega-list">
+                            {mobileChapters.map((ch) => <a
+                                key={ch.slug}
+                                href={"/docs/" + ch.slug}
+                                className={activeDocSlug === ch.slug ? "docs-mega-link is-active" : "docs-mega-link"}
+                                onClick={(e) => go(e, "/docs/" + ch.slug)}
+                            >
+                                <span className="docs-mega-title">{ch.title}</span>
+                                {ch.subtitle && <span className="docs-mega-sub">{ch.subtitle}</span>}
+                            </a>)}
+                        </div>
+                    </div>
+
+                    <div className="docs-mega-col">
+                        <p className="docs-mega-heading">Tooling & Quick Links</p>
+                        <div className="docs-mega-list">
+                            {toolingChapters.map((ch) => <a
+                                key={ch.slug}
+                                href={"/docs/" + ch.slug}
+                                className={activeDocSlug === ch.slug ? "docs-mega-link is-active" : "docs-mega-link"}
+                                onClick={(e) => go(e, "/docs/" + ch.slug)}
+                            >
+                                <span className="docs-mega-title">{ch.title}</span>
+                                {ch.subtitle && <span className="docs-mega-sub">{ch.subtitle}</span>}
+                            </a>)}
+                            <a
+                                href="/reference/cli"
+                                className="docs-mega-link"
+                                onClick={(e) => go(e, "/reference/cli")}
+                            >
+                                <span className="docs-mega-title">CLI & Bridge Reference</span>
+                                <span className="docs-mega-sub">All emit-js, emit-java, emit-swift & bridge flags</span>
+                            </a>
+                            <a
+                                href="/benchmarks"
+                                className="docs-mega-link"
+                                onClick={(e) => go(e, "/benchmarks")}
+                            >
+                                <span className="docs-mega-title">Web & Mobile Benchmarks</span>
+                                <span className="docs-mega-sub">Bundler, Android 14 emulator & iOS Mach-O metrics</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>}
         </header>
 
         {mobileOpen && <div className="mobile-drawer" role="dialog" aria-label="Navigation menu">
@@ -148,8 +338,8 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                 <span>{item.label}</span>
                 <i className="ri-arrow-right-s-line" aria-hidden="true" />
             </a>)}
-            <a href="https://upx.uplang.dev" className="mobile-drawer-link" target="_blank" rel="noopener noreferrer">
-                <span>upx Bytecode VM</span>
+            <a href="https://uplang.dev" className="mobile-drawer-link" target="_blank" rel="noopener noreferrer">
+                <span>up Compiler</span>
                 <i className="ri-arrow-right-up-line" aria-hidden="true" />
             </a>
             <a href="https://github.com/KennethanCeyer/uptrans" className="mobile-drawer-link" target="_blank" rel="noopener noreferrer">

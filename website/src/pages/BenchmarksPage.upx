@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { BundlerBenchmarkChart } from '../components/BundlerBenchmarkChart.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
-import { BUNDLER_BENCH } from '../data/benchmarks.upx'
+import { ANDROID_MOBILE_BENCH, BUNDLER_BENCH, IOS_MOBILE_BENCH } from '../data/benchmarks.upx'
 
 func formatMs(val) {
     if val >= 1000 {
@@ -15,23 +16,53 @@ func formatBytes(val) {
     return String(val).replace(new RegExp("\\B(?=(\\d{3})+(?!\\d))", "g"), ",") + " B"
 }
 
+func formatKb(val) {
+    if val >= 1024 {
+        return (val / 1024).toFixed(2) + " MB"
+    }
+    return val.toFixed(1) + " KB"
+}
+
+const ANDROID_METRICS = [
+    { id: "coldStartMs", label: "Cold Start (ms)", unit: "ms", lowerBetter: true },
+    { id: "idlePssMb", label: "Idle PSS (MB)", unit: "MB", lowerBetter: true },
+    { id: "nbodyMs", label: "N-Body 500k (ms)", unit: "ms", lowerBetter: true },
+    { id: "apkKb", label: "APK Size (KB)", unit: "KB", lowerBetter: true }
+]
+
 export func BenchmarksPage() {
+    const [androidMetric, setAndroidMetric] = useState("coldStartMs")
+
+    let activeMetric = ANDROID_METRICS[0]
+    for (let i = 0; i < ANDROID_METRICS.length; i = i + 1) {
+        if ANDROID_METRICS[i].id === androidMetric {
+            activeMetric = ANDROID_METRICS[i]
+            break
+        }
+    }
+
+    let maxVal = 1
+    for (let i = 0; i < ANDROID_MOBILE_BENCH.rows.length; i = i + 1) {
+        const v = ANDROID_MOBILE_BENCH.rows[i][activeMetric.id]
+        if v > maxVal { maxVal = v }
+    }
+
     return <div className="section">
         <div className="container">
-            <h1 className="section-title">Web Bundler Benchmarks</h1>
+            <h1 className="section-title">Web & Mobile Benchmarks</h1>
             <p className="section-lead">
-                Measured cold bundle time on 50 interconnected modules with CSS, inline SVG assets, and Source Map v3. Switch between cold latency and relative throughput speedup.
+                Auditable measurements across the native web bundler (50 modules + CSS + Source Map v3), Android 14 emulator runtime (4 stacks), and iOS Mach-O cross-compile pipeline.
             </p>
 
+            <h2 className="section-title" style={{ fontSize: "22px", marginTop: "32px" }}>Web Bundler (Cold 50 Modules)</h2>
             <BundlerBenchmarkChart compact={false} />
 
-            <div style={{ marginTop: "48px", overflowX: "auto" }}>
-                <h2 className="section-title" style={{ fontSize: "22px" }}>Raw Measurements</h2>
+            <div style={{ marginTop: "36px", overflowX: "auto" }}>
                 <table className="docs-table tnum">
                     <thead>
                         <tr>
                             <th>Bundler</th>
-                            <th>Cold Time (ms)</th>
+                            <th>Cold Time</th>
                             <th>Relative Speed</th>
                             <th>Throughput</th>
                             <th>Bundle Size</th>
@@ -51,17 +82,119 @@ export func BenchmarksPage() {
                 </table>
             </div>
 
+            <div id="android" style={{ marginTop: "56px" }}>
+                <p className="section-eyebrow">Mobile · Android 14 (API 34)</p>
+                <h2 className="section-title" style={{ fontSize: "24px" }}>{ANDROID_MOBILE_BENCH.title}</h2>
+                <p className="section-lead" style={{ marginBottom: "18px" }}>
+                    {ANDROID_MOBILE_BENCH.protocol}
+                </p>
+
+                <div className="chart-toolbar" style={{ marginBottom: "16px" }}>
+                    <div className="tab-strip tab-strip-compact" role="tablist" aria-label="Android benchmark metric">
+                        {ANDROID_METRICS.map((m) => <button
+                            key={m.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={androidMetric === m.id}
+                            className={androidMetric === m.id ? "tab-btn is-active" : "tab-btn"}
+                            onClick={() => setAndroidMetric(m.id)}
+                        >
+                            {m.label}
+                        </button>)}
+                    </div>
+                    <span className="chart-unit">Lower is better</span>
+                </div>
+
+                <div className="chart-bars" style={{ marginBottom: "28px" }}>
+                    {ANDROID_MOBILE_BENCH.rows.map((row) => {
+                        const val = row[activeMetric.id]
+                        const pct = Math.max(2, Math.round((val / maxVal) * 100))
+                        const formatted = activeMetric.id === "apkKb"
+                            ? formatKb(val)
+                            : (activeMetric.id === "coldStartMs" ? val + " ms" : val.toFixed(2) + " " + activeMetric.unit)
+                        return <div key={row.stack} className={row.highlight ? "chart-row is-highlight" : "chart-row"}>
+                            <span className="chart-label">{row.stack}</span>
+                            <div className="chart-track">
+                                <div className={row.highlight ? "chart-fill is-up" : "chart-fill"} style={{ width: pct + "%" }} />
+                            </div>
+                            <span className="chart-val tnum">{formatted}</span>
+                        </div>
+                    })}
+                </div>
+
+                <div style={{ overflowX: "auto" }}>
+                    <table className="docs-table tnum">
+                        <thead>
+                            <tr>
+                                <th>Android Stack</th>
+                                <th>APK Size (x86_64)</th>
+                                <th>Cold Start</th>
+                                <th>Idle PSS</th>
+                                <th>N-Body 500k</th>
+                                <th>UI 100-Frame Median</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {ANDROID_MOBILE_BENCH.rows.map((row) => <tr key={row.stack}>
+                                <td><strong>{row.stack}</strong></td>
+                                <td>{formatKb(row.apkKb)}</td>
+                                <td>{row.coldStartMs} ms</td>
+                                <td>{row.idlePssMb.toFixed(2)} MB</td>
+                                <td>{row.nbodyMs.toFixed(2)} ms</td>
+                                <td>{row.uiMedianMs.toFixed(2)} ms</td>
+                            </tr>)}
+                        </tbody>
+                    </table>
+                </div>
+                <p style={{ fontSize: "13px", color: "var(--text-tertiary)", marginTop: "10px" }}>
+                    Hardware: {ANDROID_MOBILE_BENCH.environment}
+                </p>
+            </div>
+
+            <div id="ios" style={{ marginTop: "56px" }}>
+                <p className="section-eyebrow">Mobile · iOS & Cross-Compile Pipeline</p>
+                <h2 className="section-title" style={{ fontSize: "24px" }}>{IOS_MOBILE_BENCH.title}</h2>
+                <p className="section-lead" style={{ marginBottom: "18px" }}>
+                    {IOS_MOBILE_BENCH.note}
+                </p>
+
+                <div style={{ overflowX: "auto" }}>
+                    <table className="docs-table tnum">
+                        <thead>
+                            <tr>
+                                <th>Stage / Command</th>
+                                <th>Median Latency</th>
+                                <th>Emitted Artifact</th>
+                                <th>Scope</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {IOS_MOBILE_BENCH.rows.map((row) => <tr key={row.stage}>
+                                <td><code>{row.stage}</code></td>
+                                <td>{row.medianMs.toFixed(2)} ms</td>
+                                <td>{row.artifact}</td>
+                                <td>{row.notes}</td>
+                            </tr>)}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <div style={{ marginTop: "48px" }}>
                 <h2 className="section-title" style={{ fontSize: "22px" }}>Reproduce Locally</h2>
                 <p className="section-lead" style={{ marginBottom: "16px" }}>
-                    The full benchmark harness and raw results JSON live under <code>benchmarks/</code> in the repository. It generates identical 50-module graphs in a temporary directory, runs each bundler with 1 warmup and 5 timed runs, and verifies identical stdout under Node.js.
+                    Both the web bundler harness and the isolated Android 4-stack benchmark harness live in the repositories.
                 </p>
                 <CodeBlock
                     title="shell"
                     lang="bash"
-                    code={`git clone https://github.com/KennethanCeyer/uptrans.git
-cd uptrans
-up run benchmarks/run.up && up run benchmarks/render_charts.up`}
+                    code={`# Web bundler benchmark (uptrans vs Webpack 5 vs Vite 6)
+git clone https://github.com/KennethanCeyer/uptrans.git && cd uptrans
+up run benchmarks/run.up && up run benchmarks/render_charts.up
+
+# Android 14 four-stack benchmark (up vs C++17 NDK vs Kotlin vs Flutter 3)
+git clone https://github.com/KennethanCeyer/up.git && cd up
+python3 benchmarks/android/run_android_bench.py`}
                 />
             </div>
         </div>

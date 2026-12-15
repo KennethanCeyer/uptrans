@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DOC_CHAPTERS, findDocChapter } from '../data/docs.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
 
-export func DocsPage({ slug, navigate, openPlaygroundWith, theme }) {
+export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage }) {
     const [query, setQuery] = useState("")
     const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false)
     const chapter = findDocChapter(slug || "emit-js")
@@ -131,19 +131,48 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme }) {
                     onRun={openPlaygroundWith}
                 />}
                 {sec.preview && <figure className="docs-figure">
-                    <div className={sec.preview.phoneImage ? "docs-figure-split" : "docs-figure-frame"}>
-                        <img
-                            src={theme === "dark" ? sec.preview.dark : sec.preview.light}
-                            alt={sec.preview.alt}
-                            className="docs-figure-img"
-                            loading="lazy"
-                        />
-                        {sec.preview.phoneImage && <img
-                            src={sec.preview.phoneImage}
-                            alt={sec.preview.phoneAlt || sec.preview.alt}
-                            className="docs-figure-phone"
-                            loading="lazy"
-                        />}
+                    <div className={(sec.preview.phoneImage || sec.preview.phoneDark) ? "docs-figure-split" : "docs-figure-frame"}>
+                        <button
+                            type="button"
+                            className="zoomable-media-btn"
+                            onClick={() => {
+                                if onZoomImage {
+                                    onZoomImage(
+                                        theme === "dark" ? sec.preview.dark : sec.preview.light,
+                                        sec.preview.alt,
+                                        sec.preview.caption || sec.preview.alt
+                                    )
+                                }
+                            }}
+                            aria-label={"Zoom " + (sec.preview.alt || "diagram")}
+                        >
+                            <img
+                                src={theme === "dark" ? sec.preview.dark : sec.preview.light}
+                                alt={sec.preview.alt}
+                                className="docs-figure-img"
+                                loading="lazy"
+                            />
+                        </button>
+                        {(sec.preview.phoneImage || sec.preview.phoneDark) && <button
+                            type="button"
+                            className="zoomable-media-btn"
+                            onClick={() => {
+                                if onZoomImage {
+                                    const pSrc = sec.preview.phoneDark
+                                        ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight)
+                                        : sec.preview.phoneImage
+                                    onZoomImage(pSrc, sec.preview.phoneAlt || sec.preview.alt, sec.preview.phoneAlt || sec.preview.caption || "")
+                                }
+                            }}
+                            aria-label={"Zoom " + (sec.preview.phoneAlt || "mobile capture")}
+                        >
+                            <img
+                                src={sec.preview.phoneDark ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight) : sec.preview.phoneImage}
+                                alt={sec.preview.phoneAlt || sec.preview.alt}
+                                className="docs-figure-phone"
+                                loading="lazy"
+                            />
+                        </button>}
                     </div>
                     {sec.preview.caption && <figcaption className="docs-figure-cap">{sec.preview.caption}</figcaption>}
                 </figure>}

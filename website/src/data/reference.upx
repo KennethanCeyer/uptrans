@@ -1,5 +1,6 @@
-// Complete structured API & CLI Reference for uptrans (ES2022 Transpiler, .upx JSX,
-// VLQ Source Map v3 Generator, Native Web Bundler, and Language Server).
+// Complete structured API & CLI Reference for uptrans
+// (ES2022/.upx Web Bundler, VLQ Source Map v3, Android Java 8 & JNI Bridge,
+// iOS Swift 5.9 & Mach-O C-ABI Bridge, Static Checker, and LSP).
 
 export const UPTRANS_REF_MODULES = [
     {
@@ -7,100 +8,238 @@ export const UPTRANS_REF_MODULES = [
         name: "CLI commands",
         group: "CLI & Bundler",
         source: "src/cli.up, src/main.up",
-        summary: "Zero-dependency native CLI for ES2022 transpilation, TypeScript declaration output, production web bundling, local dev server, static checking, and LSP.",
+        summary: "Zero-dependency native CLI for ES2022/JSX web bundling, Android Java 8 and JNI bridge generation, iOS Swift 5.9 and Mach-O C-ABI bridge generation, static checking, and LSP.",
         symbols: [
             {
                 kind: "func",
-                name: "uptrans web bundle",
-                sig: "uptrans web bundle <entry.upx> -o <dist> [--minify] [--sourcemap] [--html index.html] [--public-dir public] [--no-check] [--compress]",
-                summary: "Bundles .up, .upx, CJS/ESM npm packages, CSS imports, and public assets into content-hashed production bundles with VLQ Source Map v3 support (17.10 ms cold bundle).",
+                name: "uptrans emit-js",
+                sig: "uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--no-check]",
+                summary: "Transpiles single .up/.upx files or full directory trees into clean ES2022 ESM modules with Base64 VLQ Source Map v3 support (ideal for Node.js SSR pre-rendering and npm libraries).",
                 params: [
-                    { name: "-o <dir>", desc: "Output directory (writes dist/assets/index-<HASH>.js, .js.map, .css, and index.html)." },
-                    { name: "--minify", desc: "Strips whitespace/comments while preserving exact template literals and inline scripts." },
-                    { name: "--sourcemap", desc: "Emits VLQ Source Map v3 (.js.map) with original .up/.upx sourcesContent." },
-                    { name: "--html <file>", desc: "HTML template into which hashed bundle script and stylesheet tags are injected." },
-                    { name: "--public-dir <dir>", desc: "Copies static assets (favicons, og-image, .cast files) verbatim into dist/." }
+                    { name: "-o <out.js|dir>", desc: "Target JS file or directory mirroring the input tree." },
+                    { name: "--sourcemap / --no-sourcemap", desc: "Enable (default) or skip companion .js.map emission." },
+                    { name: "--no-check", desc: "Bypass static type-checking before JS emission." }
+                ],
+                example: `uptrans emit-js src/app.up -o dist/app.js --sourcemap\nuptrans emit-js src -o .ssr --no-check`
+            },
+            {
+                kind: "func",
+                name: "uptrans web bundle",
+                sig: "uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check]",
+                summary: "Bundles .up, .upx, CJS/ESM node_modules, CSS, and static assets into content-hashed browser bundles with merged Source Map v3 (17.10 ms cold 50-module build).",
+                params: [
+                    { name: "-o <out>", desc: "Output directory (writes assets/index-<HASH>.js, .js.map, .css, and index.html)." },
+                    { name: "--minify", desc: "Minifies emitted JS, CSS, and inline SVGs while preserving template literals." },
+                    { name: "--sourcemap", desc: "Emits merged multi-module VLQ Source Map v3 with embedded sourcesContent." },
+                    { name: "--compress", desc: "Writes pre-compressed .gz bundles alongside output files." },
+                    { name: "--html <file>", desc: "HTML template where content-hashed script and stylesheet tags are injected." },
+                    { name: "--public-dir <dir>", desc: "Copies static public files verbatim into the output directory." }
                 ],
                 example: `uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html --public-dir public`
             },
             {
                 kind: "func",
-                name: "uptrans emit-js / emit-dts",
-                sig: "uptrans emit-js <file|dir> -o <outDir> [--sourcemap] [--no-check]\nuptrans emit-dts <file|dir> -o <outDir>",
-                summary: "Emits clean readable ES2022 ESM modules (ideal for Node SSR pre-rendering and npm package builds) or TypeScript .d.ts type declarations.",
-                example: `uptrans emit-js src -o .ssr --no-check\nuptrans emit-dts src -o types`
+                name: "uptrans emit-java",
+                sig: "uptrans emit-java <in.up> -o <out.java|dir> [--package <pkg>] [--class <Name>] [--android]",
+                summary: "Lowers .up classes, interfaces, lambdas, template strings, and Android SDK imports directly into clean Java 8+ source compatible with javac -source 8 -target 8 and d8.",
+                params: [
+                    { name: "-o <out.java|dir>", desc: "Destination .java file or package directory." },
+                    { name: "--package <pkg>", desc: "Java package declaration prepended to the emitted class." },
+                    { name: "--class <Name>", desc: "Explicit top-level Java class name when lowering free functions." },
+                    { name: "--android", desc: "Enables Android SDK conventions (Activity imports, @Override lifecycle methods, View listeners)." }
+                ],
+                example: `uptrans emit-java examples/android_sdk/SdkDemoActivity.up -o build/SdkDemoActivity.java --android --package dev.uplang.demo`
             },
             {
                 kind: "func",
-                name: "uptrans check / lsp / web dev / web preview",
-                sig: "uptrans check <file|dir>\nuptrans lsp\nuptrans web dev <entry.upx> [--port 5173]\nuptrans web preview <dist> [--port 4173]",
-                summary: "Runs strict static checking across .up/.upx modules, launches the JSON-RPC Language Server with keyword/builtin completion, or serves local development and production preview builds."
-            }
-        ]
-    },
-    {
-        slug: "js-lowering",
-        name: "ES2022 & .upx Lowering",
-        group: "Language & Interop",
-        source: "src/js_emit.up, plugins/jsx/src/jsx_emit.up",
-        summary: "Deterministic source-to-source lowering of up syntax, JSX (.upx), null safety, collections, and weak references into clean ES2022 JavaScript.",
-        symbols: [
-            {
-                kind: "class",
-                name: "Types & Containers",
-                sig: "List<T>() -> []\nMap<K, V>() -> new Map()\nSet<T>() -> new Set()\nlistFill(n, v) -> Array(n).fill(v)\nweak(x) -> new WeakRef(x)",
-                summary: "Canonical PascalCase up container constructors (List<T>, Map<K, V>, Set<T>, Array[T|N], Bytes) and ownership helpers lower directly to native zero-wrapper ES2022 equivalents.",
-                methods: [
-                    { sig: "List<T>() / list<T>()", desc: "Lowers to native JS array literal []." },
-                    { sig: "Map<K, V>() / Set<T>()", desc: "Lowers to native ES2015 Map and Set." },
-                    { sig: "weak(obj) / w.lock()", desc: "Lowers to ES2021 WeakRef and .deref()." },
-                    { sig: "listFill(n, v)", desc: "Lowers to new Array(n).fill(v)." },
-                    { sig: "a // b", desc: "Floor division lowered to Math.floor(a / b)." },
-                    { sig: "a ?: b / a ?? b", desc: "Elvis and null-coalescing lowered cleanly to ES2020 ??." }
-                ]
+                name: "uptrans android bridge",
+                sig: "uptrans android bridge <in.up> -o <out_dir> [--package <pkg>] [--lib <name>] [--gradle]",
+                summary: "Generates a complete native JNI bridge for linking LLVM 18 compiled .so libraries (up build --shared --target aarch64-linux-android) into Android Java/Kotlin/Compose apps.",
+                params: [
+                    { name: "-o <out_dir>", desc: "Directory receiving Java JNI declarations, LLVM _jni.ll thunks, and Gradle files." },
+                    { name: "--package <pkg>", desc: "JNI package namespace used to mangle Java_<pkg>_<Class>_<method> symbols." },
+                    { name: "--lib <name>", desc: "Native shared library name passed to System.loadLibrary(\"<name>\")." },
+                    { name: "--gradle", desc: "Also scaffolds build.gradle.kts and a Kotlin/Compose wrapper." }
+                ],
+                example: `uptrans android bridge calc_engine.up -o build/android --package dev.uplang.calc --lib calc --gradle`
             },
             {
-                kind: "class",
-                name: "JSX (.upx) Automatic Runtime",
-                sig: "<Component prop={val}>children</Component> -> _jsx(Component, { prop: val, children })",
-                summary: "Compiles React 19 automatic JSX runtime calls (_jsx, _jsxs, _Fragment) directly without Babel, SWC, or esbuild.",
-                example: `export func Badge({ label }) {\n    return <span className="badge">{label}</span>\n}`
+                kind: "func",
+                name: "uptrans emit-swift",
+                sig: "uptrans emit-swift <in.up> -o <out.swift|dir> [--module <Name>]",
+                summary: "Lowers .up UIKit/SwiftUI classes, receiver extensions (func int.doubled()), string interpolation, and named arguments (forKey = ...) directly into idiomatic Swift 5.9 source.",
+                params: [
+                    { name: "-o <out.swift|dir>", desc: "Output Swift source file or directory." },
+                    { name: "--module <Name>", desc: "Target Swift module name for generated imports and wrappers." }
+                ],
+                example: `uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift`
+            },
+            {
+                kind: "func",
+                name: "uptrans ios bridge",
+                sig: "uptrans ios bridge <in.up> -o <out_dir> [--module <Name>] [--spm]",
+                summary: "Generates C-ABI headers (UpBridge.h), Clang module.modulemap, LLVM 18 _ios.ll thunks, an ObservableObject Swift wrapper, and a Swift Package Manager manifest for Mach-O arm64/simulator static archives.",
+                params: [
+                    { name: "-o <out_dir>", desc: "Output directory for the C-ABI bridge and Swift Package layout." },
+                    { name: "--module <Name>", desc: "Swift module and C umbrella target name." },
+                    { name: "--spm", desc: "Emits Package.swift ready for Xcode local package or XCFramework linking." }
+                ],
+                example: `uptrans ios bridge calc_engine.up -o build/ios --module CalcEngine --spm`
+            },
+            {
+                kind: "func",
+                name: "uptrans check / lsp / version",
+                sig: "uptrans check <file.up|file.upx|dir>\nuptrans lsp\nuptrans version",
+                summary: "Runs strict static checking across .up/.upx and .d.ts imports, launches the stdio JSON-RPC Language Server, or prints the uptrans version."
             }
         ]
     },
     {
         slug: "bundler-sourcemaps",
-        name: "Bundler, npm & Source Maps",
+        name: "Bundler & Source Maps v3",
         group: "CLI & Bundler",
         source: "src/bundler.up, src/npm_linker.up, src/sourcemap.up",
-        summary: "Zero-dependency CJS + pure-ESM npm linker, CSS aggregator, inline-script preservation, template-literal-safe module wrapping, and VLQ Source Map v3.",
+        summary: "Zero-dependency CJS + pure-ESM npm linker, CSS/SVG asset pipeline, and ECMA-426 Base64 VLQ Source Map v3 generator.",
         symbols: [
             {
                 kind: "class",
-                name: "npm_linker & bundler",
-                sig: "module graph resolver (CJS + ESM + .up/.upx + .css)",
-                summary: "Resolves package.json exports/module/main fields, supports both CommonJS and pure-ESM npm dependencies, preserves multi-line template literals verbatim without injecting leading indentation, and keeps inline HTML scripts untouched."
+                name: "npm_linker & asset_pipeline",
+                sig: "module graph resolver (CJS + ESM + .up/.upx + .css + binary assets)",
+                summary: "Resolves package.json exports/module/main fields, links both CommonJS and ESM npm packages without Node bundler plugins, rewrites CSS url(...) references, preserves multi-line template literals verbatim, and hashes or base64-inlines static assets.",
+                methods: [
+                    { sig: "--inline-limit <bytes>", desc: "Inline static assets at or below this byte threshold as base64 data URIs (default 4096)." },
+                    { sig: "--minify", desc: "Minifies bundled JS, CSS, and inline SVG while keeping inline HTML scripts intact." },
+                    { sig: "--compress", desc: "Produces pre-compressed .gz companions for edge/CDN serving." }
+                ]
             },
             {
                 kind: "class",
                 name: "SourceMapBuilder (VLQ v3)",
-                sig: "version: 3, sources[], sourcesContent[], mappings (Base64 VLQ)",
-                summary: "Tracks exact source-to-bundle line/column mappings across multi-module bundles so browser DevTools display original .up and .upx source files during debugging."
+                sig: "{ version: 3, file, sources[], sourcesContent[], names[], mappings }",
+                summary: "Encodes 0-based (genLine, genCol) to (srcIdx, srcLine, srcCol) deltas in standard Base64 VLQ and embeds sourcesContent so browser DevTools and Node.js (--enable-source-maps) map stack traces and breakpoints directly back to .up and .upx files.",
+                methods: [
+                    { sig: "addSource(path, content) -> int", desc: "Registers an original .up/.upx file and embeds its source text." },
+                    { sig: "addMapping(genLine, genCol, srcIdx, srcLine, srcCol)", desc: "Appends a VLQ delta segment for exact line/column debugging." },
+                    { sig: "toJson(outFile) -> str", desc: "Serializes the complete Source Map v3 JSON document." }
+                ],
+                example: `uptrans emit-js src/app.up -o dist/app.js --sourcemap\nnode --enable-source-maps dist/app.js`
+            }
+        ]
+    },
+    {
+        slug: "java-android",
+        name: "Android Java 8 & JNI",
+        group: "Mobile Targets",
+        source: "src/java_emit.up, src/android_bridge.up",
+        summary: "Java 8 Android SDK transpilation (Model A) and native LLVM 18 NDK shared-library JNI bridges (Model B) verified on Android 14 API 34.",
+        symbols: [
+            {
+                kind: "class",
+                name: "Java 8 & Android SDK Lowering",
+                sig: "uptrans emit-java --android",
+                summary: "Maps .up syntax directly onto Java 8 source compatible with android-34/android.jar, javac -source 8 -target 8, and d8 --release --min-api 24.",
+                methods: [
+                    { sig: "import Activity from \"android.app.Activity\"", desc: "Lowers to standard Java import android.app.Activity;." },
+                    { sig: "class App : Activity", desc: "Lowers to public class App extends Activity with @Override lifecycle hooks." },
+                    { sig: "(v) => { ... }", desc: "Lowers to Java 8 functional interface lambdas (e.g., View.OnClickListener)." },
+                    { sig: "`Saved clicks: ${this.clicks}`", desc: "Lowers to Java string concatenation with safe value conversion." },
+                    { sig: "List<T> / Map<K, V> / Set<T>", desc: "Lowers to ArrayList<T>, HashMap<K, V>, and HashSet<T>." }
+                ]
+            },
+            {
+                kind: "class",
+                name: "Native JNI Bridge (Model B)",
+                sig: "UP_EXTRA_IR=<Name>_jni.ll up build --shared -O2 --target aarch64-linux-android",
+                summary: "Exports .up business logic as native LLVM 18 ARM64/x86_64 .so functions invoked directly from Java or Kotlin via JNIEnv* without reflection or serialization overhead.",
+                methods: [
+                    { sig: "<Name>Bridge.java", desc: "Declares public static native methods and loads System.loadLibrary(\"<lib>\")." },
+                    { sig: "<Name>_jni.ll", desc: "LLVM 18 JNI thunk IR converting jstring/jlong/jdouble to native up ABI." },
+                    { sig: "up_jni_mem_live() -> long", desc: "Diagnostic hook verifying zero leaked up heap allocations across JNI calls." },
+                    { sig: "build.gradle.kts + Kotlin adapter", desc: "Generated with --gradle for drop-in Android Studio and Jetpack Compose integration." }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "swift-ios",
+        name: "iOS Swift 5.9 & Mach-O",
+        group: "Mobile Targets",
+        source: "src/swift_emit.up, src/ios_bridge.up",
+        summary: "Swift 5.9 UIKit/SwiftUI transpilation (Model A), native LLVM 18 Mach-O C-ABI bridges (Model B), and direct Swift-free LLVM iOS builds.",
+        symbols: [
+            {
+                kind: "class",
+                name: "Swift 5.9 Lowering",
+                sig: "uptrans emit-swift",
+                summary: "Lowers .up classes, receiver extensions, template strings, and labeled arguments into clean Swift 5.9.",
+                methods: [
+                    { sig: "import UIKit from \"UIKit\"", desc: "Lowers to import UIKit (supports Foundation, SwiftUI, Combine, StoreKit)." },
+                    { sig: "func int.doubled() -> int => it * 2", desc: "Lowers to public extension Int { public func doubled() -> Int ... }." },
+                    { sig: "integer(forKey = \"up_taps\")", desc: "Preserves Swift argument labels: integer(forKey: \"up_taps\")." },
+                    { sig: "`iOS: ${this.tapCount}`", desc: "Lowers to native Swift string interpolation \"iOS: \\(self.tapCount)\"." }
+                ]
+            },
+            {
+                kind: "class",
+                name: "Mach-O C-ABI & Direct LLVM Path",
+                sig: "UP_EXTRA_IR=<Name>_ios.ll up build -O2 --target aarch64-apple-ios",
+                summary: "Compiles .up directly to ARM64 Mach-O static archives (.a) for physical iPhones and Apple Silicon/Intel simulators. Pure C-ABI / Objective-C runtime calls (@c.extern libobjc.A.dylib) work with zero Swift, while --spm adds SwiftUI wrappers.",
+                methods: [
+                    { sig: "UpBridge.h & module.modulemap", desc: "C header and Clang module map imported directly by Swift or Objective-C." },
+                    { sig: "<Name>_ios.ll", desc: "LLVM 18 C-ABI trampoline IR exporting _up_ios_* symbols." },
+                    { sig: "up_ios_free_str(ptr) / up_ios_mem_live()", desc: "Deterministic string release (paired with Swift defer) and zero-leak assertion." },
+                    { sig: "Package.swift", desc: "Generated with --spm for local Xcode Swift Package or XCFramework distribution." }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "js-lowering",
+        name: "ES2022, .upx & ui_dsl",
+        group: "Web & Tooling",
+        source: "src/js_emit.up, plugins/jsx/jsx_plugin.up, src/ui_dsl.up",
+        summary: "Source-to-source lowering of up syntax, React 19 .upx JSX, null safety, collections, weak references, and pure-.up Receiver UI DSL.",
+        symbols: [
+            {
+                kind: "class",
+                name: "Types, Operators & Containers",
+                sig: "List<T>() -> []\nMap<K, V>() -> new Map()\nSet<T>() -> new Set()\nweak(x) -> new WeakRef(x)",
+                summary: "Canonical up container constructors, null-safety operators, and ownership primitives lower directly to zero-wrapper ES2022 equivalents.",
+                methods: [
+                    { sig: "List<T>() / listFill(n, v)", desc: "Lowers to [] and new Array(n).fill(v)." },
+                    { sig: "Map<K, V>() / Set<T>()", desc: "Lowers to native ES2015 Map and Set." },
+                    { sig: "weak(obj) / w.lock()", desc: "Lowers to ES2021 WeakRef and .deref()." },
+                    { sig: "a // b", desc: "Integer floor division lowered to Math.floor(a / b)." },
+                    { sig: "a ?: b / a ?? b", desc: "Elvis and null-coalescing lowered cleanly to ES2020 ??." }
+                ]
+            },
+            {
+                kind: "class",
+                name: "JSX (.upx) & ui_dsl",
+                sig: "<Badge label={x} /> -> _jsx(Badge, { label: x })",
+                summary: "Compiles React 19 automatic JSX runtime calls (_jsx, _jsxs, _Fragment) via plugins/jsx without Babel or SWC, or renders HTML trees in pure .up via src/ui_dsl.up.",
+                example: `export func Badge({ label }) {\n    return <span className="badge">{label}</span>\n}`
             }
         ]
     },
     {
         slug: "lsp",
-        name: "uptrans lsp",
-        group: "Language & Interop",
-        source: "src/uptrans_lsp.up",
-        summary: "Built-in JSON-RPC Language Server providing real-time diagnostics, hover docs, and completions for .up and .upx web projects.",
+        name: "Static Check & LSP",
+        group: "Web & Tooling",
+        source: "src/uptrans_lsp.up, plugins/dts/dts_provider.up",
+        summary: "Strict static type-checker with .up.d.type / npm .d.ts loading and built-in JSON-RPC Language Server over stdio.",
         symbols: [
             {
                 kind: "class",
-                name: "LSP Capabilities",
-                sig: "initialize | textDocument/didOpen | didChange | hover | completion | definition | shutdown",
-                summary: "Provides live parse/type diagnostics, .d.ts type completions for npm packages, and built-in documentation for List, Map, Set, Array, Bytes, UpFlow, Side, Pipe, FlowGroup, weak, freeze, and readN."
+                name: "uptrans check & .d.ts Resolution",
+                sig: "uptrans check <file.up|file.upx|dir>",
+                summary: "Walks project trees (ignoring node_modules) and loads ambient declarations in strict priority order: .up.d.type -> .us.d.type -> sibling .d.ts -> node_modules/<pkg>/*.d.ts."
+            },
+            {
+                kind: "class",
+                name: "uptrans lsp Capabilities",
+                sig: "initialize | didOpen | didChange | hover | completion | definition | shutdown",
+                summary: "Sub-5ms stdio JSON-RPC server delivering live syntax/type diagnostics, hover signatures, npm .d.ts completions, and Ctrl+Click go-to-definition for .up and .upx files."
             }
         ]
     }

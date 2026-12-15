@@ -19,7 +19,7 @@ export func ReferencePage({ slug, navigate }) {
         return false
     })
 
-    const groups = ["CLI & Bundler", "Language & Interop"]
+    const groups = ["CLI & Bundler", "Mobile Targets", "Web & Tooling"]
 
     return <div className="docs-shell">
         <aside className="docs-sidebar" aria-label="uptrans API reference modules">
