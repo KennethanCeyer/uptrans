@@ -8,6 +8,7 @@ import { HomePage } from './pages/HomePage.upx'
 import { DocsPage } from './pages/DocsPage.upx'
 import { BenchmarksPage } from './pages/BenchmarksPage.upx'
 import { PlaygroundPage } from './pages/PlaygroundPage.upx'
+import { GalleryPage } from './pages/GalleryPage.upx'
 import { InstallPage } from './pages/InstallPage.upx'
 import { ReferencePage } from './pages/ReferencePage.upx'
 import { DOC_CHAPTERS } from './data/docs.upx'
@@ -34,6 +35,12 @@ export func getRouteMeta(route) {
         return {
             title: "Benchmarks | uptrans",
             description: "Measured cold web bundle speed comparing uptrans web bundle (17.10 ms) against Webpack 5 (864.50 ms) and Vite 6 (1,145.54 ms)."
+        }
+    }
+    if p === "/gallery" {
+        return {
+            title: "Gallery | uptrans",
+            description: "Real Android 14 emulator captures, React 19 and Next.js browser builds, and verified iOS Swift 5.9 + Mach-O examples built with uptrans."
         }
     }
     if p === "/playground" {
@@ -183,6 +190,8 @@ export func App({ initialPath }) {
         page = <InstallPage navigate={navigate} />
     } else if route === "/benchmarks" {
         page = <BenchmarksPage />
+    } else if route === "/gallery" {
+        page = <GalleryPage theme={theme} openPlaygroundWith={openPlaygroundWith} onZoomImage={openLightbox} />
     } else if route === "/playground" {
         page = <PlaygroundPage initialCode={pgCode} theme={theme} onZoomImage={openLightbox} />
     } else if route === "/reference" || route.startsWith("/reference/") {

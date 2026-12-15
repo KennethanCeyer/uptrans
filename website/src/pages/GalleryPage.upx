@@ -1,0 +1,144 @@
+import { useState } from 'react'
+import { GALLERY_CATEGORIES, GALLERY_ITEMS } from '../data/gallery.upx'
+import { CodeBlock, highlightCode } from '../components/CodeBlock.upx'
+
+export func GalleryPage({ theme, openPlaygroundWith, onZoomImage }) {
+    const [category, setCategory] = useState("all")
+    const [openCodeId, setOpenCodeId] = useState("")
+
+    const visible = GALLERY_ITEMS.filter((item) => category === "all" || item.category === category)
+
+    return <div className="section">
+        <div className="container">
+            <p className="section-eyebrow">Verified Showcase</p>
+            <h1 className="section-title">Gallery</h1>
+            <p className="section-lead">
+                Real Android 14 emulator captures, React 19 and Next.js browser builds, and verified iOS Swift 5.9 + Mach-O outputs authored in <code>.up</code> and <code>.upx</code>.
+            </p>
+
+            <div className="gallery-filter-bar">
+                <div className="tab-strip" role="tablist" aria-label="Filter gallery by platform">
+                    {GALLERY_CATEGORIES.map((cat) => <button
+                        key={cat.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={category === cat.id}
+                        className={category === cat.id ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => setCategory(cat.id)}
+                    >
+                        <i className={cat.icon} aria-hidden="true" style={{ marginRight: "6px" }} />
+                        <span>{cat.label}</span>
+                    </button>)}
+                </div>
+                <span className="chart-unit tnum">{visible.length} app(s)</span>
+            </div>
+
+            <div className="gallery-list">
+                {visible.map((item) => {
+                    const isCodeOpen = openCodeId === item.id
+                    const mediaSrc = item.mediaDark
+                        ? (theme === "dark" ? item.mediaDark : item.mediaLight)
+                        : item.mediaSrc
+
+                    return <article key={item.id} id={item.id} className="gallery-item">
+                        <div className={item.mediaType === "phone" ? "gallery-item-grid is-phone" : "gallery-item-grid"}>
+                            <div className="gallery-media">
+                                {item.mediaType === "code"
+                                    ? <div className="gallery-code-preview">
+                                        <div className="gallery-code-head">
+                                            <span>{item.emittedTitle}</span>
+                                            <span className="chart-unit">Verified emit-swift</span>
+                                        </div>
+                                        <pre className="gallery-code-pre"><code>{highlightCode(item.emittedCode, item.emittedLang || "swift")}</code></pre>
+                                    </div>
+                                    : <figure className="gallery-figure">
+                                        <button
+                                            type="button"
+                                            className="zoomable-media-btn"
+                                            onClick={() => {
+                                                if onZoomImage {
+                                                    onZoomImage(mediaSrc, item.mediaAlt, item.mediaCaption)
+                                                }
+                                            }}
+                                            aria-label={"Zoom " + item.title}
+                                        >
+                                            <img
+                                                src={mediaSrc}
+                                                alt={item.mediaAlt}
+                                                className={item.mediaType === "phone" ? "gallery-phone-img" : "gallery-web-img"}
+                                                loading="lazy"
+                                            />
+                                        </button>
+                                        <figcaption className="gallery-cap">
+                                            <span>{item.mediaCaption}</span>
+                                            {item.altStills && item.altStills.length > 0 && <span className="gallery-still-links">
+                                                {item.altStills.map((st) => <button
+                                                    key={st.label}
+                                                    type="button"
+                                                    className="code-action-btn"
+                                                    onClick={() => {
+                                                        if onZoomImage {
+                                                            onZoomImage(st.src, item.title + " (" + st.label + ")", item.title + " · " + st.label + " theme (Android 14)")
+                                                        }
+                                                    }}
+                                                >
+                                                    {st.label}
+                                                </button>)}
+                                            </span>}
+                                        </figcaption>
+                                    </figure>}
+                            </div>
+
+                            <div className="gallery-body">
+                                <p className="gallery-platform">
+                                    <i className={item.icon} aria-hidden="true" />
+                                    <span>{item.platform}</span>
+                                </p>
+                                <h2 className="gallery-title">{item.title}</h2>
+                                <p className="gallery-summary">{item.summary}</p>
+
+                                <pre className="gallery-cmd"><code>{item.command}</code></pre>
+
+                                <div className="btn-row" style={{ marginTop: "16px" }}>
+                                    <button
+                                        type="button"
+                                        className="btn-primary"
+                                        onClick={() => openPlaygroundWith(item.code)}
+                                    >
+                                        <i className="ri-play-line" aria-hidden="true" />
+                                        <span>Open in Playground</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        onClick={() => setOpenCodeId(isCodeOpen ? "" : item.id)}
+                                    >
+                                        <i className={isCodeOpen ? "ri-code-s-slash-line" : "ri-file-code-line"} aria-hidden="true" />
+                                        <span>{isCodeOpen ? "Hide Source" : "View .up Source"}</span>
+                                    </button>
+                                    <a
+                                        href={item.githubUrl}
+                                        className="btn-secondary"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        <i className="ri-github-line" aria-hidden="true" />
+                                        <span>GitHub</span>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        {isCodeOpen && <div style={{ marginTop: "20px" }}>
+                            <CodeBlock
+                                title={item.codeTitle}
+                                lang={item.codeLang || "up"}
+                                code={item.code}
+                            />
+                        </div>}
+                    </article>
+                })}
+            </div>
+        </div>
+    </div>
+}

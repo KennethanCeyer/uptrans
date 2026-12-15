@@ -1,0 +1,52 @@
+# Minimalist Monochrome iOS TODO Controller authored in `up` and lowered to Swift 5.9 via `uptrans emit-swift`.
+# Supports adaptive Light/Dark UIUserInterfaceStyle, UserDefaults persistence, and segmented filtering.
+
+import Foundation from "Foundation"
+import UIKit from "UIKit"
+
+class TodoItem {
+    title: str
+    tag: str
+    done: bool
+
+    func init(title: str, tag: str, done: bool) {
+        this.title = title
+        this.tag = tag
+        this.done = done
+    }
+}
+
+class TodoViewController : UIViewController {
+    items: List<TodoItem> = []
+    activeFilter: int = 0
+    isDark: bool = false
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.isDark = UserDefaults.standard.bool(forKey = "up_todo_dark")
+        this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
+        this.title = "Tasks"
+        this.items.push(TodoItem("Cross-compile ARM64 Mach-O archive", "LLVM", true))
+        this.items.push(TodoItem("Generate UpBridge.h and Package.swift", "Bridge", true))
+        this.items.push(TodoItem("Verify zero heap leaks via up_ios_mem_live", "Memory", false))
+    }
+
+    func toggleTheme() -> nil {
+        this.isDark = !this.isDark
+        UserDefaults.standard.set(this.isDark, forKey = "up_todo_dark")
+        this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
+    }
+
+    func toggleTask(index: int) -> int {
+        this.items[index].done = !this.items[index].done
+        return this.completedCount()
+    }
+
+    func completedCount() -> int {
+        count = 0
+        for item in this.items {
+            if item.done { count += 1 }
+        }
+        return count
+    }
+}

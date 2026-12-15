@@ -177,6 +177,8 @@ class JavaEmitter {
     enumNames: Map<str, int>
     importedTypes: Map<str, str>
     funcRetTypes: Map<str, str>
+    fieldTypes: Map<str, str>
+    methodRetTypes: Map<str, str>
     recvMethods: Map<str, str>
     androidImports: list<str>
     exportedFuncs: list<str>
@@ -201,6 +203,8 @@ class JavaEmitter {
         this.enumNames = Map<str, int>()
         this.importedTypes = Map<str, str>()
         this.funcRetTypes = Map<str, str>()
+        this.fieldTypes = Map<str, str>()
+        this.methodRetTypes = Map<str, str>()
         this.recvMethods = Map<str, str>()
         this.androidImports = list<str>()
         this.exportedFuncs = list<str>()
@@ -241,6 +245,18 @@ class JavaEmitter {
             }
             if st.kind == UsNode.UsClassDecl {
                 this.classNames[st.s1] = 1
+                for mi in range(len(st.kids)) {
+                    mn = this.p.nodes[st.kids[mi]]
+                    if mn.kind == UsNode.ClassField {
+                        ft = javaMapType(mn.s2)
+                        if ft == "" { ft = "Object" }
+                        this.fieldTypes[st.s1 + "." + mn.s1] = ft
+                    } else if mn.kind == UsNode.ClassMethod || mn.kind == UsNode.UsFuncDecl || mn.kind == NodeKind.FuncDecl {
+                        mrt = javaMapType(mn.s2)
+                        if mrt == "" { mrt = "void" }
+                        this.methodRetTypes[st.s1 + "." + mn.s1] = mrt
+                    }
+                }
             } else if st.kind == NodeKind.EnumDecl {
                 this.enumNames[st.s1] = 1
             } else if st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl {
@@ -331,6 +347,7 @@ class JavaEmitter {
             }
             if cn == "str" || cn == "format" { return "String" }
             if cn == "int" || cn == "len" || cn == "abs" { return "int" }
+            if cn == "f32" { return "float" }
             if cn == "float" || cn == "sqrt" { return "double" }
             if cn == "StrBuf" { return "StringBuilder" }
             if cn == "list" || cn == "List" { return "ArrayList<Object>" }
@@ -342,12 +359,41 @@ class JavaEmitter {
         if k == UsNode.NewExpr && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident {
             return this.p.nodes[n.a].s1
         }
+        if k == NodeKind.Field || k == UsNode.OptField {
+            ot = this.inferExprType(n.a)
+            fk = ot + "." + n.s1
+            if this.fieldTypes.has(fk) { return this.fieldTypes[fk] }
+            if n.s1 == "density" || n.s1 == "scaledDensity" { return "float" }
+            if n.s1 == "SDK_INT" || n.s1 == "widthPixels" || n.s1 == "heightPixels" { return "int" }
+            return "Object"
+        }
+        if k == NodeKind.Index || k == UsNode.OptIndex {
+            ct = this.inferExprType(n.a)
+            if ct.endsWith("[]") { return ct.slice(0, len(ct) - 2) }
+            if ct.startsWith("ArrayList<") && ct.endsWith(">") {
+                et = ct.slice(10, len(ct) - 1)
+                if et == "Integer" { return "int" }
+                if et == "Boolean" { return "boolean" }
+                if et == "Double" { return "double" }
+                if et == "Float" { return "float" }
+                if et == "Long" { return "long" }
+                return et
+            }
+            return "Object"
+        }
         if k == NodeKind.MethodCall {
             m = n.s1
+            ot = this.inferExprType(n.a)
+            mk = ot + "." + m
+            if this.methodRetTypes.has(mk) { return this.methodRetTypes[mk] }
+            if javaIsUpperStart(m) && ot != "" && ot != "Object" {
+                return ot + "." + m
+            }
+            if m == "split" { return "String[]" }
             if m == "toStr" || m == "str" || m == "trim" || m == "toUpper" || m == "toLower" || m == "replace" || m == "getString" || m == "getStringExtra" || m == "toString" {
                 return "String"
             }
-            if m == "toInt" || m == "size" || m == "length" || m == "getInt" || m == "getIntExtra" {
+            if m == "toInt" || m == "size" || m == "length" || m == "getInt" || m == "getIntExtra" || m == "parseColor" || m == "getPaintFlags" {
                 return "int"
             }
             if m == "toFloat" { return "double" }
@@ -356,6 +402,8 @@ class JavaEmitter {
             }
             if m == "getSharedPreferences" { return "SharedPreferences" }
             if m == "edit" { return "SharedPreferences.Editor" }
+            if m == "getWindow" { return "Window" }
+            if m == "getInsetsController" { return "WindowInsetsController" }
             if m == "parse" { return "Uri" }
             if m == "makeText" { return "Toast" }
             return "Object"
@@ -820,7 +868,9 @@ class JavaEmitter {
                 # for x in iterable
                 colTy = this.inferExprType(n.a)
                 elemTy = "Object"
-                if colTy.startsWith("ArrayList<") && colTy.endsWith(">") {
+                if colTy.endsWith("[]") {
+                    elemTy = colTy.slice(0, len(colTy) - 2)
+                } else if colTy.startsWith("ArrayList<") && colTy.endsWith(">") {
                     elemTy = colTy.slice(10, len(colTy) - 1)
                 } else if colTy.startsWith("List<") && colTy.endsWith(">") {
                     elemTy = colTy.slice(5, len(colTy) - 1)
@@ -1130,6 +1180,24 @@ class JavaEmitter {
                 this.w(")")
                 return
             }
+            if cn == "int" && len(n.kids) == 1 {
+                this.w("((int) (")
+                this.emitExpr(n.kids[0])
+                this.w("))")
+                return
+            }
+            if cn == "float" && len(n.kids) == 1 {
+                this.w("((double) (")
+                this.emitExpr(n.kids[0])
+                this.w("))")
+                return
+            }
+            if cn == "f32" && len(n.kids) == 1 {
+                this.w("((float) (")
+                this.emitExpr(n.kids[0])
+                this.w("))")
+                return
+            }
             if cn == "len" && len(n.kids) == 1 {
                 this.usedLenHelper = true
                 this.w("__upLen(")
@@ -1200,6 +1268,17 @@ class JavaEmitter {
             else if m == "toInt" {
                 this.w("Integer.parseInt(")
                 this.emitExpr(n.a)
+                this.w(")")
+                return
+            }
+            if javaIsUpperStart(m) {
+                this.w("new ")
+                this.emitExpr(n.a)
+                this.w("." + m + "(")
+                for i in range(len(n.kids)) {
+                    if i > 0 { this.w(", ") }
+                    this.emitExpr(n.kids[i])
+                }
                 this.w(")")
                 return
             }

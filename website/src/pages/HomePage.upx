@@ -447,25 +447,29 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                                 className="zoomable-media-btn"
                                 onClick={() => {
                                     if onZoomImage {
-                                        onZoomImage("/assets/android_sdk_demo.webp", "Animated recording of SdkDemoActivity running on Android 14 API 34 emulator", "Android 14 (API 34) emulator capture")
+                                        onZoomImage("/assets/gallery_android_todo.webp", "Real Android 14 emulator capture of TodoActivity in Light and Dark themes", "Android 14 (API 34) real emulator capture · 17 KB APK")
                                     }
                                 }}
                                 aria-label="Zoom Android emulator capture"
                             >
                                 <img
-                                    src="/assets/android_sdk_demo.webp"
-                                    alt="Animated recording of SdkDemoActivity running on Android 14 API 34 emulator"
+                                    src="/assets/gallery_android_todo.webp"
+                                    alt="Real Android 14 emulator capture of TodoActivity in Light and Dark themes"
                                     className="target-showcase-phone-img"
                                     loading="lazy"
                                 />
                             </button>
-                            <figcaption className="target-showcase-cap">Android 14 (API 34) capture</figcaption>
+                            <figcaption className="target-showcase-cap">Android 14 real capture</figcaption>
                         </figure>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>
+                        <a href="/gallery" className="btn-primary" onClick={(e) => go(e, "/gallery")}>
+                            <i className="ri-layout-grid-line" aria-hidden="true" />
+                            <span>Explore Gallery</span>
+                        </a>
                         <button
                             type="button"
-                            className="btn-primary"
+                            className="btn-secondary"
                             onClick={() => openPlaygroundWith(PLAYGROUND_PRESETS[2].code)}
                         >
                             <i className="ri-android-line" aria-hidden="true" />
@@ -479,59 +483,37 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                 </div>}
 
                 {mobileTargetTab === "ios" && <div className="target-showcase-panel">
-                    <div className="target-showcase-split">
-                        <div className="target-showcase-diagram">
-                            <button
-                                type="button"
-                                className="zoomable-media-btn"
-                                onClick={() => {
-                                    if onZoomImage {
-                                        onZoomImage(
-                                            theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3",
-                                            "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
-                                            "uptrans emit-swift lowering"
-                                        )
-                                    }
-                                }}
-                                aria-label="Zoom iOS lowering diagram"
-                            >
-                                <img
-                                    src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
-                                    alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
-                                    className="target-showcase-svg"
-                                    loading="lazy"
-                                />
-                            </button>
-                        </div>
-                        <figure className="target-showcase-phone-card">
-                            <button
-                                type="button"
-                                className="zoomable-media-btn"
-                                onClick={() => {
-                                    if onZoomImage {
-                                        onZoomImage(
-                                            theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp",
-                                            "Animated iOS UIKit live preview of ProfileViewController",
-                                            "iOS UIKit live render preview"
-                                        )
-                                    }
-                                }}
-                                aria-label="Zoom iOS UIKit live preview"
-                            >
-                                <img
-                                    src={theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp"}
-                                    alt="Animated iOS UIKit live preview of ProfileViewController"
-                                    className="target-showcase-phone-img"
-                                    loading="lazy"
-                                />
-                            </button>
-                            <figcaption className="target-showcase-cap">iOS UIKit live preview</figcaption>
-                        </figure>
-                    </div>
-                    <div className="btn-row" style={{ marginTop: "20px" }}>
+                    <div className="target-showcase-diagram">
                         <button
                             type="button"
-                            className="btn-primary"
+                            className="zoomable-media-btn"
+                            onClick={() => {
+                                if onZoomImage {
+                                    onZoomImage(
+                                        theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3",
+                                        "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
+                                        "uptrans emit-swift lowering"
+                                    )
+                                }
+                            }}
+                            aria-label="Zoom iOS lowering diagram"
+                        >
+                            <img
+                                src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
+                                alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
+                                className="target-showcase-svg"
+                                loading="lazy"
+                            />
+                        </button>
+                    </div>
+                    <div className="btn-row" style={{ marginTop: "20px" }}>
+                        <a href="/gallery" className="btn-primary" onClick={(e) => go(e, "/gallery")}>
+                            <i className="ri-layout-grid-line" aria-hidden="true" />
+                            <span>Explore Gallery</span>
+                        </a>
+                        <button
+                            type="button"
+                            className="btn-secondary"
                             onClick={() => openPlaygroundWith(PLAYGROUND_PRESETS[3].code)}
                         >
                             <i className="ri-apple-line" aria-hidden="true" />

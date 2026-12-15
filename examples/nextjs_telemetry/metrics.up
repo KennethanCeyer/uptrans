@@ -1,0 +1,34 @@
+# Next.js App Router shared domain logic authored in pure `.up`.
+# Transpiled to clean ES2022 ESM + Source Map v3 via `uptrans emit-js src/metrics.up -o lib/metrics.js --sourcemap`.
+
+export class RegionMetric {
+    region: str
+    p50Ms: float
+    p95Ms: float
+    p99Ms: float
+    rps: int
+    uptimePct: float
+
+    func init(region: str, p50Ms: float, p95Ms: float, p99Ms: float, rps: int, uptimePct: float) {
+        this.region = region
+        this.p50Ms = p50Ms
+        this.p95Ms = p95Ms
+        this.p99Ms = p99Ms
+        this.rps = rps
+        this.uptimePct = uptimePct
+    }
+}
+
+export func summarizeFleet(rows: List<RegionMetric>) -> Map<str, float> {
+    totalRps = 0
+    avgP95 = 0.0
+    for r in rows {
+        totalRps += r.rps
+        avgP95 += r.p95Ms
+    }
+    n = len(rows) > 0 ? float(len(rows)) : 1.0
+    out = Map<str, float>()
+    out["totalRps"] = float(totalRps)
+    out["meanP95"] = avgP95 / n
+    return out
+}

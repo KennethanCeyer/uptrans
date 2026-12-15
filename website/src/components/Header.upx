@@ -106,6 +106,7 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
         { label: "Install", path: "/install" },
         { label: "Docs", path: "/docs" },
         { label: "Reference", path: "/reference" },
+        { label: "Gallery", path: "/gallery" },
         { label: "Benchmarks", path: "/benchmarks" },
         { label: "Playground", path: "/playground" }
     ]
@@ -163,6 +164,15 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                         onMouseEnter={() => setDocsOpen(false)}
                     >
                         Reference
+                    </a>
+
+                    <a
+                        href="/gallery"
+                        className={isActive("/gallery") ? "nav-link is-active" : "nav-link"}
+                        onClick={(e) => go(e, "/gallery")}
+                        onMouseEnter={() => setDocsOpen(false)}
+                    >
+                        Gallery
                     </a>
 
                     <a
@@ -289,6 +299,14 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
                                 <span className="docs-mega-title">{ch.title}</span>
                                 {ch.subtitle && <span className="docs-mega-sub">{ch.subtitle}</span>}
                             </a>)}
+                            <a
+                                href="/gallery"
+                                className="docs-mega-link"
+                                onClick={(e) => go(e, "/gallery")}
+                            >
+                                <span className="docs-mega-title">Showcase Gallery</span>
+                                <span className="docs-mega-sub">Android TODO, React 19, Next.js & iOS apps</span>
+                            </a>
                             <a
                                 href="/reference/cli"
                                 className="docs-mega-link"

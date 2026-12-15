@@ -1,0 +1,88 @@
+// Next.js App Router Dashboard page authored in `.upx` and emitted via `uptrans emit-js`.
+// Import directly inside Next.js `app/page.tsx` or compile with `uptrans emit-js app/ -o .next-up/`.
+
+import { useState } from 'react'
+
+const REGIONS = [
+    { id: "icn1", name: "Seoul (icn1)", p50: 4.2, p95: 11.8, p99: 18.4, rps: 14280, ok: "99.99%" },
+    { id: "iad1", name: "Virginia (iad1)", p50: 5.1, p95: 13.4, p99: 21.2, rps: 22410, ok: "99.98%" },
+    { id: "fra1", name: "Frankfurt (fra1)", p50: 4.8, p95: 12.1, p99: 19.6, rps: 18940, ok: "99.99%" },
+    { id: "hnd1", name: "Tokyo (hnd1)", p50: 3.9, p95: 10.6, p99: 16.9, rps: 16120, ok: "100.0%" }
+]
+
+export default func TelemetryPage() {
+    const [dark, setDark] = useState(false)
+    const [windowSel, setWindowSel] = useState("24h")
+    const scale = windowSel === "1h" ? 0.92 : (windowSel === "7d" ? 1.08 : 1.0)
+    const totalRps = Math.round(71750 * scale)
+
+    return <div className={dark ? "nx theme-dark" : "nx theme-light"}>
+        <div className="nx-shell">
+            <header className="nx-head">
+                <div>
+                    <p className="nx-eyebrow">NEXT.JS APP ROUTER · UPTRANS EMIT-JS</p>
+                    <h1 className="nx-title">Edge Telemetry</h1>
+                </div>
+                <div className="nx-controls">
+                    <div className="nx-seg">
+                        {["1h", "24h", "7d"].map((w) => <button
+                            key={w}
+                            type="button"
+                            className={windowSel === w ? "nx-seg-btn is-active" : "nx-seg-btn"}
+                            onClick={() => setWindowSel(w)}
+                        >
+                            {w}
+                        </button>)}
+                    </div>
+                    <button type="button" className="nx-theme" onClick={() => setDark(!dark)}>
+                        {dark ? "Light" : "Dark"}
+                    </button>
+                </div>
+            </header>
+
+            <div className="nx-kpis tnum">
+                <div className="nx-kpi">
+                    <span className="nx-kpi-lbl">Throughput</span>
+                    <strong className="nx-kpi-val">{totalRps.toLocaleString()} req/s</strong>
+                </div>
+                <div className="nx-kpi">
+                    <span className="nx-kpi-lbl">Global p95</span>
+                    <strong className="nx-kpi-val">{(11.9 * scale).toFixed(1)} ms</strong>
+                </div>
+                <div className="nx-kpi">
+                    <span className="nx-kpi-lbl">Error Rate</span>
+                    <strong className="nx-kpi-val">0.01%</strong>
+                </div>
+                <div className="nx-kpi">
+                    <span className="nx-kpi-lbl">Cold Bundle</span>
+                    <strong className="nx-kpi-val">17.1 ms</strong>
+                </div>
+            </div>
+
+            <div className="nx-table-wrap">
+                <table className="nx-table tnum">
+                    <thead>
+                        <tr>
+                            <th>Edge Region</th>
+                            <th>p50</th>
+                            <th>p95</th>
+                            <th>p99</th>
+                            <th>Requests/s</th>
+                            <th>Uptime</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {REGIONS.map((r) => <tr key={r.id}>
+                            <td><strong>{r.name}</strong></td>
+                            <td>{(r.p50 * scale).toFixed(1)} ms</td>
+                            <td>{(r.p95 * scale).toFixed(1)} ms</td>
+                            <td>{(r.p99 * scale).toFixed(1)} ms</td>
+                            <td>{Math.round(r.rps * scale).toLocaleString()}</td>
+                            <td>{r.ok}</td>
+                        </tr>)}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}

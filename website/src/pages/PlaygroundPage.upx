@@ -1,4 +1,4 @@
-import { Component, createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Component, createElement, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     ANDROID_BRIDGE_SUMMARY,
     ANDROID_EMITTED_JAVA_FALLBACK,
@@ -201,17 +201,8 @@ PreviewBoundary.getDerivedStateFromError = (error) => {
 }
 
 func AndroidInteractivePreview({ onZoomImage }) {
-    const [clicks, setClicks] = useState(2)
-    const [toastMsg, setToastMsg] = useState("")
-
-    const onTap = () => {
-        const next = clicks + 1
-        setClicks(next)
-        setToastMsg("Saved click #" + next)
-    }
-
     const imgSrc = "/assets/android_sdk_demo.webp"
-    const imgAlt = "Animated Android 14 emulator capture of SdkDemoActivity"
+    const imgAlt = "Real Android 14 emulator capture of SdkDemoActivity"
 
     return <div className="pg-preview-stage">
         <div className="pg-preview-meta">
@@ -220,94 +211,50 @@ func AndroidInteractivePreview({ onZoomImage }) {
                 <span>SdkDemoActivity · Android 14 (API 34)</span>
             </span>
         </div>
-        <div className="mobile-live-grid">
-            <div className="mobile-sim-card">
-                <div className="mobile-sim-status">
-                    <span>7:05</span>
-                    <span>API 34</span>
-                </div>
-                <div className="mobile-sim-body">
-                    <h4 className="mobile-sim-title">up + Android SDK Interop</h4>
-                    <p className="mobile-sim-sub">Google sdk_gphone64_x86_64 (API 34)</p>
-                    <p className="mobile-sim-counter tnum">Saved clicks: {clicks}</p>
-                    <button type="button" className="mobile-sim-btn" onClick={onTap}>
-                        Increment & Save to SharedPreferences
-                    </button>
-                    {toastMsg && <div className="mobile-sim-toast" role="status">{toastMsg}</div>}
-                </div>
-            </div>
-            <figure className="mobile-emu-figure">
-                <button
-                    type="button"
-                    className="zoomable-media-btn"
-                    onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Android 14 (API 34) emulator capture") } }}
-                    aria-label="Zoom Android 14 emulator capture"
-                >
-                    <img
-                        src={imgSrc}
-                        alt={imgAlt}
-                        className="mobile-emu-img"
-                    />
-                </button>
-                <figcaption className="mobile-emu-cap">Android 14 emulator capture (click to zoom)</figcaption>
-            </figure>
-        </div>
+        <figure className="mobile-emu-figure">
+            <button
+                type="button"
+                className="zoomable-media-btn"
+                onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Real Android 14 (API 34) emulator capture") } }}
+                aria-label="Zoom Android 14 emulator capture"
+            >
+                <img
+                    src={imgSrc}
+                    alt={imgAlt}
+                    className="mobile-emu-img"
+                />
+            </button>
+            <figcaption className="mobile-emu-cap">Real Android 14 emulator capture (click to zoom)</figcaption>
+        </figure>
     </div>
 }
 
 func IosInteractivePreview({ theme, onZoomImage }) {
-    const [taps, setTaps] = useState(1)
-    const [savedMsg, setSavedMsg] = useState("")
-    const doubled = taps * 2
-
-    const onTap = () => {
-        const next = taps + 1
-        setTaps(next)
-        setSavedMsg("Saved tap #" + next + " (doubled = " + (next * 2) + ")")
-    }
-
-    const imgSrc = theme === "dark" ? "/assets/ios_uikit_demo_dark.webp" : "/assets/ios_uikit_demo_light.webp"
-    const imgAlt = "Animated iOS UIKit live render preview of ProfileViewController"
+    const imgSrc = theme === "dark" ? "/assets/ios_workflow_dark.webp" : "/assets/ios_workflow_light.webp"
+    const imgAlt = "Real Linux CI build recording of uptrans emit-swift, ios bridge --spm, Mach-O arm64 compilation, and llvm-nm verification"
 
     return <div className="pg-preview-stage">
         <div className="pg-preview-meta">
             <span className="pg-preview-tag">
                 <i className="ri-apple-line" aria-hidden="true" />
-                <span>ProfileViewController · UIKit / Swift 5.9</span>
+                <span>ProfileViewController · Swift 5.9 & Mach-O ARM64</span>
             </span>
         </div>
-        <div className="mobile-live-grid">
-            <div className="mobile-sim-card">
-                <div className="mobile-sim-status">
-                    <span>9:41</span>
-                    <span>iOS 17</span>
-                </div>
-                <div className="mobile-sim-body">
-                    <h4 className="mobile-sim-title">ProfileViewController</h4>
-                    <p className="mobile-sim-sub tnum">iPhone 15 Pro (taps: {taps})</p>
-                    <p className="mobile-sim-counter tnum">{"incrementAndSave() -> " + doubled}</p>
-                    <button type="button" className="mobile-sim-btn" onClick={onTap}>
-                        Tap & Save to UserDefaults
-                    </button>
-                    {savedMsg && <div className="mobile-sim-toast" role="status">{savedMsg}</div>}
-                </div>
-            </div>
-            <figure className="mobile-emu-figure">
-                <button
-                    type="button"
-                    className="zoomable-media-btn"
-                    onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "iOS UIKit live render preview") } }}
-                    aria-label="Zoom iOS UIKit live render preview"
-                >
-                    <img
-                        src={imgSrc}
-                        alt={imgAlt}
-                        className="mobile-emu-img"
-                    />
-                </button>
-                <figcaption className="mobile-emu-cap">iOS UIKit live preview (click to zoom)</figcaption>
-            </figure>
-        </div>
+        <figure className="mobile-emu-figure">
+            <button
+                type="button"
+                className="zoomable-media-btn"
+                onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Real emit-swift + Mach-O arm64 build & llvm-nm verification") } }}
+                aria-label="Zoom iOS Mach-O build verification"
+            >
+                <img
+                    src={imgSrc}
+                    alt={imgAlt}
+                    className="mobile-emu-svg"
+                />
+            </button>
+            <figcaption className="mobile-emu-cap">Real emit-swift & Mach-O arm64 verification · UI Simulator requires macOS Xcode (click to zoom)</figcaption>
+        </figure>
     </div>
 }
 

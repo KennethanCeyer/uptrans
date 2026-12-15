@@ -1,0 +1,39 @@
+# Minimalist iOS Focus Timer authored in `up` and compiled via `uptrans emit-swift`
+# and `uptrans ios bridge --spm` + `up build -O2 --target aarch64-apple-ios`.
+
+import Foundation from "Foundation"
+
+func int.asClock() -> str {
+    mins = it // 60
+    secs = it % 60
+    mStr = mins < 10 ? `0${mins}` : `${mins}`
+    sStr = secs < 10 ? `0${secs}` : `${secs}`
+    return `${mStr}:${sStr}`
+}
+
+class FocusSession {
+    durationSec: int = 1500
+    remainingSec: int = 1500
+    completedSessions: int = 0
+    running: bool = false
+
+    func start() -> nil {
+        this.running = true
+    }
+
+    func pause() -> nil {
+        this.running = false
+    }
+
+    func tick() -> str {
+        if this.running && this.remainingSec > 0 {
+            this.remainingSec -= 1
+            if this.remainingSec == 0 {
+                this.running = false
+                this.completedSessions += 1
+                this.remainingSec = this.durationSec
+            }
+        }
+        return this.remainingSec.asClock()
+    }
+}

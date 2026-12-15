@@ -1,0 +1,104 @@
+import { useState } from 'react'
+
+const INITIAL_ISSUES = [
+    { id: "UP-104", title: "ARM64 JNI bridge zero-leak verification", status: "shipped", scope: "Android" },
+    { id: "UP-108", title: "Base64 VLQ Source Map v3 DevTools trace", status: "shipped", scope: "Web" },
+    { id: "UP-112", title: "Monochrome Android TODO UI Kit", status: "active", scope: "Android" },
+    { id: "UP-115", title: "React 19 automatic JSX hydration", status: "active", scope: "Web" },
+    { id: "UP-119", title: "Mach-O arm64 XCFramework packaging", status: "open", scope: "iOS" }
+]
+
+export func SprintBoardApp() {
+    const [dark, setDark] = useState(false)
+    const [filter, setFilter] = useState("all")
+    const [query, setQuery] = useState("")
+    const [items, setItems] = useState(INITIAL_ISSUES)
+    const [draft, setDraft] = useState("")
+
+    const q = query.trim().toLowerCase()
+    const visible = items.filter((item) => {
+        if filter !== "all" && item.status !== filter { return false }
+        if q !== "" && item.title.toLowerCase().indexOf(q) < 0 && item.id.toLowerCase().indexOf(q) < 0 { return false }
+        return true
+    })
+
+    const cycleStatus = (id) => {
+        setItems(items.map((it) => {
+            if it.id !== id { return it }
+            const next = it.status === "open" ? "active" : (it.status === "active" ? "shipped" : "open")
+            return { id: it.id, title: it.title, status: next, scope: it.scope }
+        }))
+    }
+
+    const addIssue = (e) => {
+        e.preventDefault()
+        const t = draft.trim()
+        if !t { return }
+        const nextId = "UP-" + (120 + items.length)
+        setItems([{ id: nextId, title: t, status: "open", scope: "Web" }].concat(items))
+        setDraft("")
+    }
+
+    const shippedCount = items.filter((x) => x.status === "shipped").length
+
+    return <div className={dark ? "app theme-dark" : "app theme-light"}>
+        <div className="shell">
+            <header className="top">
+                <div>
+                    <p className="eyebrow">UPTRANS · REACT 19 (.UPX)</p>
+                    <h1 className="title">Sprint Board</h1>
+                    <p className="meta tnum">{shippedCount}/{items.length} shipped</p>
+                </div>
+                <button type="button" className="theme-btn" onClick={() => setDark(!dark)}>
+                    {dark ? "Light" : "Dark"}
+                </button>
+            </header>
+
+            <div className="toolbar">
+                <div className="tabs" role="tablist">
+                    {["all", "open", "active", "shipped"].map((tab) => <button
+                        key={tab}
+                        type="button"
+                        className={filter === tab ? "tab is-active" : "tab"}
+                        onClick={() => setFilter(tab)}
+                    >
+                        {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                    </button>)}
+                </div>
+                <input
+                    type="search"
+                    className="search"
+                    placeholder="Filter issues..."
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                />
+            </div>
+
+            <div className="list">
+                {visible.map((item) => <button
+                    key={item.id}
+                    type="button"
+                    className="row"
+                    onClick={() => cycleStatus(item.id)}
+                >
+                    <span className={item.status === "shipped" ? "dot is-done" : (item.status === "active" ? "dot is-active" : "dot")} />
+                    <span className="row-id tnum">{item.id}</span>
+                    <span className={item.status === "shipped" ? "row-title is-done" : "row-title"}>{item.title}</span>
+                    <span className="row-scope">{item.scope}</span>
+                    <span className="row-status">{item.status}</span>
+                </button>)}
+            </div>
+
+            <form className="composer" onSubmit={addIssue}>
+                <input
+                    type="text"
+                    className="composer-input"
+                    placeholder="Add issue to sprint..."
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                />
+                <button type="submit" className="composer-btn">Add</button>
+            </form>
+        </div>
+    </div>
+}

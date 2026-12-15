@@ -28,6 +28,15 @@
 
 For running `.up` scripts directly on a native x86-64 JIT and Bytecode VM, see [upx](https://github.com/KennethanCeyer/upx).
 
+## Showcase Gallery
+
+Browse verified apps authored in `.up` and `.upx` with real Android 14 emulator captures, React 19 and Next.js browser builds, and iOS Swift 5.9 + Mach-O outputs at **[uptrans.uplang.dev/gallery](https://uptrans.uplang.dev/gallery)**:
+
+- **Android Tasks (Light & Dark UI Kit)**: [`examples/android_todo/TodoActivity.up`](./examples/android_todo/TodoActivity.up) — 17 KB signed Android 14 APK (`uptrans emit-java --android`)
+- **React 19 Sprint Board**: [`examples/react_tasks/App.upx`](./examples/react_tasks/App.upx) — zero-dep monochrome board (`uptrans web bundle`)
+- **Next.js Edge Telemetry**: [`examples/nextjs_telemetry/page.upx`](./examples/nextjs_telemetry/page.upx) + [`metrics.up`](./examples/nextjs_telemetry/metrics.up) (`uptrans emit-js --sourcemap`)
+- **iOS Tasks & Focus Timer**: [`examples/ios_todo/TodoViewController.up`](./examples/ios_todo/TodoViewController.up) & [`examples/ios_focus/FocusSession.up`](./examples/ios_focus/FocusSession.up) (`uptrans emit-swift`)
+
 ## Target & Ecosystem Matrix
 
 | Target | CLI Command | Primary Outputs | Native Binary Link | Ecosystem Integration | Guide |

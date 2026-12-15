@@ -1,0 +1,481 @@
+# Minimalist Monochrome Android TODO App authored in `up` and compiled via `uptrans emit-java --android`.
+# Features adaptive Light (#FFFFFF) and Dark (#000000) themes, edge-to-edge system bars,
+# rounded monochrome UI surfaces, segmented filters (All / Active / Done), progress hairline,
+# custom rounded checkboxes, SharedPreferences persistence, and zero drop shadows.
+
+import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import SharedPreferences from "android.content.SharedPreferences"
+import Color from "android.graphics.Color"
+import Paint from "android.graphics.Paint"
+import Typeface from "android.graphics.Typeface"
+import GradientDrawable from "android.graphics.drawable.GradientDrawable"
+import Build from "android.os.Build"
+import Bundle from "android.os.Bundle"
+import Gravity from "android.view.Gravity"
+import View from "android.view.View"
+import ViewGroup from "android.view.ViewGroup"
+import Window from "android.view.Window"
+import WindowInsetsController from "android.view.WindowInsetsController"
+import EditText from "android.widget.EditText"
+import LinearLayout from "android.widget.LinearLayout"
+import ScrollView from "android.widget.ScrollView"
+import TextView from "android.widget.TextView"
+
+class TodoActivity : Activity {
+    isDark: bool = false
+    activeFilter: int = 0
+    titles: List<str> = []
+    tags: List<str> = []
+    doneFlags: List<bool> = []
+    rootView: LinearLayout? = nil
+    headerTitle: TextView? = nil
+    headerSub: TextView? = nil
+    themeBtn: TextView? = nil
+    progressTrack: LinearLayout? = nil
+    progressFill: View? = nil
+    filterTrack: LinearLayout? = nil
+    filterAllBtn: TextView? = nil
+    filterActiveBtn: TextView? = nil
+    filterDoneBtn: TextView? = nil
+    listContainer: LinearLayout? = nil
+    composerBar: LinearLayout? = nil
+    taskInput: EditText? = nil
+    addBtn: TextView? = nil
+    prefs: SharedPreferences? = nil
+
+    func dp(v: int) -> int {
+        density: f32 = this.getResources().getDisplayMetrics().density
+        return int(f32(v) * density + f32(0.5))
+    }
+
+    func makeBox(fillColor: int, radiusDp: int, strokeColor: int, strokeDp: int) -> GradientDrawable {
+        d = GradientDrawable()
+        d.setShape(GradientDrawable.RECTANGLE)
+        d.setColor(fillColor)
+        d.setCornerRadius(f32(this.dp(radiusDp)))
+        if strokeDp > 0 {
+            d.setStroke(this.dp(strokeDp), strokeColor)
+        }
+        return d
+    }
+
+    func seedDefaultTasks() -> nil {
+        this.titles.push("Ship LLVM 18 ARM64 Android bridge")
+        this.tags.push("Compiler")
+        this.doneFlags.push(true)
+
+        this.titles.push("Audit monochrome Light & Dark tokens")
+        this.tags.push("Design")
+        this.doneFlags.push(true)
+
+        this.titles.push("Publish uptrans showcase gallery")
+        this.tags.push("Release")
+        this.doneFlags.push(false)
+
+        this.titles.push("Verify Source Map v3 in DevTools")
+        this.tags.push("Web")
+        this.doneFlags.push(false)
+
+        this.titles.push("Package XCFramework for iOS 17")
+        this.tags.push("Mobile")
+        this.doneFlags.push(false)
+    }
+
+    func saveState() -> nil {
+        p = this.prefs
+        if p == nil { return }
+        sb = ""
+        n = len(this.titles)
+        for i in range(n) {
+            if i > 0 { sb = sb + "\n" }
+            flag = this.doneFlags[i] ? "1" : "0"
+            sb = sb + flag + "|" + this.tags[i] + "|" + this.titles[i]
+        }
+        p.edit().putBoolean("dark_mode", this.isDark).putString("tasks_v1", sb).apply()
+    }
+
+    func loadState() -> nil {
+        p = this.prefs
+        if p == nil {
+            this.seedDefaultTasks()
+            return
+        }
+        this.isDark = p.getBoolean("dark_mode", false)
+        raw = p.getString("tasks_v1", "")
+        if raw == nil || len(raw) == 0 {
+            this.seedDefaultTasks()
+            return
+        }
+        lines = raw.split("\n")
+        for line in lines {
+            if len(line) == 0 { continue }
+            parts = line.split("\\|", 3)
+            if len(parts) == 3 {
+                this.doneFlags.push(parts[0] == "1")
+                this.tags.push(parts[1])
+                this.titles.push(parts[2])
+            }
+        }
+        if len(this.titles) == 0 {
+            this.seedDefaultTasks()
+        }
+    }
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        this.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        this.prefs = this.getSharedPreferences("up_todo_uikit", Context.MODE_PRIVATE)
+        this.loadState()
+
+        root = LinearLayout(this)
+        root.setOrientation(LinearLayout.VERTICAL)
+        root.setLayoutParams(LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        this.rootView = root
+
+        # Top bar: Title + Theme toggle pill
+        topBar = LinearLayout(this)
+        topBar.setOrientation(LinearLayout.HORIZONTAL)
+        topBar.setGravity(Gravity.CENTER_VERTICAL)
+        topBar.setPadding(this.dp(24), this.dp(52), this.dp(24), this.dp(12))
+
+        titleCol = LinearLayout(this)
+        titleCol.setOrientation(LinearLayout.VERTICAL)
+        titleCol.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, f32(1.0)))
+
+        eyebrow = TextView(this)
+        eyebrow.setText("UPTRANS · ANDROID UI KIT")
+        eyebrow.setTextSize(11)
+        eyebrow.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        eyebrow.setLetterSpacing(f32(0.08))
+        eyebrow.setTextColor(Color.parseColor("#71717A"))
+        titleCol.addView(eyebrow)
+
+        hTitle = TextView(this)
+        hTitle.setText("Tasks")
+        hTitle.setTextSize(32)
+        hTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        hTitle.setPadding(0, this.dp(2), 0, 0)
+        this.headerTitle = hTitle
+        titleCol.addView(hTitle)
+
+        hSub = TextView(this)
+        hSub.setTextSize(13)
+        hSub.setTypeface(Typeface.MONOSPACE)
+        hSub.setPadding(0, this.dp(4), 0, 0)
+        this.headerSub = hSub
+        titleCol.addView(hSub)
+
+        topBar.addView(titleCol)
+
+        tBtn = TextView(this)
+        tBtn.setTextSize(12)
+        tBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        tBtn.setPadding(this.dp(14), this.dp(9), this.dp(14), this.dp(9))
+        tBtn.setGravity(Gravity.CENTER)
+        tBtn.setOnClickListener((v) => {
+            this.isDark = !this.isDark
+            this.saveState()
+            this.renderUi()
+        })
+        this.themeBtn = tBtn
+        topBar.addView(tBtn)
+
+        root.addView(topBar)
+
+        # Ultra-thin completion progress bar (3dp)
+        progWrap = LinearLayout(this)
+        progWrap.setOrientation(LinearLayout.HORIZONTAL)
+        progWrap.setPadding(this.dp(24), this.dp(4), this.dp(24), this.dp(16))
+
+        pTrack = LinearLayout(this)
+        pTrack.setOrientation(LinearLayout.HORIZONTAL)
+        pTrack.setLayoutParams(LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, this.dp(3)))
+        this.progressTrack = pTrack
+
+        pFill = View(this)
+        pFill.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, f32(1.0)))
+        this.progressFill = pFill
+        pTrack.addView(pFill)
+
+        progWrap.addView(pTrack)
+        root.addView(progWrap)
+
+        # Segmented Filter Bar (All / Active / Done)
+        filterWrap = LinearLayout(this)
+        filterWrap.setOrientation(LinearLayout.HORIZONTAL)
+        filterWrap.setPadding(this.dp(24), 0, this.dp(24), this.dp(16))
+
+        fTrack = LinearLayout(this)
+        fTrack.setOrientation(LinearLayout.HORIZONTAL)
+        fTrack.setPadding(this.dp(4), this.dp(4), this.dp(4), this.dp(4))
+        fTrack.setLayoutParams(LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        this.filterTrack = fTrack
+
+        fAll = this.makeFilterTab("All", 0)
+        fAct = this.makeFilterTab("Active", 1)
+        fDone = this.makeFilterTab("Done", 2)
+        this.filterAllBtn = fAll
+        this.filterActiveBtn = fAct
+        this.filterDoneBtn = fDone
+        fTrack.addView(fAll)
+        fTrack.addView(fAct)
+        fTrack.addView(fDone)
+
+        filterWrap.addView(fTrack)
+        root.addView(filterWrap)
+
+        # Scrollable task list
+        scroll = ScrollView(this)
+        scroll.setLayoutParams(LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, f32(1.0)))
+        scroll.setVerticalScrollBarEnabled(false)
+
+        listCol = LinearLayout(this)
+        listCol.setOrientation(LinearLayout.VERTICAL)
+        listCol.setPadding(this.dp(24), 0, this.dp(24), this.dp(20))
+        this.listContainer = listCol
+        scroll.addView(listCol)
+        root.addView(scroll)
+
+        # Bottom composer bar
+        compWrap = LinearLayout(this)
+        compWrap.setOrientation(LinearLayout.HORIZONTAL)
+        compWrap.setGravity(Gravity.CENTER_VERTICAL)
+        compWrap.setPadding(this.dp(20), this.dp(12), this.dp(20), this.dp(28))
+        this.composerBar = compWrap
+
+        inp = EditText(this)
+        inp.setHint("Add a new task...")
+        inp.setTextSize(15)
+        inp.setSingleLine(true)
+        inp.setPadding(this.dp(16), this.dp(12), this.dp(16), this.dp(12))
+        inpLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, f32(1.0))
+        inpLp.setMargins(0, 0, this.dp(10), 0)
+        inp.setLayoutParams(inpLp)
+        this.taskInput = inp
+        compWrap.addView(inp)
+
+        addB = TextView(this)
+        addB.setText("+")
+        addB.setTextSize(22)
+        addB.setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        addB.setGravity(Gravity.CENTER)
+        addB.setLayoutParams(LinearLayout.LayoutParams(this.dp(46), this.dp(46)))
+        addB.setOnClickListener((v) => {
+            txt = inp.getText().toString().trim()
+            if len(txt) > 0 {
+                this.titles.push(txt)
+                this.tags.push("Inbox")
+                this.doneFlags.push(false)
+                inp.setText("")
+                this.saveState()
+                this.renderUi()
+            }
+        })
+        this.addBtn = addB
+        compWrap.addView(addB)
+
+        root.addView(compWrap)
+
+        this.setContentView(root)
+        this.renderUi()
+    }
+
+    func makeFilterTab(label: str, idx: int) -> TextView {
+        tab = TextView(this)
+        tab.setText(label)
+        tab.setTextSize(13)
+        tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        tab.setGravity(Gravity.CENTER)
+        tab.setPadding(0, this.dp(9), 0, this.dp(9))
+        tab.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, f32(1.0)))
+        tab.setOnClickListener((v) => {
+            this.activeFilter = idx
+            this.renderUi()
+        })
+        return tab
+    }
+
+    func renderUi() -> nil {
+        bg = this.isDark ? Color.parseColor("#000000") : Color.parseColor("#FFFFFF")
+        surface = this.isDark ? Color.parseColor("#141416") : Color.parseColor("#F4F4F5")
+        border = this.isDark ? Color.parseColor("#27272A") : Color.parseColor("#E4E4E7")
+        fg = this.isDark ? Color.parseColor("#FAFAFA") : Color.parseColor("#101216")
+        muted = this.isDark ? Color.parseColor("#A1A1AA") : Color.parseColor("#71717A")
+        accentBg = this.isDark ? Color.parseColor("#FAFAFA") : Color.parseColor("#101216")
+        accentFg = this.isDark ? Color.parseColor("#000000") : Color.parseColor("#FFFFFF")
+
+        win = this.getWindow()
+        win.setStatusBarColor(bg)
+        win.setNavigationBarColor(bg)
+        if Build.VERSION.SDK_INT >= 30 {
+            ctrl = win.getInsetsController()
+            if ctrl != nil {
+                mask: int = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                ctrl.setSystemBarsAppearance(this.isDark ? 0 : mask, mask)
+            }
+        }
+
+        this.rootView.setBackgroundColor(bg)
+        this.headerTitle.setTextColor(fg)
+        this.headerSub.setTextColor(muted)
+
+        total = len(this.titles)
+        doneCount = 0
+        for i in range(total) {
+            if this.doneFlags[i] { doneCount += 1 }
+        }
+        remaining = total - doneCount
+        this.headerSub.setText(`${doneCount}/${total} done · ${remaining} remaining`)
+
+        this.themeBtn.setText(this.isDark ? "Light" : "Dark")
+        this.themeBtn.setTextColor(fg)
+        this.themeBtn.setBackground(this.makeBox(surface, 99, border, 1))
+
+        # Progress bar weights
+        this.progressTrack.setBackground(this.makeBox(surface, 4, 0, 0))
+        this.progressTrack.removeAllViews()
+        fillW: f32 = total > 0 ? f32(doneCount) / f32(total) : f32(0.0)
+        remW: f32 = f32(1.0) - fillW
+        if fillW > f32(0.0) {
+            fv = View(this)
+            fv.setBackground(this.makeBox(accentBg, 4, 0, 0))
+            fv.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fillW))
+            this.progressTrack.addView(fv)
+        }
+        if remW > f32(0.0) {
+            rv = View(this)
+            rv.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, remW))
+            this.progressTrack.addView(rv)
+        }
+
+        # Filter tabs styling
+        this.filterTrack.setBackground(this.makeBox(surface, 12, 0, 0))
+        this.styleFilterTab(this.filterAllBtn, this.activeFilter == 0, accentBg, accentFg, muted)
+        this.styleFilterTab(this.filterActiveBtn, this.activeFilter == 1, accentBg, accentFg, muted)
+        this.styleFilterTab(this.filterDoneBtn, this.activeFilter == 2, accentBg, accentFg, muted)
+
+        # Composer styling
+        this.composerBar.setBackgroundColor(bg)
+        this.taskInput.setTextColor(fg)
+        this.taskInput.setHintTextColor(muted)
+        this.taskInput.setBackground(this.makeBox(surface, 14, border, 1))
+        this.addBtn.setTextColor(accentFg)
+        this.addBtn.setBackground(this.makeBox(accentBg, 14, 0, 0))
+
+        # Render filtered task list
+        this.listContainer.removeAllViews()
+        shown = 0
+        for idx in range(total) {
+            isDone = this.doneFlags[idx]
+            if this.activeFilter == 1 && isDone { continue }
+            if this.activeFilter == 2 && !isDone { continue }
+            shown += 1
+            row = this.buildTaskRow(idx, surface, border, fg, muted, accentBg, accentFg)
+            this.listContainer.addView(row)
+        }
+
+        if shown == 0 {
+            empty = TextView(this)
+            empty.setText("No tasks in this view")
+            empty.setTextSize(14)
+            empty.setTextColor(muted)
+            empty.setGravity(Gravity.CENTER)
+            empty.setPadding(0, this.dp(48), 0, this.dp(48))
+            this.listContainer.addView(empty)
+        }
+    }
+
+    func styleFilterTab(tab: TextView, active: bool, accentBg: int, accentFg: int, muted: int) -> nil {
+        if active {
+            tab.setTextColor(accentFg)
+            tab.setBackground(this.makeBox(accentBg, 9, 0, 0))
+        } else {
+            tab.setTextColor(muted)
+            tab.setBackground(null)
+        }
+    }
+
+    func buildTaskRow(idx: int, surface: int, border: int, fg: int, muted: int, accentBg: int, accentFg: int) -> LinearLayout {
+        isDone = this.doneFlags[idx]
+        title = this.titles[idx]
+        tag = this.tags[idx]
+
+        row = LinearLayout(this)
+        row.setOrientation(LinearLayout.HORIZONTAL)
+        row.setGravity(Gravity.CENTER_VERTICAL)
+        row.setPadding(this.dp(16), this.dp(14), this.dp(14), this.dp(14))
+        row.setBackground(this.makeBox(surface, 14, 0, 0))
+        rowLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        rowLp.setMargins(0, 0, 0, this.dp(10))
+        row.setLayoutParams(rowLp)
+
+        # Custom monochrome checkbox (22dp)
+        chk = TextView(this)
+        chk.setText(isDone ? "✓" : "")
+        chk.setTextSize(13)
+        chk.setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+        chk.setGravity(Gravity.CENTER)
+        chkLp = LinearLayout.LayoutParams(this.dp(22), this.dp(22))
+        chkLp.setMargins(0, 0, this.dp(14), 0)
+        chk.setLayoutParams(chkLp)
+        if isDone {
+            chk.setTextColor(accentFg)
+            chk.setBackground(this.makeBox(accentBg, 7, 0, 0))
+        } else {
+            chk.setTextColor(fg)
+            chk.setBackground(this.makeBox(Color.TRANSPARENT, 7, muted, 2))
+        }
+        row.addView(chk)
+
+        # Text column
+        col = LinearLayout(this)
+        col.setOrientation(LinearLayout.VERTICAL)
+        col.setLayoutParams(LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, f32(1.0)))
+
+        tv = TextView(this)
+        tv.setText(title)
+        tv.setTextSize(15)
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
+        tv.setTextColor(isDone ? muted : fg)
+        if isDone {
+            tv.setPaintFlags(tv.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG)
+        }
+        col.addView(tv)
+
+        tagTv = TextView(this)
+        tagTv.setText(tag)
+        tagTv.setTextSize(11)
+        tagTv.setTypeface(Typeface.MONOSPACE)
+        tagTv.setTextColor(muted)
+        tagTv.setPadding(0, this.dp(3), 0, 0)
+        col.addView(tagTv)
+
+        row.addView(col)
+
+        # Delete action
+        del = TextView(this)
+        del.setText("×")
+        del.setTextSize(18)
+        del.setTextColor(muted)
+        del.setGravity(Gravity.CENTER)
+        del.setLayoutParams(LinearLayout.LayoutParams(this.dp(32), this.dp(32)))
+        del.setOnClickListener((v) => {
+            this.titles.remove(idx)
+            this.tags.remove(idx)
+            this.doneFlags.remove(idx)
+            this.saveState()
+            this.renderUi()
+        })
+        row.addView(del)
+
+        row.setOnClickListener((v) => {
+            this.doneFlags[idx] = !this.doneFlags[idx]
+            this.saveState()
+            this.renderUi()
+        })
+
+        return row
+    }
+}

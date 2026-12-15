@@ -528,13 +528,10 @@ UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll \\
 # Step 4: Verify Mach-O arm64 symbols
 llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                 preview: {
-                    light: "/assets/ios_swift_preview_light.svg?v=3",
-                    dark: "/assets/ios_swift_preview_dark.svg?v=3",
-                    phoneLight: "/assets/ios_uikit_demo_light.webp",
-                    phoneDark: "/assets/ios_uikit_demo_dark.webp",
-                    phoneAlt: "Animated iOS UIKit live render preview of ProfileViewController",
-                    alt: "uptrans emit-swift lowering diagram for iOS UIKit and Swift 5.9",
-                    caption: "Left: .up to Swift 5.9 lowering. Right: animated iOS UIKit live render preview (click either image to zoom)."
+                    light: "/assets/ios_workflow_light.webp",
+                    dark: "/assets/ios_workflow_dark.webp",
+                    alt: "Real Linux CI recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and llvm-nm symbol verification",
+                    caption: "Real build verification recording: emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and llvm-nm symbol checks (click to zoom)."
                 },
                 table: {
                     headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],

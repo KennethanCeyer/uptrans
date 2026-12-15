@@ -1,0 +1,305 @@
+// Verified showcase gallery items built with uptrans across Android, iOS, React 19, and Next.js.
+
+export const GALLERY_CATEGORIES = [
+    { id: "all", label: "All", icon: "ri-layout-grid-line" },
+    { id: "android", label: "Android", icon: "ri-android-line" },
+    { id: "react", label: "React 19", icon: "ri-reactjs-line" },
+    { id: "nextjs", label: "Next.js", icon: "ri-global-line" },
+    { id: "ios", label: "iOS", icon: "ri-apple-line" }
+]
+
+export const GALLERY_ITEMS = [
+    {
+        id: "android-todo",
+        category: "android",
+        platform: "Android 14 · Java 8 SDK",
+        icon: "ri-android-line",
+        title: "Minimalist Tasks (Light & Dark UI Kit)",
+        summary: "Edge-to-edge monochrome TODO app compiled to a 17 KB signed Android 14 APK with adaptive Light (#FFFFFF) and OLED Dark (#000000) themes, progress hairline, segmented filters, custom rounded checkboxes, and SharedPreferences persistence.",
+        mediaType: "phone",
+        mediaSrc: "/assets/gallery_android_todo.webp",
+        mediaAlt: "Real Android 14 emulator capture of TodoActivity switching between Light and Dark themes",
+        mediaCaption: "Real Android 14 (API 34) emulator capture · 17 KB APK",
+        altStills: [
+            { label: "Light", src: "/assets/gallery_android_todo_light.webp" },
+            { label: "Dark", src: "/assets/gallery_android_todo_dark.webp" }
+        ],
+        command: "uptrans emit-java examples/android_todo/TodoActivity.up --package dev.uplang.todo --android -o TodoActivity.java",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/android_todo/TodoActivity.up",
+        playgroundTarget: "java",
+        codeLang: "up",
+        codeTitle: "examples/android_todo/TodoActivity.up",
+        code: `import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import Color from "android.graphics.Color"
+import GradientDrawable from "android.graphics.drawable.GradientDrawable"
+import Bundle from "android.os.Bundle"
+import WindowInsetsController from "android.view.WindowInsetsController"
+import LinearLayout from "android.widget.LinearLayout"
+import TextView from "android.widget.TextView"
+
+class TodoActivity : Activity {
+    isDark: bool = false
+    activeFilter: int = 0
+    titles: List<str> = []
+    tags: List<str> = []
+    doneFlags: List<bool> = []
+
+    func dp(v: int) -> int {
+        density: f32 = this.getResources().getDisplayMetrics().density
+        return int(f32(v) * density + f32(0.5))
+    }
+
+    func makeBox(fillColor: int, radiusDp: int, strokeColor: int, strokeDp: int) -> GradientDrawable {
+        d = GradientDrawable()
+        d.setShape(GradientDrawable.RECTANGLE)
+        d.setColor(fillColor)
+        d.setCornerRadius(f32(this.dp(radiusDp)))
+        if strokeDp > 0 { d.setStroke(this.dp(strokeDp), strokeColor) }
+        return d
+    }
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        this.titles.push("Ship LLVM 18 ARM64 Android bridge")
+        this.tags.push("Compiler")
+        this.doneFlags.push(true)
+        this.titles.push("Publish uptrans showcase gallery")
+        this.tags.push("Release")
+        this.doneFlags.push(false)
+    }
+}`
+    },
+    {
+        id: "react-sprint-board",
+        category: "react",
+        platform: "React 19 · .upx Bundle",
+        icon: "ri-reactjs-line",
+        title: "Sprint Board (React 19 .upx)",
+        summary: "Monochrome issue board authored in .upx and bundled directly by uptrans web bundle with zero Webpack, Vite, or Babel. Supports live Light/Dark switching, status cycling, search filtering, and instant issue creation.",
+        mediaType: "web",
+        mediaSrc: "/assets/gallery_react_tasks.webp",
+        mediaAlt: "Real Chromium capture of SprintBoardApp built with uptrans web bundle",
+        mediaCaption: "Real browser capture · uptrans web bundle (12 modules, 0 JS build deps)",
+        command: "uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/react_tasks/App.upx",
+        playgroundTarget: "js",
+        codeLang: "up",
+        codeTitle: "examples/react_tasks/App.upx",
+        code: `import { useState } from 'react'
+
+const INITIAL_ISSUES = [
+    { id: "UP-104", title: "ARM64 JNI bridge zero-leak verification", status: "shipped", scope: "Android" },
+    { id: "UP-112", title: "Monochrome Android TODO UI Kit", status: "active", scope: "Android" },
+    { id: "UP-119", title: "Mach-O arm64 XCFramework packaging", status: "open", scope: "iOS" }
+]
+
+export func SprintBoardApp() {
+    const [filter, setFilter] = useState("all")
+    const [items, setItems] = useState(INITIAL_ISSUES)
+    const visible = items.filter((it) => filter === "all" || it.status === filter)
+
+    return <section className="card">
+        <h3>Sprint Board</h3>
+        <p>{items.filter((x) => x.status === "shipped").length}/{items.length} shipped</p>
+        <button type="button" onClick={() => setFilter(filter === "all" ? "active" : "all")}>
+            Filter: {filter} ({visible.length})
+        </button>
+    </section>
+}`
+    },
+    {
+        id: "nextjs-edge-telemetry",
+        category: "nextjs",
+        platform: "Next.js App Router · emit-js",
+        icon: "ri-global-line",
+        title: "Edge Telemetry Dashboard (Next.js)",
+        summary: "Shared regional latency aggregator in metrics.up paired with an App Router TelemetryPage in page.upx, emitted to clean ES2022 ESM and Base64 VLQ Source Map v3 via uptrans emit-js for drop-in Next.js imports.",
+        mediaType: "web",
+        mediaSrc: "/assets/gallery_nextjs_telemetry.webp",
+        mediaAlt: "Real Chromium capture of Next.js App Router Edge Telemetry dashboard",
+        mediaCaption: "Real browser capture · uptrans emit-js + Source Map v3",
+        command: "uptrans emit-js examples/nextjs_telemetry -o app/telemetry --sourcemap",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/nextjs_telemetry/page.upx",
+        playgroundTarget: "js",
+        codeLang: "up",
+        codeTitle: "examples/nextjs_telemetry/metrics.up",
+        code: `export class RegionMetric {
+    region: str
+    p50Ms: float
+    p95Ms: float
+    rps: int
+
+    func init(region: str, p50Ms: float, p95Ms: float, rps: int) {
+        this.region = region
+        this.p50Ms = p50Ms
+        this.p95Ms = p95Ms
+        this.rps = rps
+    }
+}
+
+func main() {
+    rows = [
+        RegionMetric("Seoul (icn1)", 4.2, 11.8, 14280),
+        RegionMetric("Tokyo (hnd1)", 3.9, 10.6, 16120)
+    ]
+    total = 0
+    for r in rows { total += r.rps }
+    print("fleet rps:", total)
+}`
+    },
+    {
+        id: "android-sdk-interop",
+        category: "android",
+        platform: "Android 14 · SharedPreferences & Toast",
+        icon: "ri-android-line",
+        title: "Android SDK Persistence & Toast Demo",
+        summary: "Minimal Activity showing direct Android SDK calls from .up: Build metadata, SharedPreferences persistence across force-stop restarts, Java 8 lambda OnClickListener, and native Toast popups.",
+        mediaType: "phone",
+        mediaSrc: "/assets/android_sdk_demo.webp",
+        mediaAlt: "Real Android 14 emulator capture of SdkDemoActivity",
+        mediaCaption: "Real Android 14 (API 34) emulator capture · 16 KB APK",
+        command: "uptrans emit-java examples/android_sdk/SdkDemoActivity.up --android -o SdkDemoActivity.java",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/android_sdk/SdkDemoActivity.up",
+        playgroundTarget: "java",
+        codeLang: "up",
+        codeTitle: "examples/android_sdk/SdkDemoActivity.up",
+        code: `import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import SharedPreferences from "android.content.SharedPreferences"
+import Build from "android.os.Build"
+import Bundle from "android.os.Bundle"
+import Button from "android.widget.Button"
+import LinearLayout from "android.widget.LinearLayout"
+import TextView from "android.widget.TextView"
+import Toast from "android.widget.Toast"
+
+class SdkDemoActivity : Activity {
+    clicks: int = 0
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        prefs = this.getSharedPreferences("up_sdk_demo", Context.MODE_PRIVATE)
+        this.clicks = prefs.getInt("clicks", 0)
+        root = LinearLayout(this)
+        root.setOrientation(LinearLayout.VERTICAL)
+        btn = Button(this)
+        btn.setText("Increment & Save to SharedPreferences")
+        btn.setOnClickListener((v) => {
+            this.clicks += 1
+            prefs.edit().putInt("clicks", this.clicks).apply()
+            Toast.makeText(this, \`Saved click #\${this.clicks}\`, Toast.LENGTH_SHORT).show()
+        })
+        root.addView(btn)
+        this.setContentView(root)
+    }
+}`
+    },
+    {
+        id: "ios-todo-uikit",
+        category: "ios",
+        platform: "iOS 17 · Swift 5.9 UIKit",
+        icon: "ri-apple-line",
+        title: "iOS Tasks Controller (UIKit + UserDefaults)",
+        summary: "UIKit TODO view controller authored in .up with adaptive UIUserInterfaceStyle Light/Dark toggling and UserDefaults persistence. Verified via uptrans emit-swift on Linux CI (interactive Simulator preview requires macOS Xcode).",
+        mediaType: "code",
+        emittedLang: "swift",
+        emittedTitle: "Emitted TodoViewController.swift",
+        emittedCode: `import Foundation
+import UIKit
+
+public class TodoViewController: UIViewController {
+    public var items: [TodoItem] = []
+    public var isDark: Bool = false
+
+    override public func viewDidLoad() {
+        super.viewDidLoad()
+        self.isDark = UserDefaults.standard.bool(forKey: "up_todo_dark")
+        self.overrideUserInterfaceStyle = (self.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light)
+        self.title = "Tasks"
+    }
+
+    public func toggleTheme() {
+        self.isDark = !self.isDark
+        UserDefaults.standard.set(self.isDark, forKey: "up_todo_dark")
+        self.overrideUserInterfaceStyle = (self.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light)
+    }
+}`,
+        command: "uptrans emit-swift examples/ios_todo/TodoViewController.up -o build/TodoViewController.swift",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_todo/TodoViewController.up",
+        playgroundTarget: "swift",
+        codeLang: "up",
+        codeTitle: "examples/ios_todo/TodoViewController.up",
+        code: `import Foundation from "Foundation"
+import UIKit from "UIKit"
+
+class TodoItem {
+    title: str
+    tag: str
+    done: bool
+
+    func init(title: str, tag: str, done: bool) {
+        this.title = title
+        this.tag = tag
+        this.done = done
+    }
+}
+
+class TodoViewController : UIViewController {
+    items: List<TodoItem> = []
+    isDark: bool = false
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.isDark = UserDefaults.standard.bool(forKey = "up_todo_dark")
+        this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
+        this.title = "Tasks"
+    }
+
+    func toggleTheme() -> nil {
+        this.isDark = !this.isDark
+        UserDefaults.standard.set(this.isDark, forKey = "up_todo_dark")
+        this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
+    }
+}`
+    },
+    {
+        id: "ios-focus-macho",
+        category: "ios",
+        platform: "iOS 17 · Swift 5.9 + Mach-O ARM64",
+        icon: "ri-apple-line",
+        title: "iOS Focus Timer & Mach-O C-ABI Package",
+        summary: "Pomodoro session engine using receiver extensions (func int.asClock()) lowered to Swift 5.9 and cross-compiled to a 14.2 KB ARM64 Mach-O static archive with Swift Package Manager bindings.",
+        mediaType: "terminal",
+        mediaLight: "/assets/ios_workflow_light.webp",
+        mediaDark: "/assets/ios_workflow_dark.webp",
+        mediaAlt: "Real terminal capture of uptrans emit-swift, ios bridge --spm, Mach-O arm64 compilation, and llvm-nm verification",
+        mediaCaption: "Real Linux CI build recording · emit-swift + Mach-O arm64 + llvm-nm",
+        command: "uptrans emit-swift examples/ios_focus/FocusSession.up -o build/FocusSession.swift",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_focus/FocusSession.up",
+        playgroundTarget: "swift",
+        codeLang: "up",
+        codeTitle: "examples/ios_focus/FocusSession.up",
+        code: `import Foundation from "Foundation"
+
+func int.asClock() -> str {
+    mins = it // 60
+    secs = it % 60
+    mStr = mins < 10 ? \`0\${mins}\` : \`\${mins}\`
+    sStr = secs < 10 ? \`0\${secs}\` : \`\${secs}\`
+    return \`\${mStr}:\${sStr}\`
+}
+
+class FocusSession {
+    remainingSec: int = 1500
+    running: bool = false
+
+    func tick() -> str {
+        if this.running && this.remainingSec > 0 {
+            this.remainingSec -= 1
+        }
+        return this.remainingSec.asClock()
+    }
+}`
+    }
+]
