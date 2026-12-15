@@ -148,7 +148,7 @@ Cold bundle time across 50 interconnected modules with CSS, inline SVG assets, a
 | --- | --- | --- |
 | [Android Ecosystem Interop](./docs/android_interop.md) | Android / Kotlin / Java developers | `emit-java`, `android bridge`, Android SDK mapping tables, native JNI thunks, Gradle AAR, Jetpack Compose |
 | [iOS Ecosystem Interop](./docs/ios_interop.md) | iOS / Swift / UIKit / SwiftUI developers | `emit-swift`, `ios bridge`, Mach-O cross-compilation, `UpBridge.h`, SPM, XCFramework |
-| [VS Code Extension](https://github.com/KennethanCeyer/up/blob/main/docs/editors/vscode.md) | `.up` and `.upx` editor users | Marketplace install (`kennethanceyer.up-lang`), `uptrans lsp` configuration, `.vsix` packaging |
+| [VS Code Extension](https://github.com/KennethanCeyer/up/blob/main/docs/editors/vscode.md) | `.up` and `.upx` editor users | Marketplace install (`kennethceyer.up-lang`), `uptrans lsp` configuration, `.vsix` packaging |
 | [Contributing Guide](./docs/contributing.md) | New and returning contributors | Architecture map, shared AST walkthrough, adding emitters/SDK adapters, test & coverage commands, PR checklist |
 
 ## Testing
