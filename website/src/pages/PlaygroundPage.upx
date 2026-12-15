@@ -8,6 +8,7 @@ import {
 } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
 import { PlaygroundEditor } from '../components/PlaygroundEditor.upx'
+import { highlightCode } from '../components/CodeBlock.upx'
 
 func hasJsxTag(source) {
     if !source { return false }
@@ -587,7 +588,7 @@ export func PlaygroundPage({ initialCode, theme }) {
         </div>
     } else if outTab === "js" {
         outputPanel = result.ok
-            ? <pre className="pg-output">{result.js}</pre>
+            ? <pre className="pg-output">{highlightCode(result.js, activeTarget)}</pre>
             : <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
     } else if outTab === "map" {
         if !result.ok {

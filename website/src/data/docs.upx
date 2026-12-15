@@ -313,8 +313,8 @@ UP_EXTRA_IR=build/android-calc/CalcEngine_jni.ll \\
   -o build/android-calc/src/main/jniLibs/arm64-v8a/libcalcengine.so \\
   examples/native_bridge/calc_engine.up`,
                 preview: {
-                    light: "/assets/android_java_preview_light.svg",
-                    dark: "/assets/android_java_preview_dark.svg",
+                    light: "/assets/android_java_preview_light.svg?v=3",
+                    dark: "/assets/android_java_preview_dark.svg?v=3",
                     alt: "uptrans emit-java lowering .up Activity to Android Java 8 SDK code",
                     phoneImage: "/assets/android_sdk_demo.webp",
                     phoneAlt: "Animated Android 14 emulator capture of SdkDemoActivity saving clicks to SharedPreferences and showing native Toast popups",

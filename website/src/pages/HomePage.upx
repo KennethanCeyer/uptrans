@@ -6,6 +6,7 @@ import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 import { UPTRANS_HOME_CAST } from '../data/casts.upx'
 import { PLAYGROUND_PRESETS } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
+import { highlightCode } from '../components/CodeBlock.upx'
 
 func looksLikeHtml(text) {
     const trimmed = String(text || "").trim()
@@ -255,7 +256,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                             </button>
                         </div>
 
-                        <pre className="hero-runner-code"><code>{activeHero.code}</code></pre>
+                        <pre className="hero-runner-code"><code>{highlightCode(activeHero.code, "up")}</code></pre>
 
                         <button type="button" className="pg-run-bar" onClick={runHero}>
                             <span className="pg-run-bar-main">
@@ -273,7 +274,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                                 <button type="button" className="code-action-btn" onClick={() => setHeroOutMode("stdout")} style={{ fontWeight: heroOutMode === "stdout" ? 700 : 400 }}>Output</button>
                             </div>
                             {heroOutMode === "js"
-                                ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{heroResult.js}</pre>
+                                ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}><code>{highlightCode(heroResult.js, "js")}</code></pre>
                                 : (heroResult.ok && looksLikeHtml(heroResult.output)
                                     ? <div className="pg-preview-mount hero-preview-mount" dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(heroResult.output) }} />
                                     : <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{heroResult.output || heroResult.error}</pre>)}
@@ -419,7 +420,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                     <div className="target-showcase-split">
                         <div className="target-showcase-diagram">
                             <img
-                                src={theme === "dark" ? "/assets/android_java_preview_dark.svg" : "/assets/android_java_preview_light.svg"}
+                                src={theme === "dark" ? "/assets/android_java_preview_dark.svg?v=3" : "/assets/android_java_preview_light.svg?v=3"}
                                 alt="uptrans emit-java lowering .up Activity to Java 8 Android SDK"
                                 className="target-showcase-svg"
                                 loading="lazy"
@@ -454,7 +455,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                 {mobileTargetTab === "ios" && <div className="target-showcase-panel">
                     <div className="target-showcase-diagram">
                         <img
-                            src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg" : "/assets/ios_swift_preview_light.svg"}
+                            src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=3" : "/assets/ios_swift_preview_light.svg?v=3"}
                             alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
                             className="target-showcase-svg"
                             loading="lazy"
@@ -479,7 +480,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                 {mobileTargetTab === "arch" && <div className="target-showcase-panel">
                     <div className="target-showcase-diagram">
                         <img
-                            src={theme === "dark" ? "/assets/ecosystem_arch_dark.svg" : "/assets/ecosystem_arch_light.svg"}
+                            src={theme === "dark" ? "/assets/ecosystem_arch_dark.svg?v=3" : "/assets/ecosystem_arch_light.svg?v=3"}
                             alt="uptrans multi-target architecture across Web, Android, and iOS"
                             className="target-showcase-svg"
                             loading="lazy"

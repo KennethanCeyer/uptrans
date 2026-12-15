@@ -1,52 +1,58 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="780" height="438" viewBox="0 0 780 438">
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="434" viewBox="0 0 780 434">
   <style>
-    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #e4e4e7; }
     .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
-    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #e4e4e7; }
+    .kw { fill: #d2a8ff; font-weight: 600; }
+    .ty { fill: #79c0ff; font-weight: 600; }
+    .fn { fill: #d2a8ff; }
+    .st { fill: #7ee787; }
+    .nm { fill: #ffa657; font-weight: 600; }
+    .an { fill: #f2cc60; font-weight: 600; }
     .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
   </style>
-  <rect width="780" height="438" rx="12" fill="#000000"/>
-  <g transform="translate(22 16) scale(0.85)">
-    <line x1="12.5" y1="6.5" x2="9" y2="1.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="23.5" y1="6.5" x2="27" y2="1.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z" fill="#ffffff"/>
+  <rect width="780" height="434" rx="12" fill="#000000"/>
+  <g transform="translate(22 15) scale(0.85)">
+    <line x1="12.5" y1="6.5" x2="9" y2="1.5" stroke="#e4e4e7" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="23.5" y1="6.5" x2="27" y2="1.5" stroke="#e4e4e7" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z" fill="#e4e4e7"/>
     <circle cx="14" cy="10.8" r="1.5" fill="#000000"/>
     <circle cx="22" cy="10.8" r="1.5" fill="#000000"/>
-    <rect x="8" y="16.2" width="20" height="15.2" rx="3.2" fill="#ffffff"/>
-    <rect x="2.8" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#ffffff"/>
-    <rect x="29.4" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#ffffff"/>
-    <rect x="12" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#ffffff"/>
-    <rect x="19.8" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#ffffff"/>
+    <rect x="8" y="16.2" width="20" height="15.2" rx="3.2" fill="#e4e4e7"/>
+    <rect x="2.8" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#e4e4e7"/>
+    <rect x="29.4" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#e4e4e7"/>
+    <rect x="12" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#e4e4e7"/>
+    <rect x="19.8" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#e4e4e7"/>
   </g>
-  <text x="60" y="39" class="t">Android SDK (emit-java)</text>
-  <rect x="24" y="66" width="348" height="326" rx="10" fill="#111113"/>
-  <text x="42" y="92" class="lbl">SdkDemo.up</text>
-  <text x="42" y="120" class="cl" xml:space="preserve">class SdkDemo : Activity {</text>
-  <text x="42" y="142" class="cl" xml:space="preserve">  clicks: int = 0</text>
-  <text x="42" y="164" class="cl" xml:space="preserve">  func onCreate(s: Bundle?) {</text>
-  <text x="42" y="186" class="cl" xml:space="preserve">    super.onCreate(s)</text>
-  <text x="42" y="208" class="cl" xml:space="preserve">    btn = Button(this)</text>
-  <text x="42" y="230" class="cl" xml:space="preserve">    btn.setOnClickListener((v) =&gt; {</text>
-  <text x="42" y="252" class="cl" xml:space="preserve">      clicks += 1</text>
-  <text x="42" y="274" class="cl" xml:space="preserve">      prefs.putInt(&quot;c&quot;, clicks)</text>
-  <text x="42" y="296" class="cl" xml:space="preserve">      Toast.makeText(this, &quot;OK&quot;, 0)</text>
-  <text x="42" y="318" class="cl" xml:space="preserve">    })</text>
-  <text x="42" y="340" class="cl" xml:space="preserve">  }</text>
-  <text x="42" y="362" class="cl" xml:space="preserve">}</text>
-  <g transform="translate(381 220) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#52525b"/></g>
-  <rect x="408" y="66" width="348" height="326" rx="10" fill="#111113"/>
-  <text x="426" y="92" class="lbl">SdkDemo.java</text>
-  <text x="426" y="120" class="cl" xml:space="preserve">class SdkDemo extends Activity {</text>
-  <text x="426" y="142" class="cl" xml:space="preserve">  public int clicks = 0;</text>
-  <text x="426" y="164" class="cl" xml:space="preserve">  @Override void onCreate(Bundle s) {</text>
-  <text x="426" y="186" class="cl" xml:space="preserve">    super.onCreate(s);</text>
-  <text x="426" y="208" class="cl" xml:space="preserve">    Button btn = new Button(this);</text>
-  <text x="426" y="230" class="cl" xml:space="preserve">    btn.setOnClickListener((v) -&gt; {</text>
-  <text x="426" y="252" class="cl" xml:space="preserve">      clicks += 1;</text>
-  <text x="426" y="274" class="cl" xml:space="preserve">      prefs.putInt(&quot;c&quot;, clicks);</text>
-  <text x="426" y="296" class="cl" xml:space="preserve">      Toast.makeText(this, &quot;OK&quot;, 0);</text>
-  <text x="426" y="318" class="cl" xml:space="preserve">    });</text>
-  <text x="426" y="340" class="cl" xml:space="preserve">  }</text>
-  <text x="426" y="362" class="cl" xml:space="preserve">}</text>
-  <text x="24" y="422" class="ft">javac -source 8  -&gt;  d8 --release  -&gt;  16 KB APK (API 34)</text>
+  <text x="60" y="38" class="t">Android SDK (emit-java)</text>
+  <rect x="24" y="64" width="348" height="326" rx="10" fill="#111113"/>
+  <text x="42" y="90" class="lbl">SdkDemo.up</text>
+  <text x="42" y="118" class="cl" xml:space="preserve"><tspan class="kw">class</tspan> <tspan class="ty">SdkDemo</tspan> : <tspan class="ty">Activity</tspan> {</text>
+  <text x="42" y="140" class="cl" xml:space="preserve">  clicks: <tspan class="ty">int</tspan> = <tspan class="nm">0</tspan></text>
+  <text x="42" y="162" class="cl" xml:space="preserve">  <tspan class="kw">func</tspan> <tspan class="fn">onCreate</tspan>(s: <tspan class="ty">Bundle</tspan>?) {</text>
+  <text x="42" y="184" class="cl" xml:space="preserve">    <tspan class="kw">super</tspan>.<tspan class="fn">onCreate</tspan>(s)</text>
+  <text x="42" y="206" class="cl" xml:space="preserve">    btn = <tspan class="ty">Button</tspan>(<tspan class="kw">this</tspan>)</text>
+  <text x="42" y="228" class="cl" xml:space="preserve">    btn.<tspan class="fn">setOnClickListener</tspan>((v) =&gt; {</text>
+  <text x="42" y="250" class="cl" xml:space="preserve">      clicks += <tspan class="nm">1</tspan></text>
+  <text x="42" y="272" class="cl" xml:space="preserve">      prefs.<tspan class="fn">putInt</tspan>(<tspan class="st">&quot;c&quot;</tspan>, clicks)</text>
+  <text x="42" y="294" class="cl" xml:space="preserve">      <tspan class="ty">Toast</tspan>.<tspan class="fn">makeText</tspan>(<tspan class="kw">this</tspan>, <tspan class="st">&quot;OK&quot;</tspan>, <tspan class="nm">0</tspan>)</text>
+  <text x="42" y="316" class="cl" xml:space="preserve">    })</text>
+  <text x="42" y="338" class="cl" xml:space="preserve">  }</text>
+  <text x="42" y="360" class="cl" xml:space="preserve">}</text>
+  <g transform="translate(381 218) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#52525b"/></g>
+  <rect x="408" y="64" width="348" height="326" rx="10" fill="#111113"/>
+  <text x="426" y="90" class="lbl">SdkDemo.java</text>
+  <text x="426" y="118" class="cl" xml:space="preserve"><tspan class="kw">class</tspan> <tspan class="ty">SdkDemo</tspan> <tspan class="kw">extends</tspan> <tspan class="ty">Activity</tspan> {</text>
+  <text x="426" y="140" class="cl" xml:space="preserve">  <tspan class="kw">public</tspan> <tspan class="ty">int</tspan> clicks = <tspan class="nm">0</tspan>;</text>
+  <text x="426" y="162" class="cl" xml:space="preserve">  <tspan class="an">@Override</tspan> <tspan class="kw">void</tspan> <tspan class="fn">onCreate</tspan>(<tspan class="ty">Bundle</tspan> s) {</text>
+  <text x="426" y="184" class="cl" xml:space="preserve">    <tspan class="kw">super</tspan>.<tspan class="fn">onCreate</tspan>(s);</text>
+  <text x="426" y="206" class="cl" xml:space="preserve">    <tspan class="ty">Button</tspan> btn = <tspan class="kw">new</tspan> <tspan class="ty">Button</tspan>(<tspan class="kw">this</tspan>);</text>
+  <text x="426" y="228" class="cl" xml:space="preserve">    btn.<tspan class="fn">setOnClickListener</tspan>((v) -&gt; {</text>
+  <text x="426" y="250" class="cl" xml:space="preserve">      clicks += <tspan class="nm">1</tspan>;</text>
+  <text x="426" y="272" class="cl" xml:space="preserve">      prefs.<tspan class="fn">putInt</tspan>(<tspan class="st">&quot;c&quot;</tspan>, clicks);</text>
+  <text x="426" y="294" class="cl" xml:space="preserve">      <tspan class="ty">Toast</tspan>.<tspan class="fn">makeText</tspan>(<tspan class="kw">this</tspan>, <tspan class="st">&quot;OK&quot;</tspan>, <tspan class="nm">0</tspan>);</text>
+  <text x="426" y="316" class="cl" xml:space="preserve">    });</text>
+  <text x="426" y="338" class="cl" xml:space="preserve">  }</text>
+  <text x="426" y="360" class="cl" xml:space="preserve">}</text>
+  <text x="24" y="418" class="ft">javac -source 8  -&gt;  d8 --release  -&gt;  16 KB APK (API 34)</text>
 </svg>

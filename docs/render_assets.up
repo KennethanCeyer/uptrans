@@ -1,13 +1,12 @@
 ##! Pure-up flat monochrome Light/Dark SVG generator for `uptrans` docs & website.
-##! Follows design-style minimalism: zero borders/dividers/nested boxes, large
-##! readable typography at web embed widths, authentic Remix Icons, zero fake mockups.
+##! Zero borders, zero divider lines, zero fake phone art, large readable syntax-highlighted code,
+##! cute monochrome Android Bugdroid and Apple icons.
 
 import os
 import file
 
 const RI_BRACES = "M4 18V14.3C4 13.4716 3.32843 12.8 2.5 12.8H2V11.2H2.5C3.32843 11.2 4 10.5284 4 9.7V6C4 4.34315 5.34315 3 7 3H8V5H7C6.44772 5 6 5.44772 6 6V10.1C6 10.9858 5.42408 11.7372 4.62623 12C5.42408 12.2628 6 13.0142 6 13.9V18C6 18.5523 6.44772 19 7 19H8V21H7C5.34315 21 4 19.6569 4 18ZM20 14.3V18C20 19.6569 18.6569 21 17 21H16V19H17C17.5523 19 18 18.5523 18 18V13.9C18 13.0142 18.5759 12.2628 19.3738 12C18.5759 11.7372 18 10.9858 18 10.1V6C18 5.44772 17.5523 5 17 5H16V3H17C18.6569 3 20 4.34315 20 6V9.7C20 10.5284 20.6716 11.2 21.5 11.2H22V12.8H21.5C20.6716 12.8 20 13.4716 20 14.3Z"
 const RI_GLOBAL = "M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM9.71002 19.6674C8.74743 17.6259 8.15732 15.3742 8.02731 13H4.06189C4.458 16.1765 6.71639 18.7747 9.71002 19.6674ZM10.0307 13C10.1811 15.4388 10.8778 17.7297 12 19.752C13.1222 17.7297 13.8189 15.4388 13.9693 13H10.0307ZM19.9381 13H15.9727C15.8427 15.3742 15.2526 17.6259 14.29 19.6674C17.2836 18.7747 19.542 16.1765 19.9381 13ZM4.06189 11H8.02731C8.15732 8.62577 8.74743 6.37407 9.71002 4.33256C6.71639 5.22533 4.458 7.8235 4.06189 11ZM10.0307 11H13.9693C13.8189 8.56122 13.1222 6.27025 12 4.24799C10.8778 6.27025 10.1811 8.56122 10.0307 11ZM14.29 4.33256C15.2526 6.37407 15.8427 8.62577 15.9727 11H19.9381C19.542 7.8235 17.2836 5.22533 14.29 4.33256Z"
-const RI_ANDROID = "M19 13H5V20H19V13ZM19 11C19 7.13401 15.866 4 12 4C8.13401 4 5 7.13401 5 11H19ZM6.38231 3.9681C7.92199 2.73647 9.87499 2 12 2C14.125 2 16.078 2.73647 17.6177 3.9681L19.0711 2.51472L20.4853 3.92893L19.0319 5.38231C20.2635 6.92199 21 8.87499 21 11V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V11C3 8.87499 3.73647 6.92199 4.9681 5.38231L3.51472 3.92893L4.92893 2.51472L6.38231 3.9681ZM9 9C8.44772 9 8 8.55228 8 8C8 7.44772 8.44772 7 9 7C9.55228 7 10 7.44772 10 8C10 8.55228 9.55228 9 9 9ZM15 9C14.4477 9 14 8.55228 14 8C14 7.44772 14.4477 7 15 7C15.5523 7 16 7.44772 16 8C16 8.55228 15.5523 9 15 9Z"
 const RI_APPLE = "M15.778 8.20793C15.3053 8.1711 14.7974 8.28434 14.0197 8.58067C14.085 8.55577 13.2775 8.87173 13.0511 8.95077C12.5494 9.12593 12.1364 9.22198 11.6734 9.22198C11.2151 9.22198 10.7925 9.13042 10.3078 8.96683C10.1524 8.91441 9.99616 8.8564 9.80283 8.7809C9.71993 8.74852 9.41997 8.62947 9.3544 8.60379C8.70626 8.34996 8.34154 8.25434 8.03885 8.26181C6.88626 8.2765 5.79557 8.9421 5.16246 10.0442C3.87037 12.2875 4.58583 16.3428 6.47459 19.075C7.4802 20.5189 8.03062 21.035 8.25199 21.0279C8.4743 21.0183 8.63777 20.9713 9.03567 20.8026C9.11485 20.7689 9.11485 20.7689 9.202 20.7317C10.2077 20.3032 10.9118 20.114 11.9734 20.114C12.9944 20.114 13.6763 20.2997 14.6416 20.7159C14.7302 20.7542 14.7302 20.7542 14.8097 20.7884C15.2074 20.9588 15.3509 20.9962 15.6016 20.9902C15.9591 20.9846 16.4003 20.5726 17.3791 19.1362C17.6471 18.7447 17.884 18.3333 18.0895 17.9168C17.9573 17.8077 17.826 17.6917 17.6975 17.5693C16.4086 16.3408 15.6114 14.6845 15.5895 12.6391C15.5756 11.0186 16.1057 9.61487 16.999 8.45797C16.6293 8.3142 16.2216 8.23805 15.778 8.20793ZM15.9334 6.21398C16.6414 6.26198 18.6694 6.47798 19.9894 8.40998C19.8814 8.46998 17.5654 9.81397 17.5894 12.622C17.6254 15.982 20.5294 17.098 20.5654 17.11C20.5414 17.194 20.0974 18.706 19.0294 20.266C18.1054 21.622 17.1454 22.966 15.6334 22.99C14.1454 23.026 13.6654 22.114 11.9734 22.114C10.2694 22.114 9.74138 22.966 8.33738 23.026C6.87338 23.074 5.76938 21.562 4.83338 20.218C2.92538 17.458 1.47338 12.442 3.42938 9.04597C4.40138 7.35397 6.12938 6.28598 8.01338 6.26198C9.44138 6.22598 10.7974 7.22198 11.6734 7.22198C12.5374 7.22198 14.0854 6.06998 15.9334 6.21398ZM14.7934 4.38998C14.0134 5.32598 12.7414 6.05798 11.5054 5.96198C11.3374 4.68998 11.9614 3.35798 12.6814 2.52998C13.4854 1.59398 14.8294 0.897976 15.9454 0.849976C16.0894 2.14598 15.5734 3.45398 14.7934 4.38998Z"
 const RI_ARROW_RIGHT = "M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z"
 
@@ -21,27 +20,100 @@ func riIcon(pathD: str, x: int, y: int, size: int, fill: str) -> str {
 }
 
 func cuteBugdroid(x: int, y: int, scale: float, fill: str, eyeBg: str) -> str {
-    # Cute flat monochrome Android Bugdroid vector mark (36x40 coordinate space)
     g = StrBuf()
     g.append("  <g transform=\"translate(" + str(x) + " " + str(y) + ") scale(" + str(scale) + ")\">\n")
-    # Antennae
     g.append("    <line x1=\"12.5\" y1=\"6.5\" x2=\"9\" y2=\"1.5\" stroke=\"" + fill + "\" stroke-width=\"2.2\" stroke-linecap=\"round\"/>\n")
     g.append("    <line x1=\"23.5\" y1=\"6.5\" x2=\"27\" y2=\"1.5\" stroke=\"" + fill + "\" stroke-width=\"2.2\" stroke-linecap=\"round\"/>\n")
-    # Rounded dome head
     g.append("    <path d=\"M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z\" fill=\"" + fill + "\"/>\n")
-    # Friendly eyes
     g.append("    <circle cx=\"14\" cy=\"10.8\" r=\"1.5\" fill=\"" + eyeBg + "\"/>\n")
     g.append("    <circle cx=\"22\" cy=\"10.8\" r=\"1.5\" fill=\"" + eyeBg + "\"/>\n")
-    # Cute rounded torso
     g.append("    <rect x=\"8\" y=\"16.2\" width=\"20\" height=\"15.2\" rx=\"3.2\" fill=\"" + fill + "\"/>\n")
-    # Stubby arms
     g.append("    <rect x=\"2.8\" y=\"16.4\" width=\"3.8\" height=\"11.2\" rx=\"1.9\" fill=\"" + fill + "\"/>\n")
     g.append("    <rect x=\"29.4\" y=\"16.4\" width=\"3.8\" height=\"11.2\" rx=\"1.9\" fill=\"" + fill + "\"/>\n")
-    # Stubby legs
     g.append("    <rect x=\"12\" y=\"30.5\" width=\"4.2\" height=\"6.5\" rx=\"2.1\" fill=\"" + fill + "\"/>\n")
     g.append("    <rect x=\"19.8\" y=\"30.5\" width=\"4.2\" height=\"6.5\" rx=\"2.1\" fill=\"" + fill + "\"/>\n")
     g.append("  </g>\n")
     return g.str()
+}
+
+func isAlphaByte(b: int) -> bool {
+    return (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+func isDigitByte(b: int) -> bool {
+    return b >= 48 && b <= 57
+}
+
+func isKeyword(w: str) -> bool {
+    return w == "class" || w == "func" || w == "public" || w == "extends" || w == "override" ||
+        w == "void" || w == "super" || w == "new" || w == "this" || w == "self" || w == "it" ||
+        w == "extension" || w == "var" || w == "let" || w == "return" || w == "import" || w == "from" || w == "nil"
+}
+
+func isTypeWord(w: str) -> bool {
+    if w == "int" || w == "str" || w == "bool" || w == "float" { return true }
+    if len(w) > 0 {
+        b0 = w.byteAt(0)
+        if b0 >= 65 && b0 <= 90 { return true }
+    }
+    return false
+}
+
+func highlightSvgLine(line: str) -> str {
+    out = StrBuf()
+    n = len(line)
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if b == 34 || b == 96 {
+            q = b
+            j = i + 1
+            while j < n {
+                bj = line.byteAt(j)
+                if bj == 92 { j += 2; continue }
+                if bj == q { j += 1; break }
+                j += 1
+            }
+            out.append("<tspan class=\"st\">" + esc(line.slice(i, j)) + "</tspan>")
+            i = j
+            continue
+        }
+        if b == 64 {
+            j = i + 1
+            while j < n && (isAlphaByte(line.byteAt(j)) || isDigitByte(line.byteAt(j))) { j += 1 }
+            out.append("<tspan class=\"an\">" + esc(line.slice(i, j)) + "</tspan>")
+            i = j
+            continue
+        }
+        if isDigitByte(b) {
+            j = i + 1
+            while j < n && (isDigitByte(line.byteAt(j)) || line.byteAt(j) == 46) { j += 1 }
+            out.append("<tspan class=\"nm\">" + esc(line.slice(i, j)) + "</tspan>")
+            i = j
+            continue
+        }
+        if isAlphaByte(b) {
+            j = i + 1
+            while j < n && (isAlphaByte(line.byteAt(j)) || isDigitByte(line.byteAt(j))) { j += 1 }
+            word = line.slice(i, j)
+            nextB = 0
+            if j < n { nextB = line.byteAt(j) }
+            if isKeyword(word) {
+                out.append("<tspan class=\"kw\">" + esc(word) + "</tspan>")
+            } else if isTypeWord(word) {
+                out.append("<tspan class=\"ty\">" + esc(word) + "</tspan>")
+            } else if nextB == 40 {
+                out.append("<tspan class=\"fn\">" + esc(word) + "</tspan>")
+            } else {
+                out.append(esc(word))
+            }
+            i = j
+            continue
+        }
+        out.append(esc(line.slice(i, i + 1)))
+        i += 1
+    }
+    return out.str()
 }
 
 func renderArchSvg(dark: bool, outPath: str) -> nil {
@@ -65,55 +137,52 @@ func renderArchSvg(dark: bool, outPath: str) -> nil {
     }
 
     sb = StrBuf()
-    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"820\" height=\"284\" viewBox=\"0 0 820 284\">\n")
+    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"780\" height=\"276\" viewBox=\"0 0 780 276\">\n")
     sb.append("  <style>\n")
-    sb.append("    .t { font: 700 20px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
     sb.append("    .h { font: 700 15px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
     sb.append("    .hi { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + hiFg + "; }\n")
     sb.append("    .his { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + hiSub + "; }\n")
     sb.append("    .m { font: 500 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .o { font: 600 13.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .o { font: 600 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
     sb.append("  </style>\n")
 
-    sb.append("  <rect width=\"820\" height=\"284\" rx=\"12\" fill=\"" + bg + "\"/>\n")
-    sb.append("  <text x=\"28\" y=\"40\" class=\"t\">One .up codebase, three native targets</text>\n")
+    sb.append("  <rect width=\"780\" height=\"276\" rx=\"12\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <text x=\"24\" y=\"38\" class=\"t\">One .up codebase, three native targets</text>\n")
 
-    # Left source surface (no border, no nested chips)
-    sb.append("  <rect x=\"28\" y=\"68\" width=\"176\" height=\"188\" rx=\"12\" fill=\"" + hiBg + "\"/>\n")
-    sb.append(riIcon(RI_BRACES, 48, 92, 24, hiFg))
-    sb.append("  <text x=\"48\" y=\"150\" class=\"hi\">.up / .upx</text>\n")
-    sb.append("  <text x=\"48\" y=\"176\" class=\"his\">Shared AST</text>\n")
-    sb.append("  <text x=\"48\" y=\"198\" class=\"his\">up_ui Tree</text>\n")
+    sb.append("  <rect x=\"24\" y=\"64\" width=\"168\" height=\"186\" rx=\"12\" fill=\"" + hiBg + "\"/>\n")
+    sb.append(riIcon(RI_BRACES, 44, 88, 24, hiFg))
+    sb.append("  <text x=\"44\" y=\"144\" class=\"hi\">.up / .upx</text>\n")
+    sb.append("  <text x=\"44\" y=\"170\" class=\"his\">Shared AST</text>\n")
+    sb.append("  <text x=\"44\" y=\"192\" class=\"his\">up_ui Tree</text>\n")
 
-    # Minimal flow arrows (whitespace separated, no grid lines)
-    sb.append(riIcon(RI_ARROW_RIGHT, 222, 86, 18, subtle))
-    sb.append(riIcon(RI_ARROW_RIGHT, 222, 153, 18, subtle))
-    sb.append(riIcon(RI_ARROW_RIGHT, 222, 220, 18, subtle))
+    sb.append(riIcon(RI_ARROW_RIGHT, 208, 82, 18, subtle))
+    sb.append(riIcon(RI_ARROW_RIGHT, 208, 148, 18, subtle))
+    sb.append(riIcon(RI_ARROW_RIGHT, 208, 214, 18, subtle))
 
-    # 3 flat borderless target rows (x=256, w=536, h=54, gap=13)
     # Row 1: Web
-    sb.append("  <rect x=\"256\" y=\"68\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
-    sb.append(riIcon(RI_GLOBAL, 276, 84, 22, fg))
-    sb.append("  <text x=\"312\" y=\"100\" class=\"h\">Web</text>\n")
-    sb.append("  <text x=\"406\" y=\"100\" class=\"m\">emit-js</text>\n")
-    sb.append(riIcon(RI_ARROW_RIGHT, 514, 87, 16, subtle))
-    sb.append("  <text x=\"544\" y=\"100\" class=\"o\">bundle.js, React 19</text>\n")
+    sb.append("  <rect x=\"242\" y=\"64\" width=\"514\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(riIcon(RI_GLOBAL, 260, 80, 22, fg))
+    sb.append("  <text x=\"296\" y=\"96\" class=\"h\">Web</text>\n")
+    sb.append("  <text x=\"388\" y=\"96\" class=\"m\">emit-js</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 492, 83, 16, subtle))
+    sb.append("  <text x=\"522\" y=\"96\" class=\"o\">bundle.js, React 19</text>\n")
 
-    # Row 2: Android (with cute Bugdroid vector mark)
-    sb.append("  <rect x=\"256\" y=\"135\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
-    sb.append(cuteBugdroid(274, 149, 0.72, fg, surface))
-    sb.append("  <text x=\"312\" y=\"167\" class=\"h\">Android</text>\n")
-    sb.append("  <text x=\"406\" y=\"167\" class=\"m\">emit-java</text>\n")
-    sb.append(riIcon(RI_ARROW_RIGHT, 514, 154, 16, subtle))
-    sb.append("  <text x=\"544\" y=\"167\" class=\"o\">Java 8 SDK, JNI .so</text>\n")
+    # Row 2: Android (cute Bugdroid)
+    sb.append("  <rect x=\"242\" y=\"130\" width=\"514\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(cuteBugdroid(258, 144, 0.72, fg, surface))
+    sb.append("  <text x=\"296\" y=\"162\" class=\"h\">Android</text>\n")
+    sb.append("  <text x=\"388\" y=\"162\" class=\"m\">emit-java</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 492, 149, 16, subtle))
+    sb.append("  <text x=\"522\" y=\"162\" class=\"o\">Java 8 SDK, JNI .so</text>\n")
 
-    # Row 3: iOS (with crisp Apple logo mark)
-    sb.append("  <rect x=\"256\" y=\"202\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
-    sb.append(riIcon(RI_APPLE, 275, 217, 24, fg))
-    sb.append("  <text x=\"312\" y=\"234\" class=\"h\">iOS</text>\n")
-    sb.append("  <text x=\"406\" y=\"234\" class=\"m\">emit-swift</text>\n")
-    sb.append(riIcon(RI_ARROW_RIGHT, 514, 221, 16, subtle))
-    sb.append("  <text x=\"544\" y=\"234\" class=\"o\">Swift 5.9, Mach-O .a</text>\n")
+    # Row 3: iOS (Apple logo)
+    sb.append("  <rect x=\"242\" y=\"196\" width=\"514\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(riIcon(RI_APPLE, 259, 211, 24, fg))
+    sb.append("  <text x=\"296\" y=\"228\" class=\"h\">iOS</text>\n")
+    sb.append("  <text x=\"388\" y=\"228\" class=\"m\">emit-swift</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 492, 215, 16, subtle))
+    sb.append("  <text x=\"522\" y=\"228\" class=\"o\">Swift 5.9, Mach-O .a</text>\n")
 
     sb.append("</svg>\n")
     file.writeAll(outPath, sb.str())
@@ -135,20 +204,32 @@ func renderCodeCompareSvg(
     fg = "#101216"
     muted = "#52525b"
     subtle = "#a1a1aa"
+    kwCol = "#8250df"
+    tyCol = "#0550ae"
+    fnCol = "#6639ba"
+    stCol = "#0a7f5a"
+    nmCol = "#b35900"
+    anCol = "#9a6700"
     if dark {
         bg = "#000000"
         surface = "#111113"
-        fg = "#ffffff"
+        fg = "#e4e4e7"
         muted = "#a1a1aa"
         subtle = "#52525b"
+        kwCol = "#d2a8ff"
+        tyCol = "#79c0ff"
+        fnCol = "#d2a8ff"
+        stCol = "#7ee787"
+        nmCol = "#ffa657"
+        anCol = "#f2cc60"
     }
 
     maxLines = len(leftLines)
     if len(rightLines) > maxLines { maxLines = len(rightLines) }
     lineH = 22
-    panelY = 66
+    panelY = 64
     panelH = 44 + maxLines * lineH + 18
-    totalH = panelY + panelH + 46
+    totalH = panelY + panelH + 44
 
     sb = StrBuf()
     sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"780\" height=\"" + str(totalH) + "\" viewBox=\"0 0 780 " + str(totalH) + "\">\n")
@@ -156,42 +237,43 @@ func renderCodeCompareSvg(
     sb.append("    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
     sb.append("    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
     sb.append("    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .kw { fill: " + kwCol + "; font-weight: 600; }\n")
+    sb.append("    .ty { fill: " + tyCol + "; font-weight: 600; }\n")
+    sb.append("    .fn { fill: " + fnCol + "; }\n")
+    sb.append("    .st { fill: " + stCol + "; }\n")
+    sb.append("    .nm { fill: " + nmCol + "; font-weight: 600; }\n")
+    sb.append("    .an { fill: " + anCol + "; font-weight: 600; }\n")
     sb.append("    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
     sb.append("  </style>\n")
 
     sb.append("  <rect width=\"780\" height=\"" + str(totalH) + "\" rx=\"12\" fill=\"" + bg + "\"/>\n")
 
-    # Clean header directly on canvas (no pills, no borders) with cute Bugdroid / Apple logo
     if isIos {
-        sb.append(riIcon(RI_APPLE, 24, 19, 26, fg))
-        sb.append("  <text x=\"58\" y=\"39\" class=\"t\">" + esc(title) + "</text>\n")
+        sb.append(riIcon(RI_APPLE, 24, 18, 26, fg))
+        sb.append("  <text x=\"58\" y=\"38\" class=\"t\">" + esc(title) + "</text>\n")
     } else {
-        sb.append(cuteBugdroid(22, 16, 0.85, fg, bg))
-        sb.append("  <text x=\"60\" y=\"39\" class=\"t\">" + esc(title) + "</text>\n")
+        sb.append(cuteBugdroid(22, 15, 0.85, fg, bg))
+        sb.append("  <text x=\"60\" y=\"38\" class=\"t\">" + esc(title) + "</text>\n")
     }
 
-    # Left tonal code surface (no border, no header bar, no divider line)
     sb.append("  <rect x=\"24\" y=\"" + str(panelY) + "\" width=\"348\" height=\"" + str(panelH) + "\" rx=\"10\" fill=\"" + surface + "\"/>\n")
     sb.append("  <text x=\"42\" y=\"" + str(panelY + 26) + "\" class=\"lbl\">" + esc(leftLabel) + "</text>\n")
     for i in range(len(leftLines)) {
         y = panelY + 54 + i * lineH
-        sb.append("  <text x=\"42\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + esc(leftLines[i]) + "</text>\n")
+        sb.append("  <text x=\"42\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + highlightSvgLine(leftLines[i]) + "</text>\n")
     }
 
-    # Subtle arrow in whitespace gutter
     midY = panelY + panelH / 2 - 9
     sb.append(riIcon(RI_ARROW_RIGHT, 381, midY, 18, subtle))
 
-    # Right tonal code surface (no border, no header bar, no divider line)
     sb.append("  <rect x=\"408\" y=\"" + str(panelY) + "\" width=\"348\" height=\"" + str(panelH) + "\" rx=\"10\" fill=\"" + surface + "\"/>\n")
     sb.append("  <text x=\"426\" y=\"" + str(panelY + 26) + "\" class=\"lbl\">" + esc(rightLabel) + "</text>\n")
     for i in range(len(rightLines)) {
         y = panelY + 54 + i * lineH
-        sb.append("  <text x=\"426\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + esc(rightLines[i]) + "</text>\n")
+        sb.append("  <text x=\"426\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + highlightSvgLine(rightLines[i]) + "</text>\n")
     }
 
-    # Concise footer directly on canvas
-    sb.append("  <text x=\"24\" y=\"" + str(panelY + panelH + 30) + "\" class=\"ft\">" + esc(footer) + "</text>\n")
+    sb.append("  <text x=\"24\" y=\"" + str(panelY + panelH + 28) + "\" class=\"ft\">" + esc(footer) + "</text>\n")
     sb.append("</svg>\n")
     file.writeAll(outPath, sb.str())
 }
@@ -281,7 +363,7 @@ func main() {
         "  override func viewDidLoad() {",
         "    super.viewDidLoad()",
         "    taps = UserDefaults.standard",
-        "      .integer(forKey: \"taps\")",
+        "      .integer(forKey = \"taps\")",
         "    lbl.text = \"Taps: \\(taps)\"",
         "  }",
         "}"
@@ -309,5 +391,5 @@ func main() {
         assetsDir + "/ios_swift_preview_light.svg"
     )
 
-    print("Rendered 6 borderless high-legibility Light/Dark SVGs to " + assetsDir)
+    print("Rendered 6 syntax-highlighted borderless Light/Dark SVGs to " + assetsDir)
 }
