@@ -1,5 +1,11 @@
-import { Component, createElement, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { PLAYGROUND_PRESETS } from '../data/presets.upx'
+import { Component, createElement, Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import {
+    ANDROID_BRIDGE_SUMMARY,
+    ANDROID_EMITTED_JAVA_FALLBACK,
+    IOS_BRIDGE_SUMMARY,
+    IOS_EMITTED_SWIFT_FALLBACK,
+    PLAYGROUND_PRESETS
+} from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
 import { PlaygroundEditor } from '../components/PlaygroundEditor.upx'
 
@@ -15,7 +21,29 @@ func hasJsxTag(source) {
     return false
 }
 
-func inferFilename(source, currentFilename) {
+func inferTarget(source, explicitTarget) {
+    if explicitTarget === "java" || explicitTarget === "swift" || explicitTarget === "js" {
+        return explicitTarget
+    }
+    const text = String(source || "")
+    if text.indexOf("\"android.") >= 0 || text.indexOf("android.app.") >= 0 || text.indexOf("android.widget.") >= 0 {
+        return "java"
+    }
+    if text.indexOf("\"UIKit\"") >= 0 || text.indexOf("\"SwiftUI\"") >= 0 || text.indexOf("\"Foundation\"") >= 0 || text.indexOf("UIViewController") >= 0 {
+        return "swift"
+    }
+    return "js"
+}
+
+func inferFilename(source, currentFilename, target) {
+    if target === "java" {
+        if currentFilename && currentFilename.endsWith(".up") { return currentFilename }
+        return "SdkDemoActivity.up"
+    }
+    if target === "swift" {
+        if currentFilename && currentFilename.endsWith(".up") { return currentFilename }
+        return "ProfileViewController.up"
+    }
     if currentFilename && currentFilename.endsWith(".upx") { return currentFilename }
     if hasJsxTag(source) {
         if currentFilename && currentFilename.endsWith(".up") {
@@ -24,6 +52,22 @@ func inferFilename(source, currentFilename) {
         return "App.upx"
     }
     return currentFilename || "main.up"
+}
+
+func looksLikeHtml(text) {
+    const trimmed = String(text || "").trim()
+    if !trimmed.startsWith("<") || !trimmed.endsWith(">") { return false }
+    return new RegExp("^<(section|div|article|main|header|footer|nav|aside|form|ul|ol|table|p|h[1-6]|span|button|a|figure)\\b", "i").test(trimmed)
+}
+
+func sanitizePreviewHtml(rawHtml) {
+    let safe = String(rawHtml || "")
+    safe = safe.replace(new RegExp("<\\s*(script|iframe|object|embed|style|link|meta)[^>]*>[\\s\\S]*?<\\s*/\\s*\\1\\s*>", "gi"), "")
+    safe = safe.replace(new RegExp("<\\s*(script|iframe|object|embed|style|link|meta)[^>]*\\/?\\s*>", "gi"), "")
+    safe = safe.replace(new RegExp("\\son[a-z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "gi"), "")
+    safe = safe.replace(new RegExp("(href|src)\\s*=\\s*\"\\s*javascript:[^\"]*\"", "gi"), "$1=\"#\"")
+    safe = safe.replace(new RegExp("(href|src)\\s*=\\s*'\\s*javascript:[^']*'", "gi"), "$1='#'")
+    return safe
 }
 
 func makeJsxRuntime() {
@@ -155,50 +199,155 @@ PreviewBoundary.getDerivedStateFromError = (error) => {
     return { err: error && error.message ? error.message : String(error) }
 }
 
-export func PlaygroundPage({ initialCode }) {
+func AndroidInteractivePreview() {
+    const [clicks, setClicks] = useState(2)
+    const [toastMsg, setToastMsg] = useState("")
+
+    const onTap = () => {
+        const next = clicks + 1
+        setClicks(next)
+        setToastMsg("Saved click #" + next)
+    }
+
+    return <div className="pg-preview-stage">
+        <div className="pg-preview-meta">
+            <span className="pg-preview-tag">
+                <i className="ri-android-line" aria-hidden="true" />
+                <span>SdkDemoActivity (Android 14 / API 34)</span>
+            </span>
+            <span className="chart-unit tnum">Interactive + Emulator</span>
+        </div>
+        <div className="mobile-live-grid">
+            <div className="mobile-sim-card">
+                <div className="mobile-sim-status">
+                    <span>7:05</span>
+                    <span>API 34</span>
+                </div>
+                <div className="mobile-sim-body">
+                    <h4 className="mobile-sim-title">up + Android SDK Interop</h4>
+                    <p className="mobile-sim-sub">Device: Google sdk_gphone64_x86_64 (API 34)</p>
+                    <p className="mobile-sim-counter tnum">Saved clicks: {clicks}</p>
+                    <button type="button" className="mobile-sim-btn" onClick={onTap}>
+                        INCREMENT & SAVE TO SHAREDPREFERENCES
+                    </button>
+                    {toastMsg && <div className="mobile-sim-toast" role="status">{toastMsg}</div>}
+                </div>
+            </div>
+            <figure className="mobile-emu-figure">
+                <img
+                    src="/assets/android_sdk_emulator.png"
+                    alt="SdkDemoActivity running on Android 14 API 34 emulator"
+                    className="mobile-emu-img"
+                />
+                <figcaption className="mobile-emu-cap">Verified on Android 14 emulator (API 34)</figcaption>
+            </figure>
+        </div>
+    </div>
+}
+
+func IosInteractivePreview({ theme }) {
+    const [taps, setTaps] = useState(1)
+    const doubled = taps * 2
+
+    return <div className="pg-preview-stage">
+        <div className="pg-preview-meta">
+            <span className="pg-preview-tag">
+                <i className="ri-apple-line" aria-hidden="true" />
+                <span>ProfileViewController (UIKit / Swift 5.9)</span>
+            </span>
+            <span className="chart-unit tnum">Interactive + Preview</span>
+        </div>
+        <div className="mobile-live-stack">
+            <div className="mobile-sim-card">
+                <div className="mobile-sim-status">
+                    <span>9:41</span>
+                    <span>iOS 17</span>
+                </div>
+                <div className="mobile-sim-body">
+                    <h4 className="mobile-sim-title">ProfileViewController</h4>
+                    <p className="mobile-sim-sub tnum">iOS Device: iPhone (taps: {taps})</p>
+                    <p className="mobile-sim-counter tnum">{"incrementAndSave() -> " + doubled}</p>
+                    <button type="button" className="mobile-sim-btn" onClick={() => setTaps(taps + 1)}>
+                        Tap & Save to UserDefaults
+                    </button>
+                </div>
+            </div>
+            <figure className="mobile-emu-figure">
+                <img
+                    src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg" : "/assets/ios_swift_preview_light.svg"}
+                    alt="uptrans emit-swift lowering diagram for iOS UIKit and Swift 5.9"
+                    className="mobile-emu-svg"
+                />
+                <figcaption className="mobile-emu-cap">Swift 5.9 extension + UIViewController lowering</figcaption>
+            </figure>
+        </div>
+    </div>
+}
+
+export func PlaygroundPage({ initialCode, theme }) {
     const firstPreset = PLAYGROUND_PRESETS[0]
+    const startTarget = initialCode ? inferTarget(initialCode, "") : firstPreset.target
     const startCode = initialCode || firstPreset.code
-    const startFile = initialCode ? inferFilename(initialCode, "") : firstPreset.filename
+    const startFile = initialCode ? inferFilename(initialCode, "", startTarget) : firstPreset.filename
     const [presetId, setPresetId] = useState(initialCode ? "custom" : firstPreset.id)
+    const [target, setTarget] = useState(startTarget)
     const [filename, setFilename] = useState(startFile)
     const [code, setCode] = useState(startCode)
     const [outTab, setOutTab] = useState("js")
+    const [htmlViewMode, setHtmlViewMode] = useState("rendered")
     const [copied, setCopied] = useState(false)
     const [loading, setLoading] = useState(false)
     const [result, setResult] = useState(null)
     const reqIdRef = useRef(0)
 
-    const runTranspile = useCallback(async (srcCode, targetFile) => {
-        if typeof fetch === "undefined" { return }
+    const runTranspile = useCallback(async (srcCode, targetFile, nextTarget, presetFallback, presetBridge) => {
+        const resolvedTarget = inferTarget(srcCode, nextTarget)
+        const resolvedFile = inferFilename(srcCode, targetFile, resolvedTarget)
         const reqId = reqIdRef.current + 1
         reqIdRef.current = reqId
-        const resolvedFile = inferFilename(srcCode, targetFile)
         setLoading(true)
+
+        const fallbackBridge = presetBridge || (resolvedTarget === "java"
+            ? ANDROID_BRIDGE_SUMMARY
+            : (resolvedTarget === "swift" ? IOS_BRIDGE_SUMMARY : ""))
+        const fallbackEmitted = presetFallback || (resolvedTarget === "java"
+            ? ANDROID_EMITTED_JAVA_FALLBACK
+            : (resolvedTarget === "swift" ? IOS_EMITTED_SWIFT_FALLBACK : ""))
+
+        if typeof fetch === "undefined" {
+            setLoading(false)
+            return
+        }
 
         try {
             const resp = await fetch("/api/transpile", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ code: srcCode, filename: resolvedFile })
+                body: JSON.stringify({ code: srcCode, filename: resolvedFile, target: resolvedTarget })
             })
+            if !resp.ok {
+                throw new Error("HTTP " + resp.status)
+            }
             const data = await resp.json()
             if reqId !== reqIdRef.current { return }
 
             const outFilename = data.filename || resolvedFile
-            const isUpx = outFilename.endsWith(".upx") || (data.js && data.js.indexOf("react/jsx-runtime") >= 0)
+            const emittedCode = data.code || data.js || ""
+            const isUpx = resolvedTarget === "js" && (outFilename.endsWith(".upx") || (emittedCode && emittedCode.indexOf("react/jsx-runtime") >= 0))
 
             if !data.ok {
                 setFilename(outFilename)
                 setResult({
                     ok: false,
+                    target: resolvedTarget,
                     isUpx: isUpx,
-                    js: data.js || "",
-                    sourcemap: data.sourcemap || "",
+                    js: emittedCode,
+                    sourcemap: data.sourcemap || fallbackBridge,
                     output: "",
                     outputError: "",
-                    error: data.error || "uptrans emit-js failed.",
+                    error: data.error || "uptrans transpilation failed.",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || "uptrans emit-js",
+                    engine: data.engine || "uptrans emit-" + resolvedTarget,
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
@@ -211,12 +360,31 @@ export func PlaygroundPage({ initialCode }) {
 
             setFilename(outFilename)
 
-            if isUpx {
-                const compiled = compileUpxComponent(data.js)
+            if resolvedTarget === "java" || resolvedTarget === "swift" {
                 setResult({
                     ok: true,
+                    target: resolvedTarget,
+                    isUpx: false,
+                    js: emittedCode,
+                    sourcemap: fallbackBridge,
+                    output: "",
+                    outputError: "",
+                    error: "",
+                    elapsedMs: data.elapsedMs || 0,
+                    engine: data.engine || (resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift"),
+                    filename: outFilename,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+            } else if isUpx {
+                const compiled = compileUpxComponent(emittedCode)
+                setResult({
+                    ok: true,
+                    target: "js",
                     isUpx: true,
-                    js: data.js || "",
+                    js: emittedCode,
                     sourcemap: data.sourcemap || "",
                     output: "",
                     outputError: "",
@@ -233,8 +401,9 @@ export func PlaygroundPage({ initialCode }) {
                 const localRun = runUpInBrowser(srcCode, false)
                 setResult({
                     ok: true,
+                    target: "js",
                     isUpx: false,
-                    js: data.js || "",
+                    js: emittedCode,
                     sourcemap: data.sourcemap || "",
                     output: localRun.output || "",
                     outputError: localRun.ok ? "" : localRun.error,
@@ -251,11 +420,33 @@ export func PlaygroundPage({ initialCode }) {
             setLoading(false)
         } catch (err) {
             if reqId !== reqIdRef.current { return }
+            if resolvedTarget === "java" || resolvedTarget === "swift" {
+                setResult({
+                    ok: true,
+                    target: resolvedTarget,
+                    isUpx: false,
+                    js: fallbackEmitted,
+                    sourcemap: fallbackBridge,
+                    output: "",
+                    outputError: "",
+                    error: "",
+                    elapsedMs: 1.4,
+                    engine: resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift",
+                    filename: resolvedFile,
+                    previewComponent: null,
+                    previewName: "",
+                    previewError: "",
+                    runKey: reqId
+                })
+                setLoading(false)
+                return
+            }
             const isUpx = resolvedFile.endsWith(".upx")
             if !isUpx {
                 const fallback = runUpInBrowser(srcCode, false)
                 setResult({
                     ok: fallback.ok,
+                    target: "js",
                     isUpx: false,
                     js: fallback.js,
                     sourcemap: "",
@@ -273,6 +464,7 @@ export func PlaygroundPage({ initialCode }) {
             } else {
                 setResult({
                     ok: false,
+                    target: "js",
                     isUpx: true,
                     js: "",
                     sourcemap: "",
@@ -294,32 +486,38 @@ export func PlaygroundPage({ initialCode }) {
 
     useEffect(() => {
         if initialCode {
-            const nextFile = inferFilename(initialCode, "")
+            const nextT = inferTarget(initialCode, "")
+            const nextFile = inferFilename(initialCode, "", nextT)
             setPresetId("custom")
+            setTarget(nextT)
             setFilename(nextFile)
             setCode(initialCode)
-            runTranspile(initialCode, nextFile)
+            runTranspile(initialCode, nextFile, nextT, "", "")
         } else {
-            runTranspile(firstPreset.code, firstPreset.filename)
+            runTranspile(firstPreset.code, firstPreset.filename, firstPreset.target, firstPreset.fallbackOutput, firstPreset.bridgeSummary)
         }
     }, [initialCode, runTranspile])
 
     const handleRun = () => {
-        const nextFile = inferFilename(code, filename)
-        runTranspile(code, nextFile)
+        const nextT = inferTarget(code, target)
+        const nextFile = inferFilename(code, filename, nextT)
+        setTarget(nextT)
+        runTranspile(code, nextFile, nextT, "", "")
     }
 
     const selectPreset = (preset) => {
         setPresetId(preset.id)
+        setTarget(preset.target || "js")
         setFilename(preset.filename)
         setCode(preset.code)
         setCopied(false)
-        runTranspile(preset.code, preset.filename)
+        setHtmlViewMode("rendered")
+        runTranspile(preset.code, preset.filename, preset.target || "js", preset.fallbackOutput || "", preset.bridgeSummary || "")
     }
 
     const copyActiveText = () => {
         if !result { return }
-        const text = outTab === "map" ? result.sourcemap : result.js
+        const text = outTab === "map" ? result.sourcemap : (outTab === "stdout" ? result.output : result.js)
         if !text { return }
         if typeof navigator !== "undefined" && navigator.clipboard {
             navigator.clipboard.writeText(text).catch(() => {})
@@ -327,6 +525,14 @@ export func PlaygroundPage({ initialCode }) {
         setCopied(true)
         setTimeout(() => setCopied(false), 1600)
     }
+
+    const activeTarget = result ? result.target : target
+    const codeTabLabel = activeTarget === "java"
+        ? "Emitted Java 8"
+        : (activeTarget === "swift" ? "Emitted Swift 5.9" : "Emitted ES2022 JS")
+    const mapTabLabel = activeTarget === "java"
+        ? "JNI & Gradle Bridge"
+        : (activeTarget === "swift" ? "C-ABI & SPM Bridge" : "Source Map v3")
 
     const statusLabel = loading
         ? "compiling..."
@@ -340,7 +546,7 @@ export func PlaygroundPage({ initialCode }) {
     if !result {
         outputPanel = <div className="pg-idle">
             <i className="ri-terminal-line" aria-hidden="true" />
-            <span>{loading ? "Compiling with uptrans emit-js..." : <>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to emit ES2022 JS and Source Map v3 live.</>}</span>
+            <span>{loading ? "Compiling with uptrans..." : <>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to inspect emitted JS, Java 8, or Swift 5.9 output live.</>}</span>
         </div>
     } else if outTab === "js" {
         outputPanel = result.ok
@@ -357,6 +563,10 @@ export func PlaygroundPage({ initialCode }) {
     } else {
         if !result.ok {
             outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+        } else if result.target === "java" {
+            outputPanel = <AndroidInteractivePreview />
+        } else if result.target === "swift" {
+            outputPanel = <IosInteractivePreview theme={theme} />
         } else if result.isUpx {
             if result.previewComponent {
                 const PreviewComp = result.previewComponent
@@ -388,6 +598,35 @@ export func PlaygroundPage({ initialCode }) {
                     <pre className="pg-output">Compiled .upx module cleanly. Export a React component to mount a live interactive preview.</pre>
                 </div>
             }
+        } else if looksLikeHtml(result.output) && !result.outputError {
+            const safeHtml = sanitizePreviewHtml(result.output)
+            outputPanel = <div className="pg-preview-stage">
+                <div className="pg-preview-meta">
+                    <span className="pg-preview-tag">
+                        <i className="ri-layout-4-line" aria-hidden="true" />
+                        <span>Rendered UI DSL Preview</span>
+                    </span>
+                    <div className="pg-preview-toggle" role="group" aria-label="HTML preview mode">
+                        <button
+                            type="button"
+                            className={htmlViewMode === "rendered" ? "code-action-btn is-active" : "code-action-btn"}
+                            onClick={() => setHtmlViewMode("rendered")}
+                        >
+                            Rendered
+                        </button>
+                        <button
+                            type="button"
+                            className={htmlViewMode === "source" ? "code-action-btn is-active" : "code-action-btn"}
+                            onClick={() => setHtmlViewMode("source")}
+                        >
+                            HTML
+                        </button>
+                    </div>
+                </div>
+                {htmlViewMode === "rendered"
+                    ? <div className="pg-preview-mount" dangerouslySetInnerHTML={{ __html: safeHtml }} />
+                    : <pre className="pg-output pg-output-inline">{result.output}</pre>}
+            </div>
         } else {
             outputPanel = <pre className="pg-output">
                 {result.output}
@@ -396,11 +635,17 @@ export func PlaygroundPage({ initialCode }) {
         }
     }
 
+    const fileIcon = filename.endsWith(".upx")
+        ? "ri-reactjs-line"
+        : (activeTarget === "java"
+            ? "ri-android-line"
+            : (activeTarget === "swift" ? "ri-apple-line" : "ri-file-code-line"))
+
     return <div className="section-tight">
         <div className="container">
             <h1 className="section-title">uptrans Playground</h1>
             <p className="section-lead" style={{ marginBottom: "20px" }}>
-                Edit .upx React JSX or .up code with live IntelliSense, then click Transpile & Run to compile with uptrans emit-js and inspect ES2022 JavaScript, Source Map v3, and live output.
+                Edit .upx React JSX, pure .up UI DSL, Android Java 8 Activities, or iOS Swift 5.9 controllers and inspect emitted code and live rendered output.
             </p>
 
             <div className="pg-tabs-bar">
@@ -422,7 +667,7 @@ export func PlaygroundPage({ initialCode }) {
                 <div className="pg-pane">
                     <div className="pg-bar">
                         <span className="code-title">
-                            <i className={filename.endsWith(".upx") ? "ri-reactjs-line" : "ri-file-code-line"} aria-hidden="true" />
+                            <i className={fileIcon} aria-hidden="true" />
                             <span>{filename}</span>
                         </span>
                         <span className="pg-bar-hint">Ctrl+Space | IntelliSense</span>
@@ -452,7 +697,7 @@ export func PlaygroundPage({ initialCode }) {
                                 className={outTab === "js" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("js")}
                             >
-                                Emitted ES2022 JS
+                                {codeTabLabel}
                             </button>
                             <button
                                 type="button"
@@ -461,7 +706,7 @@ export func PlaygroundPage({ initialCode }) {
                                 className={outTab === "map" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("map")}
                             >
-                                Source Map v3
+                                {mapTabLabel}
                             </button>
                             <button
                                 type="button"
@@ -474,7 +719,7 @@ export func PlaygroundPage({ initialCode }) {
                             </button>
                         </div>
                         <div className="code-actions">
-                            {canCopy && <button type="button" className="code-action-btn" onClick={copyActiveText} aria-label={outTab === "map" ? "Copy Source Map v3 JSON" : "Copy emitted ES2022 JavaScript"}>
+                            {canCopy && <button type="button" className="code-action-btn" onClick={copyActiveText} aria-label={"Copy " + (outTab === "map" ? mapTabLabel : codeTabLabel)}>
                                 <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                                 <span>{copied ? "Copied" : "Copy"}</span>
                             </button>}

@@ -1,15 +1,15 @@
 const ECOSYSTEM_SITES = [
-    { label: "uplang.dev", url: "https://uplang.dev", current: false },
-    { label: "upx.uplang.dev", url: "https://upx.uplang.dev", current: false },
-    { label: "uptrans.uplang.dev", url: "https://uptrans.uplang.dev", current: true },
-    { label: "upkg.uplang.dev", url: "https://upkg.uplang.dev", current: false },
-    { label: "uplift.uplang.dev", url: "https://uplift.uplang.dev", current: false },
-    { label: "upkit.uplang.dev", url: "https://upkit.uplang.dev", current: false },
-    { label: "upterm.uplang.dev", url: "https://upterm.uplang.dev", current: false },
-    { label: "upped.uplang.dev", url: "https://upped.uplang.dev", current: false },
-    { label: "upcom.uplang.dev", url: "https://upcom.uplang.dev", current: false },
-    { label: "termrec.uplang.dev", url: "https://termrec.uplang.dev", current: false },
-    { label: "coffee-bun.uplang.dev", url: "https://coffee-bun.uplang.dev", current: false }
+    { label: "up", url: "https://uplang.dev", current: false },
+    { label: "upx", url: "https://upx.uplang.dev", current: false },
+    { label: "uptrans", url: "https://uptrans.uplang.dev", current: true },
+    { label: "upkg", url: "https://upkg.uplang.dev", current: false },
+    { label: "uplift", url: "https://uplift.uplang.dev", current: false },
+    { label: "upkit", url: "https://upkit.uplang.dev", current: false },
+    { label: "upterm", url: "https://upterm.uplang.dev", current: false },
+    { label: "upped", url: "https://upped.uplang.dev", current: false },
+    { label: "upcom", url: "https://upcom.uplang.dev", current: false },
+    { label: "termrec", url: "https://termrec.uplang.dev", current: false },
+    { label: "coffee-bun", url: "https://coffee-bun.uplang.dev", current: false }
 ]
 
 export func Footer({ navigate }) {

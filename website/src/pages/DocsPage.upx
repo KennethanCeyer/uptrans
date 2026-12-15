@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { DOC_CHAPTERS, findDocChapter } from '../data/docs.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
 
-export func DocsPage({ slug, navigate, openPlaygroundWith }) {
+export func DocsPage({ slug, navigate, openPlaygroundWith, theme }) {
     const [query, setQuery] = useState("")
     const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false)
     const chapter = findDocChapter(slug || "emit-js")
@@ -118,6 +118,23 @@ export func DocsPage({ slug, navigate, openPlaygroundWith }) {
                     runnable={!!sec.runnable}
                     onRun={openPlaygroundWith}
                 />}
+                {sec.preview && <figure className="docs-figure">
+                    <div className={sec.preview.phoneImage ? "docs-figure-split" : "docs-figure-frame"}>
+                        <img
+                            src={theme === "dark" ? sec.preview.dark : sec.preview.light}
+                            alt={sec.preview.alt}
+                            className="docs-figure-img"
+                            loading="lazy"
+                        />
+                        {sec.preview.phoneImage && <img
+                            src={sec.preview.phoneImage}
+                            alt={sec.preview.phoneAlt || sec.preview.alt}
+                            className="docs-figure-phone"
+                            loading="lazy"
+                        />}
+                    </div>
+                    {sec.preview.caption && <figcaption className="docs-figure-cap">{sec.preview.caption}</figcaption>}
+                </figure>}
                 {sec.table && <div style={{ overflowX: "auto" }}>
                     <table className="docs-table">
                         <thead>

@@ -178,13 +178,13 @@ export func App({ initialPath }) {
     } else if route === "/benchmarks" {
         page = <BenchmarksPage />
     } else if route === "/playground" {
-        page = <PlaygroundPage initialCode={pgCode} />
+        page = <PlaygroundPage initialCode={pgCode} theme={theme} />
     } else if route === "/reference" || route.startsWith("/reference/") {
         const slug = route === "/reference" ? "cli" : route.slice(11)
         page = <ReferencePage slug={slug} navigate={navigate} />
     } else if route === "/docs" || route.startsWith("/docs/") {
         const slug = route === "/docs" ? "emit-js" : route.slice(6)
-        page = <DocsPage slug={slug} navigate={navigate} openPlaygroundWith={openPlaygroundWith} />
+        page = <DocsPage slug={slug} navigate={navigate} openPlaygroundWith={openPlaygroundWith} theme={theme} />
     }
 
     return <div>

@@ -286,11 +286,17 @@ export default async function handler(req, res) {
     return;
   }
 
+  const rawTarget = body && typeof body.target === "string" ? body.target.trim().toLowerCase() : "js";
+  const target = rawTarget === "java" || rawTarget === "swift" ? rawTarget : "js";
   const spec = resolveFileSpec(body.filename, code);
   const runId = crypto.randomUUID();
   const inFile = `/tmp/uptrans-in-${runId}${spec.ext}`;
-  const outFile = `/tmp/uptrans-out-${runId}.js`;
+  const outExt = target === "java" ? ".java" : (target === "swift" ? ".swift" : ".js");
+  const outFile = `/tmp/uptrans-out-${runId}${outExt}`;
   const mapFile = `${outFile}.map`;
+  const engineName = target === "java"
+    ? "uptrans emit-java --android"
+    : (target === "swift" ? "uptrans emit-swift" : "uptrans emit-js");
   const pathMeta = {
     inFile,
     inBase: path.basename(inFile),
@@ -299,8 +305,8 @@ export default async function handler(req, res) {
     mapFile,
     mapBase: path.basename(mapFile),
     safeFilename: spec.filename,
-    safeJsName: `${spec.stem}.js`,
-    safeMapName: `${spec.stem}.js.map`,
+    safeJsName: `${spec.stem}${outExt}`,
+    safeMapName: `${spec.stem}${outExt}.map`,
   };
 
   let uptransBin;
@@ -309,11 +315,13 @@ export default async function handler(req, res) {
   } catch (err) {
     sendJson(res, 500, {
       ok: false,
+      target,
       js: "",
+      code: "",
       sourcemap: "",
       error: err && err.message ? err.message : "Failed to initialize uptrans binary.",
       elapsedMs: 0,
-      engine: "uptrans emit-js",
+      engine: engineName,
       filename: spec.filename,
     });
     return;
@@ -322,9 +330,15 @@ export default async function handler(req, res) {
   const startNs = process.hrtime.bigint();
   try {
     fs.writeFileSync(inFile, code, { encoding: "utf8", mode: 0o600 });
+    const cliArgs = target === "java"
+      ? ["emit-java", inFile, "--package", "dev.uplang.sdkdemo", "--android", "-o", outFile]
+      : (target === "swift"
+        ? ["emit-swift", inFile, "-o", outFile]
+        : ["emit-js", inFile, "-o", outFile, "--sourcemap", "--no-check"]);
+
     await execFileAsync(
       uptransBin,
-      ["emit-js", inFile, "-o", outFile, "--sourcemap", "--no-check"],
+      cliArgs,
       {
         timeout: EXEC_TIMEOUT_MS,
         maxBuffer: EXEC_MAX_BUFFER,
@@ -332,20 +346,23 @@ export default async function handler(req, res) {
       }
     );
 
-    const rawJs = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8") : "";
-    const rawMap = fs.existsSync(mapFile) ? fs.readFileSync(mapFile, "utf8") : "";
+    const rawOut = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8") : "";
+    const rawMap = target === "js" && fs.existsSync(mapFile) ? fs.readFileSync(mapFile, "utf8") : "";
     const elapsedMs = Math.max(
       0.01,
       Math.round((Number(process.hrtime.bigint() - startNs) / 1e6) * 100) / 100
     );
+    const cleanedOut = sanitizeOutput(rawOut, pathMeta).trimEnd();
 
     sendJson(res, 200, {
       ok: true,
-      js: sanitizeOutput(rawJs, pathMeta).trimEnd(),
+      target,
+      js: cleanedOut,
+      code: cleanedOut,
       sourcemap: sanitizeSourceMap(rawMap, pathMeta),
       error: "",
       elapsedMs,
-      engine: "uptrans emit-js",
+      engine: engineName,
       filename: spec.filename,
     });
   } catch (err) {
@@ -358,15 +375,17 @@ export default async function handler(req, res) {
     const timedOut = Boolean(err && err.killed && err.signal === "SIGTERM");
     const rawMsg = timedOut
       ? `Transpilation timed out after ${EXEC_TIMEOUT_MS} ms.`
-      : stderr || stdout || (err && err.message) || "uptrans emit-js failed.";
+      : stderr || stdout || (err && err.message) || `${engineName} failed.`;
 
     sendJson(res, 200, {
       ok: false,
+      target,
       js: "",
+      code: "",
       sourcemap: "",
       error: sanitizeOutput(rawMsg, pathMeta),
       elapsedMs,
-      engine: "uptrans emit-js",
+      engine: engineName,
       filename: spec.filename,
     });
   } finally {

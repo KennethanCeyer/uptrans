@@ -292,7 +292,96 @@ uptrans emit-java examples/android_sdk/SdkDemoActivity.up \\
 
 # Generate native JNI bridge, LLVM 18 _jni.ll thunks, SDK adapter & Gradle module
 uptrans android bridge examples/native_bridge/calc_engine.up \\
-  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc`
+  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc`,
+                preview: {
+                    light: "/assets/android_java_preview_light.svg",
+                    dark: "/assets/android_java_preview_dark.svg",
+                    alt: "uptrans emit-java lowering .up Activity to Android Java 8 SDK code",
+                    phoneImage: "/assets/android_sdk_emulator.png",
+                    phoneAlt: "SdkDemoActivity running on Android 14 API 34 emulator",
+                    caption: "Left: SdkDemoActivity.up lowered to Android Java 8 SDK. Right: Real Android 14 (API 34) emulator execution."
+                }
+            },
+            {
+                id: "android-source",
+                heading: "Authoring an Android Activity in .up",
+                body: "Import Android SDK classes directly with quoted package paths. uptrans maps class inheritance, super.onCreate, template strings, SharedPreferences persistence, and Java 8 click lambdas cleanly.",
+                codeTitle: "examples/android_sdk/SdkDemoActivity.up",
+                codeLang: "up",
+                runnable: true,
+                code: `import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import Build from "android.os.Build"
+import Bundle from "android.os.Bundle"
+import Button from "android.widget.Button"
+import LinearLayout from "android.widget.LinearLayout"
+import TextView from "android.widget.TextView"
+import Toast from "android.widget.Toast"
+
+class SdkDemoActivity : Activity {
+    clicks: int = 0
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        prefs = this.getSharedPreferences("up_sdk_demo", Context.MODE_PRIVATE)
+        this.clicks = prefs.getInt("clicks", 0)
+
+        root = LinearLayout(this)
+        root.setOrientation(LinearLayout.VERTICAL)
+
+        counter = TextView(this)
+        counter.setText(\`Saved clicks: \${this.clicks}\`)
+        root.addView(counter)
+
+        btn = Button(this)
+        btn.setText("Increment & Save to SharedPreferences")
+        btn.setOnClickListener((v) => {
+            this.clicks += 1
+            prefs.edit().putInt("clicks", this.clicks).apply()
+            counter.setText(\`Saved clicks: \${this.clicks}\`)
+            Toast.makeText(this, \`Saved click #\${this.clicks}\`, Toast.LENGTH_SHORT).show()
+        })
+        root.addView(btn)
+        this.setContentView(root)
+    }
+}`
+            },
+            {
+                id: "android-emitted",
+                heading: "Emitted Java 8 Output",
+                body: "The generated Java file compiles directly with javac against android.jar with zero runtime wrapper jars required.",
+                codeTitle: "build/SdkDemoActivity.java",
+                codeLang: "java",
+                code: `package dev.uplang.sdkdemo;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class SdkDemoActivity extends Activity {
+    public int clicks = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        SharedPreferences prefs = this.getSharedPreferences("up_sdk_demo", Context.MODE_PRIVATE);
+        this.clicks = prefs.getInt("clicks", 0);
+        // ... LinearLayout, TextView, Button + Java 8 lambda listener
+        btn.setOnClickListener((v) -> {
+            this.clicks += 1;
+            prefs.edit().putInt("clicks", this.clicks).apply();
+            counter.setText(("Saved clicks: " + (this.clicks)));
+            Toast.makeText(this, ("Saved click #" + (this.clicks)), Toast.LENGTH_SHORT).show();
+        });
+        this.setContentView(root);
+    }
+}`
             }
         ]
     },
@@ -312,7 +401,77 @@ uptrans android bridge examples/native_bridge/calc_engine.up \\
 uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift
 
 # Generate C-ABI bridge, LLVM 18 _ios.ll thunks & Swift Package Manager layout
-uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc`
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc`,
+                preview: {
+                    light: "/assets/ios_swift_preview_light.svg",
+                    dark: "/assets/ios_swift_preview_dark.svg",
+                    alt: "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
+                    caption: "ProfileViewController.up lowered directly to Swift 5.9+ extensions, UIKit overrides, and UserDefaults calls."
+                }
+            },
+            {
+                id: "ios-source",
+                heading: "Authoring a UIKit ViewController in .up",
+                body: "Extension methods lower to Swift public extension blocks, string interpolation maps to \\(...), and named arguments preserve Swift call-site labels such as forKey:.",
+                codeTitle: "examples/ios_sdk/ProfileViewController.up",
+                codeLang: "up",
+                runnable: true,
+                code: `import Foundation from "Foundation"
+import UIKit from "UIKit"
+
+func int.doubled() -> int => it * 2
+
+class ProfileViewController : UIViewController {
+    tapCount: int = 0
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
+        label = UILabel()
+        label.text = \`iOS Device: \${UIDevice.current.model} (taps: \${this.tapCount})\`
+        this.view.addSubview(label)
+    }
+
+    func incrementAndSave() -> int {
+        this.tapCount += 1
+        UserDefaults.standard.set(this.tapCount, forKey = "up_taps")
+        return this.tapCount.doubled()
+    }
+}`
+            },
+            {
+                id: "ios-emitted",
+                heading: "Emitted Swift 5.9 Output",
+                body: "Drop the emitted Swift file directly into an Xcode target or link native LLVM 18 Mach-O arm64 static libraries via Swift Package Manager.",
+                codeTitle: "build/ProfileViewController.swift",
+                codeLang: "swift",
+                code: `import Foundation
+import UIKit
+
+public extension Int {
+    public func doubled() -> Int {
+        let it = self
+        return (it * 2)
+    }
+}
+
+public class ProfileViewController: UIViewController {
+    public var tapCount: Int = 0
+
+    override public func viewDidLoad() {
+        super.viewDidLoad()
+        self.tapCount = UserDefaults.standard.integer(forKey: "up_taps")
+        var label = UILabel()
+        label.text = "iOS Device: \\(UIDevice.current.model) (taps: \\(self.tapCount))"
+        self.view.addSubview(label)
+    }
+
+    public func incrementAndSave() -> Int {
+        self.tapCount += 1
+        UserDefaults.standard.set(self.tapCount, forKey: "up_taps")
+        return self.tapCount.doubled()
+    }
+}`
             }
         ]
     }

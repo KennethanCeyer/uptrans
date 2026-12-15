@@ -4,7 +4,24 @@ import { BundlerBenchmarkChart } from '../components/BundlerBenchmarkChart.upx'
 import { Accordion } from '../components/Accordion.upx'
 import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 import { UPTRANS_HOME_CAST } from '../data/casts.upx'
+import { PLAYGROUND_PRESETS } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
+
+func looksLikeHtml(text) {
+    const trimmed = String(text || "").trim()
+    if !trimmed.startsWith("<") || !trimmed.endsWith(">") { return false }
+    return new RegExp("^<(section|div|article|main|header|footer|nav|aside|form|ul|ol|table|p|h[1-6]|span|button|a|figure)\\b", "i").test(trimmed)
+}
+
+func sanitizePreviewHtml(rawHtml) {
+    let safe = String(rawHtml || "")
+    safe = safe.replace(new RegExp("<\\s*(script|iframe|object|embed|style|link|meta)[^>]*>[\\s\\S]*?<\\s*/\\s*\\1\\s*>", "gi"), "")
+    safe = safe.replace(new RegExp("<\\s*(script|iframe|object|embed|style|link|meta)[^>]*\\/?\\s*>", "gi"), "")
+    safe = safe.replace(new RegExp("\\son[a-z]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+)", "gi"), "")
+    safe = safe.replace(new RegExp("(href|src)\\s*=\\s*\"\\s*javascript:[^\"]*\"", "gi"), "$1=\"#\"")
+    safe = safe.replace(new RegExp("(href|src)\\s*=\\s*'\\s*javascript:[^']*'", "gi"), "$1='#'")
+    return safe
+}
 
 const HERO_TABS = [
     {
@@ -137,6 +154,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
     const [heroTabId, setHeroTabId] = useState(HERO_TABS[0].id)
     const [heroOutMode, setHeroOutMode] = useState("js")
     const [heroResult, setHeroResult] = useState(null)
+    const [mobileTargetTab, setMobileTargetTab] = useState("android")
     const [animReady, setAnimReady] = useState(false)
     const [replayTick, setReplayTick] = useState(0)
 
@@ -254,9 +272,11 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                                 <button type="button" className="code-action-btn" onClick={() => setHeroOutMode("js")} style={{ fontWeight: heroOutMode === "js" ? 700 : 400 }}>JS</button>
                                 <button type="button" className="code-action-btn" onClick={() => setHeroOutMode("stdout")} style={{ fontWeight: heroOutMode === "stdout" ? 700 : 400 }}>Output</button>
                             </div>
-                            <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                                {heroOutMode === "js" ? heroResult.js : (heroResult.output || heroResult.error)}
-                            </pre>
+                            {heroOutMode === "js"
+                                ? <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{heroResult.js}</pre>
+                                : (heroResult.ok && looksLikeHtml(heroResult.output)
+                                    ? <div className="pg-preview-mount hero-preview-mount" dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(heroResult.output) }} />
+                                    : <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{heroResult.output || heroResult.error}</pre>)}
                         </div>}
                     </div>
                 </div>
@@ -351,6 +371,128 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                     />
                     <p className="cast-player-caption">Powered by termrec (.cast)</p>
                 </div>
+            </div>
+        </section>
+
+        <section className="section section-muted">
+            <div className="container">
+                <p className="section-eyebrow">Mobile & Cross-Platform Output</p>
+                <h2 className="section-title">Android Java 8, iOS Swift 5.9, and native bridges.</h2>
+                <p className="section-lead">
+                    Lower the same .up codebase into Android SDK Activities, iOS UIKit controllers, and LLVM 18 JNI / Mach-O C-ABI libraries.
+                </p>
+
+                <div className="tab-strip" role="tablist" aria-label="Target output showcase" style={{ marginTop: "20px", marginBottom: "20px" }}>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobileTargetTab === "android"}
+                        className={mobileTargetTab === "android" ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => setMobileTargetTab("android")}
+                    >
+                        Android (Java 8 & JNI)
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobileTargetTab === "ios"}
+                        className={mobileTargetTab === "ios" ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => setMobileTargetTab("ios")}
+                    >
+                        iOS (Swift 5.9 & Mach-O)
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobileTargetTab === "arch"}
+                        className={mobileTargetTab === "arch" ? "tab-btn is-active" : "tab-btn"}
+                        onClick={() => setMobileTargetTab("arch")}
+                    >
+                        Unified Architecture
+                    </button>
+                </div>
+
+                {mobileTargetTab === "android" && <div className="target-showcase-panel">
+                    <div className="target-showcase-split">
+                        <div className="target-showcase-diagram">
+                            <img
+                                src={theme === "dark" ? "/assets/android_java_preview_dark.svg" : "/assets/android_java_preview_light.svg"}
+                                alt="uptrans emit-java lowering .up Activity to Java 8 Android SDK"
+                                className="target-showcase-svg"
+                                loading="lazy"
+                            />
+                        </div>
+                        <figure className="target-showcase-phone-card">
+                            <img
+                                src="/assets/android_sdk_emulator.png"
+                                alt="SdkDemoActivity running on Android 14 API 34 emulator"
+                                className="target-showcase-phone-img"
+                                loading="lazy"
+                            />
+                            <figcaption className="target-showcase-cap">Android 14 (API 34) emulator</figcaption>
+                        </figure>
+                    </div>
+                    <div className="btn-row" style={{ marginTop: "20px" }}>
+                        <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => openPlaygroundWith(PLAYGROUND_PRESETS[2].code)}
+                        >
+                            <i className="ri-android-line" aria-hidden="true" />
+                            <span>Try Android in Playground</span>
+                        </button>
+                        <a href="/docs/android-interop" className="btn-secondary" onClick={(e) => go(e, "/docs/android-interop")}>
+                            <span>Android Interop Guide</span>
+                            <i className="ri-arrow-right-line" aria-hidden="true" />
+                        </a>
+                    </div>
+                </div>}
+
+                {mobileTargetTab === "ios" && <div className="target-showcase-panel">
+                    <div className="target-showcase-diagram">
+                        <img
+                            src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg" : "/assets/ios_swift_preview_light.svg"}
+                            alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
+                            className="target-showcase-svg"
+                            loading="lazy"
+                        />
+                    </div>
+                    <div className="btn-row" style={{ marginTop: "20px" }}>
+                        <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => openPlaygroundWith(PLAYGROUND_PRESETS[3].code)}
+                        >
+                            <i className="ri-apple-line" aria-hidden="true" />
+                            <span>Try iOS in Playground</span>
+                        </button>
+                        <a href="/docs/ios-interop" className="btn-secondary" onClick={(e) => go(e, "/docs/ios-interop")}>
+                            <span>iOS Interop Guide</span>
+                            <i className="ri-arrow-right-line" aria-hidden="true" />
+                        </a>
+                    </div>
+                </div>}
+
+                {mobileTargetTab === "arch" && <div className="target-showcase-panel">
+                    <div className="target-showcase-diagram">
+                        <img
+                            src={theme === "dark" ? "/assets/ecosystem_arch_dark.svg" : "/assets/ecosystem_arch_light.svg"}
+                            alt="uptrans multi-target architecture across Web, Android, and iOS"
+                            className="target-showcase-svg"
+                            loading="lazy"
+                        />
+                    </div>
+                    <div className="btn-row" style={{ marginTop: "20px" }}>
+                        <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>
+                            <i className="ri-play-line" aria-hidden="true" />
+                            <span>Open Playground</span>
+                        </a>
+                        <a href="/docs/emit-js" className="btn-secondary" onClick={(e) => go(e, "/docs/emit-js")}>
+                            <span>Compiler Docs</span>
+                            <i className="ri-arrow-right-line" aria-hidden="true" />
+                        </a>
+                    </div>
+                </div>}
             </div>
         </section>
 
