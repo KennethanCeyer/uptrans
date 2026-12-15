@@ -6,7 +6,7 @@
 <h1 align="center">uptrans</h1>
 
 <p align="center">
-  An ES2022 transpiler, <code>.upx</code> JSX compiler, and zero-dependency web bundler for <code>up</code>.
+  Isomorphic Web (ES2022/JSX), Android (Java SDK &amp; Native JNI), and iOS (Swift &amp; Mach-O C-ABI) transpiler and ecosystem bridge for <code>up</code>.
 </p>
 
 <p align="center">
@@ -16,88 +16,109 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/demo_dark.svg#gh-dark-mode-only" width="680" alt="uptrans transpiler and web bundler demo" />
-  <img src="./docs/assets/demo_light.svg#gh-light-mode-only" width="680" alt="uptrans transpiler and web bundler demo" />
+  <img src="./docs/assets/ecosystem_arch_dark.svg#gh-dark-mode-only" width="880" alt="uptrans multi-target ecosystem architecture" />
+  <img src="./docs/assets/ecosystem_arch_light.svg#gh-light-mode-only" width="880" alt="uptrans multi-target ecosystem architecture" />
 </p>
 
-<p align="center">
-  <sub>Transpiling a <code>.up</code> file to ES2022 with Source Map v3, bundling into a minified web output, and running it on Node.js. Recorded with <a href="https://github.com/KennethanCeyer/termrec">termrec</a>.</sub>
-</p>
+`uptrans` connects [up](https://github.com/KennethanCeyer/up) codebases directly to existing **Web**, **Android**, and **iOS** ecosystems without rewriting application logic or abandoning platform SDKs:
 
-`uptrans` compiles [up](https://github.com/KennethanCeyer/up) and `.upx` JSX modules into standard ES2022 JavaScript with VLQ Source Map v3, checks imports against `.up.d.type` and `.d.ts` declarations, and bundles browser applications with `node_modules`, CSS, fonts, and SVG assets without requiring `esbuild`, Webpack, or Rollup.
+- **Web (`emit-js`, `web bundle`)**: Compiles `.up` and `.upx` JSX into ES2022 JavaScript with VLQ Source Map v3, `.d.ts` / `.up.d.type` type-checking, and zero-dependency browser bundling.
+- **Android (`emit-java`, `android bridge`)**: Transpiles `.up` classes and Android `Activity` subclasses into Java 8+ calling `android.*` / `androidx.*` SDKs directly, and generates `public static native` JNI bridges, pure LLVM 18 IR JNI thunks (`_jni.ll`), Android SDK adapters (`SharedPreferences`, `Toast`, `Intent`, `ClipboardManager`, `Build`, `Log`), Gradle `build.gradle.kts` modules, and Kotlin/Jetpack Compose wrappers.
+- **iOS (`emit-swift`, `ios bridge`)**: Transpiles `.up` into Swift 5.9+ with `UIKit`/`SwiftUI`/`Foundation` imports and native `extension` lowering, and generates `UpBridge.h`, `module.modulemap`, pure LLVM 18 IR Mach-O C-ABI thunks (`_ios.ll`), `ObservableObject` Swift bridges, and Swift Package Manager (`Package.swift`) layouts.
 
-For running `.up` scripts directly on a native JIT and Bytecode VM, see [upx](https://github.com/KennethanCeyer/upx).
+For running `.up` scripts directly on a native x86-64 JIT and Bytecode VM, see [upx](https://github.com/KennethanCeyer/upx).
+
+## Target & Ecosystem Matrix
+
+| Target | CLI Command | Primary Outputs | Native Binary Link | Ecosystem Integration | Guide |
+| --- | --- | --- | --- | --- | --- |
+| **Web / Node.js** | `uptrans emit-js`, `uptrans web bundle` | `.js`, `.js.map`, `.css`, HTML bundle | n/a (ES2022 / React 19 JSX) | `node_modules`, TypeScript `.d.ts`, React, Vite/Webpack replacement | [Quick Start](#quick-start) |
+| **Android (Java SDK)** | `uptrans emit-java --android` | `.java` (Java 8+, Android API 24+) | `javac` + `d8 --release` + `aapt2` | Direct `android.app.Activity`, `SharedPreferences`, `Toast`, `Intent`, `View`, lambdas | [Android Interop Guide](./docs/android_interop.md) |
+| **Android (Native JNI)** | `uptrans android bridge --gradle` | `*Bridge.java`, `*Sdk.java`, `*_jni.ll`, `build.gradle.kts`, `*Client.kt` | `UP_EXTRA_IR=*_jni.ll up build --shared --target aarch64-linux-android` | `public static native` JNI symbols in `lib*.so`, Android Studio AAR, Kotlin, Jetpack Compose | [Android Interop Guide](./docs/android_interop.md) |
+| **iOS (Swift SDK)** | `uptrans emit-swift` | `.swift` (Swift 5.9+, iOS 15+) | Xcode / `swiftc` | Direct `UIKit`, `SwiftUI`, `Foundation`, `UserDefaults`, `UIDevice`, Swift `extension`s | [iOS Interop Guide](./docs/ios_interop.md) |
+| **iOS (Mach-O C-ABI)** | `uptrans ios bridge --spm` | `UpBridge.h`, `module.modulemap`, `*Bridge.swift`, `*_ios.ll`, `Package.swift` | `UP_EXTRA_IR=*_ios.ll up build --target aarch64-apple-ios` | Zero-leak Mach-O `arm64`/`x86_64` `.a` & `.xcframework`, SwiftUI, UIKit, SPM | [iOS Interop Guide](./docs/ios_interop.md) |
 
 ## Quick Start
 
-Build `uptrans` from source inside the `up` repository workspace:
+Build `uptrans` from source inside the `up` workspace:
 
 ```bash
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
   up build -O3 -o ~/.local/bin/uptrans src/main.up
 ```
 
-Transpile modules to JavaScript, bundle a browser app, or run static type checks:
+Common workflows across Web, Android, and iOS:
 
 ```bash
+# 1. Web: transpile and bundle a .upx app
 uptrans emit-js src/app.up -o dist/app.js --sourcemap
-uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public
-uptrans check src/
+uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html
+
+# 2. Android: transpile an Android SDK Activity to Java 8
+uptrans emit-java examples/android_sdk/SdkDemoActivity.up \
+  --package dev.uplang.sdkdemo --android -o build/SdkDemoActivity.java
+
+# 3. Android: generate native JNI bridge + LLVM JNI thunks + Android SDK adapter + Gradle module
+uptrans android bridge examples/native_bridge/calc_engine.up \
+  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc
+
+# 4. iOS: transpile a UIKit controller to Swift 5.9 and generate a native SPM Mach-O bridge
+uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc
 ```
 
-## Capabilities and Examples
+## Android SDK & Native JNI Preview
 
-<details>
-<summary>Transpiling <code>.up</code> to ES2022 JavaScript with Source Map v3</summary>
+<p align="center">
+  <img src="./docs/assets/android_java_preview_dark.svg#gh-dark-mode-only" width="880" alt="uptrans emit-java Android SDK preview" />
+  <img src="./docs/assets/android_java_preview_light.svg#gh-light-mode-only" width="880" alt="uptrans emit-java Android SDK preview" />
+</p>
 
-`uptrans emit-js` preserves receiver methods, `upquery` pipelines, `match` statements, and structured `up`/`down` concurrency (lowered to `Promise` / `Promise.all`) while generating VLQ Source Map v3 mappings:
-
-```up
-func int.cube() -> int => it * it * it
-
-func main() {
-    print((4).cube())
-}
-```
+Every exported primitive/string function in a `.up` module also compiles into a real `public static native` JNI symbol in `lib*.so` (zero C files, zero leaks via `@up_scope_enter`/`@up_scope_exit`):
 
 ```bash
-uptrans emit-js main.up -o main.mjs --no-sourcemap
-node main.mjs
+uptrans android bridge examples/native_bridge/calc_engine.up \
+  --package dev.uplang.calc --lib calcengine --gradle -o /tmp/android-calc
+
+UP_EXTRA_IR=/tmp/android-calc/CalcEngine_jni.ll \
+  up build --shared -O2 --target aarch64-linux-android \
+  -o /tmp/android-calc/src/main/jniLibs/arm64-v8a/libcalcengine.so \
+  examples/native_bridge/calc_engine.up
 ```
 
-</details>
+Verified exported symbols (`nm -D libcalcengine.so`):
 
-<details>
-<summary>Building escaped HTML with the pure <code>.up</code> Receiver UI DSL</summary>
-
-Build HTML trees without JSX syntax using receiver chaining:
-
-```up
-import uiRoot from ui_dsl
-
-func renderCard(title: str) -> str {
-    card = uiRoot("section", "card").attr("id", "hero")
-    hdr = card.div("card-header")
-    hdr.span("title", title)
-    hdr.button("btn-primary", "Run").attr("type", "button")
-    return card.renderHtml()
-}
+```text
+T Java_dev_uplang_calc_CalcEngineBridge_computeTax
+T Java_dev_uplang_calc_CalcEngineBridge_formatReceipt
+T Java_dev_uplang_calc_CalcEngineBridge_isDiscountEligible
 ```
 
-</details>
+See the full [Android Ecosystem Interop Guide](./docs/android_interop.md) for SDK API tables, Gradle/AAR integration, Kotlin/Jetpack Compose examples, and JNI type mappings.
 
-<details>
-<summary>Bundling <code>.upx</code> JSX, <code>node_modules</code>, CSS, and static assets</summary>
+## iOS Swift & Mach-O C-ABI Preview
 
-`uptrans web bundle` resolves package `exports` maps and CommonJS modules from `node_modules`, lowers `.upx` JSX into React 19 `jsx-runtime` calls, processes CSS and SVG data URIs, and emits a single production bundle with source maps and optional minification (`--minify`) or gzip compression (`--compress`).
+<p align="center">
+  <img src="./docs/assets/ios_swift_preview_dark.svg#gh-dark-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
+  <img src="./docs/assets/ios_swift_preview_light.svg#gh-light-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
+</p>
 
 ```bash
-uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o /tmp/ios-calc
+
+UP_EXTRA_IR=/tmp/ios-calc/CalcEngine_ios.ll \
+  up build -O2 --target aarch64-apple-ios \
+  -o /tmp/ios-calc/libcalcengine_arm64.a examples/native_bridge/calc_engine.up
 ```
 
-</details>
+See the full [iOS Ecosystem Interop Guide](./docs/ios_interop.md) for Mach-O cross-compilation from Linux and macOS, SwiftUI/UIKit hosting, SPM integration, and XCFramework packaging.
 
-## Benchmarks
+## Web Bundler Demo & Benchmarks
+
+<p align="center">
+  <img src="./docs/assets/demo_dark.svg#gh-dark-mode-only" width="680" alt="uptrans transpiler and web bundler demo" />
+  <img src="./docs/assets/demo_light.svg#gh-light-mode-only" width="680" alt="uptrans transpiler and web bundler demo" />
+</p>
 
 Cold bundle time across 50 interconnected modules with CSS, inline SVG assets, and Source Map v3 (median of 5 runs after warmup):
 
@@ -112,18 +133,17 @@ Cold bundle time across 50 interconnected modules with CSS, inline SVG assets, a
 | Webpack 5 | 864.50 | 50.6x slower |
 | Vite 6 | 1145.54 | 67.0x slower |
 
-<details>
-<summary>Reproduce bundler benchmarks locally</summary>
+## Documentation & Contributor Onboarding
 
-```bash
-up run benchmarks/run.up && up run benchmarks/render_charts.up
-```
-
-</details>
+| Guide | Audience | What You Will Find |
+| --- | --- | --- |
+| [Android Ecosystem Interop](./docs/android_interop.md) | Android / Kotlin / Java developers | `emit-java`, `android bridge`, Android SDK mapping tables, native JNI thunks, Gradle AAR, Jetpack Compose |
+| [iOS Ecosystem Interop](./docs/ios_interop.md) | iOS / Swift / UIKit / SwiftUI developers | `emit-swift`, `ios bridge`, Mach-O cross-compilation, `UpBridge.h`, SPM, XCFramework |
+| [Contributing Guide](./docs/contributing.md) | New and returning contributors | Architecture map, shared AST walkthrough, adding emitters/SDK adapters, test & coverage commands, PR checklist |
 
 ## Testing
 
-Run the transpiler, JSX, `.d.ts` interop, LSP, and web bundler test suite:
+Run the full Web, JSX, `.d.ts`, LSP, Android Java/JNI, and iOS Swift/C-ABI test suite:
 
 ```bash
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \

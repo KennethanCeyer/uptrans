@@ -1,0 +1,21 @@
+# Shared business logic module compiled into native Android JNI (.so) and native iOS Mach-O (.a).
+# Every exported primitive/string function automatically receives:
+#   - Android: `public static native` in CalcEngineBridge.java + LLVM JNI thunks in CalcEngine_jni.ll
+#   - iOS:     `extern "C"` in UpBridge.h + LLVM C-ABI thunks in CalcEngine_ios.ll
+
+func computeTax(price: int, ratePct: int) -> int {
+    return (price * ratePct) / 100
+}
+
+func isDiscountEligible(total: int) -> bool {
+    return total >= 50000
+}
+
+func formatReceipt(item: str, total: int) -> str {
+    return `${item}: ${total} KRW`
+}
+
+func main() {
+    tax = computeTax(60000, 10)
+    print(formatReceipt("Keyboard", 60000 + tax), isDiscountEligible(60000 + tax))
+}

@@ -1,0 +1,1253 @@
+# uptrans: Isomorphic .up -> idiomatic Java 8+ / Android SDK transpiler.
+# Generates clean, readable Java code compatible with Android API 24+ (javac -source 8 -target 8 + d8)
+# and standard JVM 8-21, with first-class Android SDK imports, Activity/View overrides, and lambdas.
+
+import TokKind from token
+import NodeKind, Node from ast
+import UsTok from upx_tok
+import UsNode, usFlagStatic, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
+import UsParser from upx_parser
+
+class JavaEmitResult {
+    java: str
+    className: str
+    packageName: str
+    androidImports: list<str>
+    exportedFuncs: list<str>
+
+    func init(java: str, className: str, packageName: str, androidImports: list<str>, exportedFuncs: list<str>) {
+        this.java = java
+        this.className = className
+        this.packageName = packageName
+        this.androidImports = androidImports
+        this.exportedFuncs = exportedFuncs
+    }
+}
+
+func javaEscapeStr(s: str) -> str {
+    sb = StrBuf()
+    sb.append("\"")
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        if b == 34 { sb.append("\\\"") }
+        else if b == 92 { sb.append("\\\\") }
+        else if b == 10 { sb.append("\\n") }
+        else if b == 13 { sb.append("\\r") }
+        else if b == 9 { sb.append("\\t") }
+        else { sb.appendByte(byte(b)) }
+    }
+    sb.append("\"")
+    return sb.str()
+}
+
+func javaCapitalize(s: str) -> str {
+    if len(s) == 0 { return "UpModule" }
+    sb = StrBuf()
+    capNext = true
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        isAlnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !isAlnum {
+            capNext = true
+            continue
+        }
+        if capNext && b >= 97 && b <= 122 {
+            sb.appendByte(byte(b - 32))
+            capNext = false
+        } else {
+            sb.appendByte(byte(b))
+            capNext = false
+        }
+    }
+    out = sb.str()
+    if len(out) == 0 { return "UpModule" }
+    return out
+}
+
+func javaClassNameFromPath(path: str) -> str {
+    j = len(path) - 1
+    while j >= 0 && path.byteAt(j) != 47 && path.byteAt(j) != 92 { j -= 1 }
+    base = path.slice(j + 1, len(path))
+    dot = base.indexOf(".")
+    if dot > 0 { base = base.slice(0, dot) }
+    return javaCapitalize(base)
+}
+
+func javaIsUpperStart(s: str) -> bool {
+    if len(s) == 0 { return false }
+    b = s.byteAt(0)
+    return b >= 65 && b <= 90
+}
+
+func javaIsAndroidOverride(name: str) -> bool {
+    match name {
+        "onCreate", "onStart", "onResume", "onPause", "onStop", "onDestroy", "onRestart",
+        "onSaveInstanceState", "onRestoreInstanceState", "onActivityResult",
+        "onRequestPermissionsResult", "onCreateView", "onViewCreated", "onDestroyView",
+        "onReceive", "onStartCommand", "onBind", "onClick", "run",
+        "toString", "equals", "hashCode" => return true
+        _ => return false
+    }
+}
+
+func javaIsProtectedLifecycle(name: str) -> bool {
+    match name {
+        "onCreate", "onStart", "onResume", "onPause", "onStop", "onDestroy", "onRestart",
+        "onSaveInstanceState", "onRestoreInstanceState", "onActivityResult" => return true
+        _ => return false
+    }
+}
+
+func javaBoxType(t: str) -> str {
+    match t {
+        "int" => return "Integer"
+        "long" => return "Long"
+        "double" => return "Double"
+        "float" => return "Float"
+        "boolean" => return "Boolean"
+        "byte" => return "Byte"
+        "char" => return "Character"
+        "void" => return "Void"
+        _ => return t
+    }
+}
+
+func javaMapType(upTy: str) -> str {
+    t = upTy.trim()
+    if t == "" || t == "nil" || t == "void" { return "void" }
+    isOpt = false
+    if t.endsWith("?") {
+        isOpt = true
+        t = t.slice(0, len(t) - 1).trim()
+    }
+    if t.startsWith("list<") && t.endsWith(">") {
+        inner = javaBoxType(javaMapType(t.slice(5, len(t) - 1)))
+        return "ArrayList<" + inner + ">"
+    }
+    if t.startsWith("List<") && t.endsWith(">") {
+        inner = javaBoxType(javaMapType(t.slice(5, len(t) - 1)))
+        return "ArrayList<" + inner + ">"
+    }
+    if t.startsWith("Map<") && t.endsWith(">") {
+        inner = t.slice(4, len(t) - 1)
+        comma = inner.indexOf(",")
+        if comma > 0 {
+            kt = javaBoxType(javaMapType(inner.slice(0, comma)))
+            vt = javaBoxType(javaMapType(inner.slice(comma + 1, len(inner))))
+            return "LinkedHashMap<" + kt + ", " + vt + ">"
+        }
+        return "LinkedHashMap<String, Object>"
+    }
+    if t.startsWith("Set<") && t.endsWith(">") {
+        inner = javaBoxType(javaMapType(t.slice(4, len(t) - 1)))
+        return "LinkedHashSet<" + inner + ">"
+    }
+    if t.startsWith("upflow<") && t.endsWith(">") {
+        inner = javaBoxType(javaMapType(t.slice(7, len(t) - 1)))
+        return "CompletableFuture<" + inner + ">"
+    }
+    base = match t {
+        "int" => "int"
+        "i32" => "int"
+        "i64" => "long"
+        "u8", "byte" => "byte"
+        "float" => "double"
+        "f64" => "double"
+        "f32" => "float"
+        "bool" => "boolean"
+        "str" => "String"
+        "any" => "Object"
+        "StrBuf" => "StringBuilder"
+        _ => t
+    }
+    if isOpt { return javaBoxType(base) }
+    return base
+}
+
+class JavaEmitter {
+    p: UsParser
+    srcFile: str
+    packageName: str
+    className: str
+    androidMode: bool
+    sb: StrBuf
+    indent: int
+    scopes: list<Map<str, str>>
+    classNames: Map<str, int>
+    enumNames: Map<str, int>
+    importedTypes: Map<str, str>
+    funcRetTypes: Map<str, str>
+    recvMethods: Map<str, str>
+    androidImports: list<str>
+    exportedFuncs: list<str>
+    usedLenHelper: bool
+    usedConcurrency: bool
+    curClassName: str
+    curClassHasSuper: bool
+
+    func init(p: UsParser, srcFile: str, packageName: str, className: str, androidMode: bool) {
+        this.p = p
+        this.srcFile = srcFile
+        this.packageName = packageName
+        this.className = className
+        if this.className == "" {
+            this.className = javaClassNameFromPath(srcFile)
+        }
+        this.androidMode = androidMode
+        this.sb = StrBuf()
+        this.indent = 0
+        this.scopes = list<Map<str, str>>()
+        this.classNames = Map<str, int>()
+        this.enumNames = Map<str, int>()
+        this.importedTypes = Map<str, str>()
+        this.funcRetTypes = Map<str, str>()
+        this.recvMethods = Map<str, str>()
+        this.androidImports = list<str>()
+        this.exportedFuncs = list<str>()
+        this.usedLenHelper = false
+        this.usedConcurrency = false
+        this.curClassName = ""
+        this.curClassHasSuper = false
+        this.pushScope()
+    }
+
+    func pushScope() -> nil { this.scopes.push(Map<str, str>()) }
+    func popScope() -> nil { if len(this.scopes) > 1 { this.scopes.pop() } }
+
+    func declareVar(name: str, jty: str) -> nil {
+        this.scopes[len(this.scopes) - 1][name] = jty
+    }
+
+    func lookupVar(name: str) -> str {
+        i = len(this.scopes) - 1
+        while i >= 0 {
+            if this.scopes[i].has(name) { return this.scopes[i][name] }
+            i -= 1
+        }
+        return ""
+    }
+
+    func w(s: str) -> nil { this.sb.append(s) }
+    func wLn(s: str) -> nil { this.sb.append(s); this.sb.append("\n") }
+    func wIndent() -> nil {
+        for _ in range(this.indent) { this.sb.append("    ") }
+    }
+
+    func scanProgram() -> nil {
+        for i in range(len(this.p.stmts)) {
+            st = this.p.nodes[this.p.stmts[i]]
+            if st.kind == UsNode.ExportDecl && st.a >= 0 {
+                st = this.p.nodes[st.a]
+            }
+            if st.kind == UsNode.UsClassDecl {
+                this.classNames[st.s1] = 1
+            } else if st.kind == NodeKind.EnumDecl {
+                this.enumNames[st.s1] = 1
+            } else if st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl {
+                rt = javaMapType(st.s2)
+                if rt == "" { rt = "void" }
+                this.funcRetTypes[st.s1] = rt
+                if (st.i1 & usFlagRecv()) != 0 && st.b >= 0 {
+                    rn = this.p.nodes[st.b]
+                    this.recvMethods[rn.s2] = st.s1
+                } else {
+                    this.exportedFuncs.push(st.s1)
+                }
+            } else if st.kind == UsNode.UsImportDecl {
+                spec = st.s1
+                if spec.startsWith("android.") || spec.startsWith("androidx.") || spec.startsWith("java.") || spec.startsWith("javax.") || spec.startsWith("kotlin.") || spec.startsWith("com.") || spec.startsWith("org.") || spec.startsWith("dev.") {
+                    if st.s2 == "side" {
+                        this.androidImports.push(spec)
+                    } else if st.s2.startsWith("*:") {
+                        this.androidImports.push(spec + ".*")
+                    } else if st.s2.startsWith("def:") {
+                        sym = st.s2.slice(4, len(st.s2))
+                        if spec.endsWith("." + sym) {
+                            this.androidImports.push(spec)
+                        } else {
+                            this.androidImports.push(spec + "." + sym)
+                        }
+                        this.importedTypes[sym] = spec
+                    } else if len(st.slist) > 0 {
+                        for si in range(len(st.slist)) {
+                            sym = st.slist[si]
+                            if sym.startsWith("type:") { continue }
+                            if spec.endsWith("." + sym) {
+                                this.androidImports.push(spec)
+                            } else {
+                                this.androidImports.push(spec + "." + sym)
+                            }
+                            this.importedTypes[sym] = spec
+                        }
+                    } else {
+                        this.androidImports.push(spec)
+                    }
+                }
+            }
+        }
+        for i in range(len(this.p.nodes)) {
+            nd = this.p.nodes[i]
+            if nd.kind == NodeKind.UpFlow || nd.kind == NodeKind.DownFlow {
+                this.usedConcurrency = true
+            }
+            if nd.kind == NodeKind.Call && nd.s1 == "len" {
+                this.usedLenHelper = true
+            }
+        }
+    }
+
+    func inferExprType(nid: int) -> str {
+        if nid < 0 || nid >= len(this.p.nodes) { return "Object" }
+        n = this.p.nodes[nid]
+        k = n.kind
+        if k == NodeKind.IntLit { return "int" }
+        if k == NodeKind.FloatLit { return "double" }
+        if k == NodeKind.StrLit || k == UsNode.TmplLit { return "String" }
+        if k == NodeKind.BoolLit { return "boolean" }
+        if k == NodeKind.NilLit { return "Object" }
+        if k == NodeKind.Ident {
+            if n.s1 == "this" && this.curClassName != "" { return this.curClassName }
+            vt = this.lookupVar(n.s1)
+            if vt != "" { return vt }
+            if this.classNames.has(n.s1) || this.enumNames.has(n.s1) || this.importedTypes.has(n.s1) {
+                return n.s1
+            }
+            return "Object"
+        }
+        if k == NodeKind.ListLit {
+            if len(n.kids) > 0 {
+                et = javaBoxType(this.inferExprType(n.kids[0]))
+                return "ArrayList<" + et + ">"
+            }
+            return "ArrayList<Object>"
+        }
+        if k == NodeKind.MapLit || k == UsNode.ObjLit {
+            return "LinkedHashMap<String, Object>"
+        }
+        if k == NodeKind.Call || k == UsNode.CallExpr {
+            cn = n.s1
+            if cn == "" && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident {
+                cn = this.p.nodes[n.a].s1
+            }
+            if cn == "str" || cn == "format" { return "String" }
+            if cn == "int" || cn == "len" || cn == "abs" { return "int" }
+            if cn == "float" || cn == "sqrt" { return "double" }
+            if cn == "StrBuf" { return "StringBuilder" }
+            if cn == "list" || cn == "List" { return "ArrayList<Object>" }
+            if cn == "Map" { return "LinkedHashMap<String, Object>" }
+            if this.funcRetTypes.has(cn) { return this.funcRetTypes[cn] }
+            if javaIsUpperStart(cn) { return cn }
+            return "Object"
+        }
+        if k == UsNode.NewExpr && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident {
+            return this.p.nodes[n.a].s1
+        }
+        if k == NodeKind.MethodCall {
+            m = n.s1
+            if m == "toStr" || m == "str" || m == "trim" || m == "toUpper" || m == "toLower" || m == "replace" || m == "getString" || m == "getStringExtra" || m == "toString" {
+                return "String"
+            }
+            if m == "toInt" || m == "size" || m == "length" || m == "getInt" || m == "getIntExtra" {
+                return "int"
+            }
+            if m == "toFloat" { return "double" }
+            if m == "startsWith" || m == "endsWith" || m == "contains" || m == "isEmpty" || m == "getBoolean" || m == "commit" {
+                return "boolean"
+            }
+            if m == "getSharedPreferences" { return "SharedPreferences" }
+            if m == "edit" { return "SharedPreferences.Editor" }
+            if m == "parse" { return "Uri" }
+            if m == "makeText" { return "Toast" }
+            return "Object"
+        }
+        if k == NodeKind.Binary {
+            op = n.i1
+            if op == TokKind.Eq || op == TokKind.Ne || op == TokKind.Lt || op == TokKind.Le || op == TokKind.Gt || op == TokKind.Ge || op == TokKind.And || op == TokKind.Or {
+                return "boolean"
+            }
+            lt = this.inferExprType(n.a)
+            rt = this.inferExprType(n.b)
+            if op == TokKind.Plus && (lt == "String" || rt == "String") { return "String" }
+            if lt == "double" || rt == "double" { return "double" }
+            if lt == "long" || rt == "long" { return "long" }
+            if lt == "int" && rt == "int" { return "int" }
+            return lt
+        }
+        if k == NodeKind.Unary {
+            if n.i1 == TokKind.Bang { return "boolean" }
+            return this.inferExprType(n.a)
+        }
+        if k == NodeKind.Ternary || k == UsNode.Ternary {
+            return this.inferExprType(n.b)
+        }
+        if k == NodeKind.UpFlow {
+            return "CompletableFuture<" + javaBoxType(this.inferExprType(n.a)) + ">"
+        }
+        if k == NodeKind.DownFlow {
+            inner = this.inferExprType(n.a)
+            if inner.startsWith("CompletableFuture<") && inner.endsWith(">") {
+                return inner.slice(18, len(inner) - 1)
+            }
+            return "Object"
+        }
+        return "Object"
+    }
+
+    func emitProgram() -> JavaEmitResult {
+        this.scanProgram()
+
+        # Check if the file is a single standalone class (e.g., an Android Activity)
+        topClasses = list<int>()
+        topFuncs = list<int>()
+        topEnums = list<int>()
+        topOthers = list<int>()
+        for i in range(len(this.p.stmts)) {
+            sid = this.p.stmts[i]
+            st = this.p.nodes[sid]
+            if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl || st.kind == UsNode.TypeAliasDecl || st.kind == UsNode.InterfaceDecl {
+                continue
+            }
+            if st.kind == UsNode.ExportDecl && st.a >= 0 {
+                sid = st.a
+                st = this.p.nodes[sid]
+            }
+            if st.kind == UsNode.UsClassDecl { topClasses.push(sid) }
+            else if st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl { topFuncs.push(sid) }
+            else if st.kind == NodeKind.EnumDecl { topEnums.push(sid) }
+            else { topOthers.push(sid) }
+        }
+
+        singleClassMode = (len(topClasses) == 1 && len(topFuncs) == 0 && len(topEnums) == 0 && len(topOthers) == 0)
+        if singleClassMode {
+            cn = this.p.nodes[topClasses[0]].s1
+            if cn != "" { this.className = cn }
+        }
+
+        this.wLn("// Generated by uptrans (isomorphic up -> Java 8+ / Android SDK)")
+        if this.packageName != "" {
+            this.wLn("package " + this.packageName + ";")
+            this.wLn("")
+        }
+
+        # Standard Java + Android SDK imports (deduplicated)
+        seenImp = Map<str, int>()
+        baseImps = ["java.util.ArrayList", "java.util.Arrays", "java.util.LinkedHashMap", "java.util.LinkedHashSet", "java.util.List", "java.util.Map", "java.util.Objects"]
+        if this.usedConcurrency {
+            baseImps.push("java.util.concurrent.CompletableFuture")
+        }
+        for i in range(len(baseImps)) {
+            if !seenImp.has(baseImps[i]) {
+                seenImp[baseImps[i]] = 1
+                this.wLn("import " + baseImps[i] + ";")
+            }
+        }
+        for i in range(len(this.androidImports)) {
+            imp = this.androidImports[i]
+            if !seenImp.has(imp) {
+                seenImp[imp] = 1
+                this.wLn("import " + imp + ";")
+            }
+        }
+        this.wLn("")
+
+        if singleClassMode {
+            this.emitClassDecl(this.p.nodes[topClasses[0]], true, false)
+        } else {
+            this.wLn("public class " + this.className + " {")
+            this.indent += 1
+            for i in range(len(topEnums)) {
+                this.emitEnumDecl(this.p.nodes[topEnums[i]], true)
+                this.wLn("")
+            }
+            for i in range(len(topClasses)) {
+                this.emitClassDecl(this.p.nodes[topClasses[i]], true, true)
+                this.wLn("")
+            }
+            for i in range(len(topFuncs)) {
+                fn = this.p.nodes[topFuncs[i]]
+                this.emitFuncDecl(fn, false, true)
+                this.wLn("")
+            }
+            if this.usedLenHelper {
+                this.emitLenHelper()
+            }
+            this.indent -= 1
+            this.wLn("}")
+        }
+
+        return JavaEmitResult(this.sb.str(), this.className, this.packageName, this.androidImports, this.exportedFuncs)
+    }
+
+    func emitLenHelper() -> nil {
+        this.wIndent()
+        this.wLn("private static int __upLen(Object x) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("if (x == null) return 0;")
+        this.wIndent(); this.wLn("if (x instanceof String) return ((String) x).length();")
+        this.wIndent(); this.wLn("if (x instanceof java.util.Collection) return ((java.util.Collection<?>) x).size();")
+        this.wIndent(); this.wLn("if (x instanceof Map) return ((Map<?, ?>) x).size();")
+        this.wIndent(); this.wLn("if (x instanceof Object[]) return ((Object[]) x).length;")
+        this.wIndent(); this.wLn("return 0;")
+        this.indent -= 1
+        this.wIndent()
+        this.wLn("}")
+    }
+
+    func emitEnumDecl(n: Node, isStatic: bool) -> nil {
+        this.wIndent()
+        if isStatic { this.w("public static enum ") } else { this.w("public enum ") }
+        this.w(n.s1 + " { ")
+        for i in range(len(n.slist)) {
+            if i > 0 { this.w(", ") }
+            this.w(n.slist[i])
+        }
+        this.wLn(" }")
+    }
+
+    func emitClassDecl(n: Node, isPublic: bool, isStaticNested: bool) -> nil {
+        prevCls = this.curClassName
+        prevSup = this.curClassHasSuper
+        this.curClassName = n.s1
+        this.curClassHasSuper = n.s2 != ""
+        this.pushScope()
+
+        this.wIndent()
+        if isPublic { this.w("public ") }
+        if isStaticNested { this.w("static ") }
+        this.w("class " + n.s1)
+        if n.s2 != "" { this.w(" extends " + n.s2) }
+        this.wLn(" {")
+        this.indent += 1
+
+        # Pre-register field types in class scope
+        for i in range(len(n.kids)) {
+            m = this.p.nodes[n.kids[i]]
+            if m.kind == UsNode.ClassField {
+                ft = javaMapType(m.s2)
+                if ft == "void" || ft == "" {
+                    if m.a >= 0 { ft = this.inferExprType(m.a) } else { ft = "Object" }
+                }
+                this.declareVar(m.s1, ft)
+            }
+        }
+
+        for i in range(len(n.kids)) {
+            m = this.p.nodes[n.kids[i]]
+            if m.kind == UsNode.ClassField {
+                this.wIndent()
+                vis = "public "
+                if (m.i1 & usFlagPrivate()) != 0 { vis = "private " }
+                this.w(vis)
+                if (m.i1 & usFlagStatic()) != 0 { this.w("static ") }
+                if (m.i1 & usFlagReadonly()) != 0 { this.w("final ") }
+                ft = this.lookupVar(m.s1)
+                if ft == "" { ft = "Object" }
+                this.w(ft + " " + m.s1)
+                if m.a >= 0 {
+                    this.w(" = ")
+                    this.emitExpr(m.a)
+                }
+                this.wLn(";")
+            } else if m.kind == UsNode.ClassMethod {
+                if m.a < 0 { continue }
+                this.wLn("")
+                this.emitFuncDecl(m, true, false)
+            }
+        }
+        if !isStaticNested && this.usedLenHelper {
+            this.wLn("")
+            this.emitLenHelper()
+        }
+
+        this.indent -= 1
+        this.wIndent()
+        this.wLn("}")
+        this.popScope()
+        this.curClassName = prevCls
+        this.curClassHasSuper = prevSup
+    }
+
+    func emitFuncDecl(n: Node, isMethod: bool, isStaticTop: bool) -> nil {
+        this.pushScope()
+        isRecv = (n.i1 & usFlagRecv()) != 0
+        isCtor = isMethod && (n.s1 == "init" || n.s1 == "constructor")
+        isMain = !isMethod && n.s1 == "main" && len(n.kids) == 0
+
+        if isMethod && !isCtor && this.curClassHasSuper && javaIsAndroidOverride(n.s1) {
+            this.wIndent()
+            this.wLn("@Override")
+        }
+
+        this.wIndent()
+        if isMain {
+            this.w("public static void main(String[] args) ")
+            if n.a >= 0 {
+                this.emitBlockBody(this.p.nodes[n.a])
+                this.w("\n")
+            } else {
+                this.wLn("{}")
+            }
+            this.popScope()
+            return
+        }
+
+        vis = "public "
+        if isMethod && (n.i1 & usFlagPrivate()) != 0 { vis = "private " }
+        else if isMethod && this.curClassHasSuper && javaIsProtectedLifecycle(n.s1) { vis = "protected " }
+        this.w(vis)
+        if isStaticTop || (isMethod && (n.i1 & usFlagStatic()) != 0) || isRecv {
+            this.w("static ")
+        }
+
+        if isCtor {
+            this.w(this.curClassName)
+        } else {
+            rt = javaMapType(n.s2)
+            if rt == "" { rt = "void" }
+            this.w(rt + " " + n.s1)
+        }
+
+        this.w("(")
+        pIdx = 0
+        if isRecv && n.b >= 0 {
+            rn = this.p.nodes[n.b]
+            rty = javaMapType(rn.s1)
+            if rty == "void" || rty == "" { rty = "Object" }
+            this.w(rty + " it")
+            this.declareVar("it", rty)
+            pIdx = 1
+        }
+        for i in range(len(n.kids)) {
+            if pIdx > 0 { this.w(", ") }
+            pIdx += 1
+            pn = this.p.nodes[n.kids[i]]
+            pty = javaMapType(pn.s2)
+            if pty == "void" || pty == "" {
+                if pn.b >= 0 { pty = this.inferExprType(pn.b) } else { pty = "Object" }
+            }
+            this.w(pty + " " + pn.s1)
+            this.declareVar(pn.s1, pty)
+        }
+        this.w(") ")
+
+        if n.a >= 0 {
+            bn = this.p.nodes[n.a]
+            if bn.kind == NodeKind.Block {
+                this.emitBlockBody(bn)
+                this.w("\n")
+            } else {
+                this.wLn("{")
+                this.indent += 1
+                this.wIndent()
+                rt2 = javaMapType(n.s2)
+                if !isCtor && rt2 != "" && rt2 != "void" {
+                    this.w("return ")
+                }
+                this.emitExpr(n.a)
+                this.wLn(";")
+                this.indent -= 1
+                this.wIndent()
+                this.wLn("}")
+            }
+        } else {
+            this.wLn("{}")
+        }
+        this.popScope()
+    }
+
+    func emitBlockBody(n: Node) -> nil {
+        this.pushScope()
+        this.wLn("{")
+        this.indent += 1
+        for i in range(len(n.kids)) {
+            this.emitStmt(n.kids[i])
+        }
+        this.indent -= 1
+        this.wIndent()
+        this.w("}")
+        this.popScope()
+    }
+
+    func emitStmt(nid: int) -> nil {
+        if nid < 0 || nid >= len(this.p.nodes) { return }
+        n = this.p.nodes[nid]
+        k = n.kind
+        if k == NodeKind.PassStmt || k == NodeKind.NoErrStmt || k == NodeKind.DropStmt || k == UsNode.TypeAliasDecl || k == UsNode.InterfaceDecl {
+            return
+        }
+        if k == NodeKind.Block {
+            if n.s1 == "vardecls" {
+                for i in range(len(n.kids)) { this.emitStmt(n.kids[i]) }
+                return
+            }
+            this.wIndent()
+            this.emitBlockBody(n)
+            this.w("\n")
+            return
+        }
+        if k == UsNode.VarDecl {
+            this.wIndent()
+            vname = ""
+            if n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident {
+                vname = this.p.nodes[n.a].s1
+            } else if n.a >= 0 && this.p.nodes[n.a].kind == UsNode.DestructPat {
+                vname = this.p.nodes[n.a].s2
+            }
+            vty = javaMapType(n.s2)
+            if vty == "void" || vty == "" {
+                if n.b >= 0 { vty = this.inferExprType(n.b) } else { vty = "Object" }
+            }
+            if n.s1 == "const" { this.w("final ") }
+            this.w(vty + " " + vname)
+            if vname != "" { this.declareVar(vname, vty) }
+            if n.b >= 0 {
+                this.w(" = ")
+                this.emitExpr(n.b)
+            }
+            this.wLn(";")
+            return
+        }
+        if k == NodeKind.VarAssign {
+            this.wIndent()
+            if n.s1 == "_" {
+                this.emitExpr(n.a)
+                this.wLn(";")
+                return
+            }
+            if n.i1 == TokKind.Assign && this.lookupVar(n.s1) == "" {
+                vty = javaMapType(n.s2)
+                if vty == "void" || vty == "" { vty = this.inferExprType(n.a) }
+                if vty == "void" || vty == "" { vty = "Object" }
+                this.declareVar(n.s1, vty)
+                if n.c == -2 || n.c == 1 { this.w("final ") }
+                this.w(vty + " " + n.s1 + " = ")
+            } else {
+                this.w(n.s1 + " " + this.assignOpStr(n.i1) + " ")
+            }
+            this.emitExpr(n.a)
+            this.wLn(";")
+            return
+        }
+        if k == NodeKind.FieldAssign {
+            this.wIndent()
+            this.emitExpr(n.a)
+            this.w("." + n.s1 + " " + this.assignOpStr(n.i1) + " ")
+            this.emitExpr(n.b)
+            this.wLn(";")
+            return
+        }
+        if k == NodeKind.IndexAssign {
+            this.wIndent()
+            targetTy = this.inferExprType(n.a)
+            if targetTy.startsWith("LinkedHashMap<") || targetTy.startsWith("Map<") {
+                this.emitExpr(n.a)
+                this.w(".put(")
+                this.emitExpr(n.b)
+                this.w(", ")
+                this.emitExpr(n.c)
+                this.wLn(");")
+            } else if targetTy.startsWith("ArrayList<") || targetTy.startsWith("List<") {
+                this.emitExpr(n.a)
+                this.w(".set(")
+                this.emitExpr(n.b)
+                this.w(", ")
+                this.emitExpr(n.c)
+                this.wLn(");")
+            } else {
+                this.emitExpr(n.a)
+                this.w("[")
+                this.emitExpr(n.b)
+                this.w("] " + this.assignOpStr(n.i1) + " ")
+                this.emitExpr(n.c)
+                this.wLn(";")
+            }
+            return
+        }
+        if k == NodeKind.ReturnStmt {
+            this.wIndent()
+            if n.a >= 0 {
+                this.w("return ")
+                this.emitExpr(n.a)
+                this.wLn(";")
+            } else {
+                this.wLn("return;")
+            }
+            return
+        }
+        if k == NodeKind.BreakStmt {
+            this.wIndent(); this.wLn("break;")
+            return
+        }
+        if k == NodeKind.ContinueStmt {
+            this.wIndent(); this.wLn("continue;")
+            return
+        }
+        if k == NodeKind.ThrowStmt {
+            this.wIndent()
+            this.w("throw new RuntimeException(String.valueOf(")
+            this.emitExpr(n.a)
+            this.wLn("));")
+            return
+        }
+        if k == NodeKind.IfStmt {
+            this.wIndent()
+            this.emitIfInner(n)
+            return
+        }
+        if k == NodeKind.WhileStmt {
+            this.wIndent()
+            this.w("while (")
+            this.emitExpr(n.a)
+            this.w(") ")
+            this.emitSubStmt(n.b)
+            return
+        }
+        if k == NodeKind.ForStmt {
+            this.wIndent()
+            iv = n.s1
+            if iv == "" || iv == "_" { iv = "_i" }
+            this.pushScope()
+            if n.i1 == 0 {
+                # range(a, b)
+                this.declareVar(iv, "int")
+                this.w("for (int " + iv + " = ")
+                if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                this.w("; " + iv + " < ")
+                this.emitExpr(n.b)
+                this.w("; " + iv + "++) ")
+                this.emitSubStmt(n.c)
+            } else {
+                # for x in iterable
+                colTy = this.inferExprType(n.a)
+                elemTy = "Object"
+                if colTy.startsWith("ArrayList<") && colTy.endsWith(">") {
+                    elemTy = colTy.slice(10, len(colTy) - 1)
+                } else if colTy.startsWith("List<") && colTy.endsWith(">") {
+                    elemTy = colTy.slice(5, len(colTy) - 1)
+                }
+                this.declareVar(iv, elemTy)
+                this.w("for (" + elemTy + " " + iv + " : ")
+                this.emitExpr(n.a)
+                this.w(") ")
+                this.emitSubStmt(n.c)
+            }
+            this.popScope()
+            return
+        }
+        if k == NodeKind.MatchStmt {
+            this.emitMatchStmt(n)
+            return
+        }
+        if k == NodeKind.TryCatch {
+            this.wIndent()
+            this.w("try ")
+            this.emitBlockBody(this.p.nodes[n.a])
+            if n.b >= 0 {
+                en = n.s1
+                if en == "" { en = "e" }
+                this.pushScope()
+                this.declareVar(en, "Exception")
+                this.w(" catch (Exception " + en + ") ")
+                this.emitBlockBody(this.p.nodes[n.b])
+                this.popScope()
+            }
+            if n.c >= 0 {
+                this.w(" finally ")
+                this.emitBlockBody(this.p.nodes[n.c])
+            }
+            this.w("\n")
+            return
+        }
+        if k == NodeKind.ExprStmt {
+            this.wIndent()
+            this.emitExpr(n.a)
+            this.wLn(";")
+            return
+        }
+    }
+
+    func emitMatchStmt(n: Node) -> nil {
+        # Emit chained if/else-if for full Java 8 compatibility (strings, ints, enums, multi-patterns)
+        scr = "__matchVal"
+        sty = this.inferExprType(n.a)
+        if sty == "" || sty == "void" { sty = "Object" }
+        this.wIndent()
+        this.w("final " + sty + " " + scr + " = ")
+        this.emitExpr(n.a)
+        this.wLn(";")
+        first = true
+        for i in range(len(n.kids)) {
+            arm = this.p.nodes[n.kids[i]]
+            this.wIndent()
+            if arm.i1 == 1 || len(arm.kids) == 0 {
+                if !first { this.w("else ") }
+                this.emitSubStmt(arm.a)
+            } else {
+                if first { this.w("if (") } else { this.w("else if (") }
+                first = false
+                for pi in range(len(arm.kids)) {
+                    if pi > 0 { this.w(" || ") }
+                    if sty == "String" || sty == "Object" {
+                        this.w("Objects.equals(" + scr + ", ")
+                        this.emitExpr(arm.kids[pi])
+                        this.w(")")
+                    } else {
+                        this.w(scr + " == ")
+                        this.emitExpr(arm.kids[pi])
+                    }
+                }
+                this.w(") ")
+                this.emitSubStmt(arm.a)
+            }
+        }
+    }
+
+    func emitIfInner(n: Node) -> nil {
+        this.w("if (")
+        this.emitExpr(n.a)
+        this.w(") ")
+        if n.c >= 0 {
+            this.emitSubStmtInline(n.b)
+            this.w(" else ")
+            en = this.p.nodes[n.c]
+            if en.kind == NodeKind.IfStmt {
+                this.emitIfInner(en)
+            } else {
+                this.emitSubStmt(n.c)
+            }
+        } else {
+            this.emitSubStmt(n.b)
+        }
+    }
+
+    func emitSubStmt(nid: int) -> nil {
+        n = this.p.nodes[nid]
+        if n.kind == NodeKind.Block {
+            this.emitBlockBody(n)
+            this.w("\n")
+        } else {
+            this.wLn("{")
+            this.indent += 1
+            this.emitStmt(nid)
+            this.indent -= 1
+            this.wIndent()
+            this.wLn("}")
+        }
+    }
+
+    func emitSubStmtInline(nid: int) -> nil {
+        n = this.p.nodes[nid]
+        if n.kind == NodeKind.Block {
+            this.emitBlockBody(n)
+        } else {
+            this.wLn("{")
+            this.indent += 1
+            this.emitStmt(nid)
+            this.indent -= 1
+            this.wIndent()
+            this.w("}")
+        }
+    }
+
+    func assignOpStr(op: int) -> str {
+        if op == TokKind.AddAssign { return "+=" }
+        if op == TokKind.SubAssign { return "-=" }
+        if op == TokKind.MulAssign { return "*=" }
+        if op == TokKind.DivAssign { return "/=" }
+        if op == TokKind.ModAssign { return "%=" }
+        return "="
+    }
+
+    func binOpStr(op: int) -> str {
+        if op == TokKind.Plus { return "+" }
+        if op == TokKind.Minus { return "-" }
+        if op == TokKind.Star { return "*" }
+        if op == TokKind.Slash || op == TokKind.FloorDiv { return "/" }
+        if op == TokKind.Percent { return "%" }
+        if op == TokKind.Eq { return "==" }
+        if op == TokKind.Ne { return "!=" }
+        if op == TokKind.Lt { return "<" }
+        if op == TokKind.Le { return "<=" }
+        if op == TokKind.Gt { return ">" }
+        if op == TokKind.Ge { return ">=" }
+        if op == TokKind.And { return "&&" }
+        if op == TokKind.Or { return "||" }
+        if op == TokKind.Amp { return "&" }
+        if op == TokKind.Pipe { return "|" }
+        if op == TokKind.Caret { return "^" }
+        if op == TokKind.Shl { return "<<" }
+        if op == TokKind.Shr { return ">>" }
+        return "+"
+    }
+
+    func emitExpr(nid: int) -> nil {
+        if nid < 0 || nid >= len(this.p.nodes) { this.w("null"); return }
+        n = this.p.nodes[nid]
+        k = n.kind
+        if k == NodeKind.IntLit || k == NodeKind.FloatLit {
+            this.w(n.s1)
+            return
+        }
+        if k == NodeKind.StrLit {
+            this.w(javaEscapeStr(n.s1))
+            return
+        }
+        if k == NodeKind.BoolLit {
+            if n.i1 != 0 { this.w("true") } else { this.w("false") }
+            return
+        }
+        if k == NodeKind.NilLit {
+            this.w("null")
+            return
+        }
+        if k == NodeKind.Ident {
+            if n.s1 == "nil" { this.w("null") } else { this.w(n.s1) }
+            return
+        }
+        if k == UsNode.SuperExpr {
+            this.w("super")
+            return
+        }
+        if k == UsNode.TmplLit {
+            this.w("(")
+            emitted = 0
+            for i in range(len(n.slist)) {
+                if len(n.slist[i]) > 0 {
+                    if emitted > 0 { this.w(" + ") }
+                    this.w(javaEscapeStr(n.slist[i]))
+                    emitted += 1
+                }
+                if i < len(n.kids) {
+                    if emitted > 0 { this.w(" + ") }
+                    this.w("(")
+                    this.emitExpr(n.kids[i])
+                    this.w(")")
+                    emitted += 1
+                }
+            }
+            if emitted == 0 { this.w("\"\"") }
+            this.w(")")
+            return
+        }
+        if k == NodeKind.Unary {
+            if n.i1 == TokKind.Bang { this.w("!") }
+            else if n.i1 == TokKind.Minus { this.w("-") }
+            else if n.i1 == TokKind.Tilde { this.w("~") }
+            this.emitExpr(n.a)
+            return
+        }
+        if k == NodeKind.Binary {
+            op = n.i1
+            lt = this.inferExprType(n.a)
+            rt = this.inferExprType(n.b)
+            if (op == TokKind.Eq || op == TokKind.Ne) && (lt == "String" || rt == "String") {
+                if op == TokKind.Ne { this.w("!") }
+                this.w("Objects.equals(")
+                this.emitExpr(n.a)
+                this.w(", ")
+                this.emitExpr(n.b)
+                this.w(")")
+                return
+            }
+            this.w("(")
+            this.emitExpr(n.a)
+            this.w(" " + this.binOpStr(op) + " ")
+            this.emitExpr(n.b)
+            this.w(")")
+            return
+        }
+        if k == NodeKind.Ternary || k == UsNode.Ternary {
+            this.w("(")
+            this.emitExpr(n.a)
+            this.w(" ? ")
+            this.emitExpr(n.b)
+            this.w(" : ")
+            this.emitExpr(n.c)
+            this.w(")")
+            return
+        }
+        if k == NodeKind.Field || k == UsNode.OptField {
+            this.emitExpr(n.a)
+            this.w("." + n.s1)
+            return
+        }
+        if k == NodeKind.Index || k == UsNode.OptIndex {
+            tTy = this.inferExprType(n.a)
+            if tTy.startsWith("ArrayList<") || tTy.startsWith("List<") || tTy.startsWith("LinkedHashMap<") || tTy.startsWith("Map<") {
+                this.emitExpr(n.a)
+                this.w(".get(")
+                this.emitExpr(n.b)
+                this.w(")")
+            } else {
+                this.emitExpr(n.a)
+                this.w("[")
+                this.emitExpr(n.b)
+                this.w("]")
+            }
+            return
+        }
+        if k == NodeKind.ListLit {
+            this.w("new ArrayList<>(Arrays.asList(")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w("))")
+            return
+        }
+        if k == UsNode.NewExpr {
+            this.w("new ")
+            this.emitExpr(n.a)
+            this.w("(")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w(")")
+            return
+        }
+        if k == NodeKind.Call || k == UsNode.CallExpr {
+            cn = n.s1
+            if cn == "" && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident {
+                cn = this.p.nodes[n.a].s1
+            }
+            if cn == "print" || cn == "println" {
+                this.w("System.out.println(")
+                if len(n.kids) == 1 {
+                    this.emitExpr(n.kids[0])
+                } else if len(n.kids) > 1 {
+                    for i in range(len(n.kids)) {
+                        if i > 0 { this.w(" + \" \" + ") }
+                        this.emitExpr(n.kids[i])
+                    }
+                }
+                this.w(")")
+                return
+            }
+            if cn == "str" && len(n.kids) == 1 {
+                this.w("String.valueOf(")
+                this.emitExpr(n.kids[0])
+                this.w(")")
+                return
+            }
+            if cn == "len" && len(n.kids) == 1 {
+                this.usedLenHelper = true
+                this.w("__upLen(")
+                this.emitExpr(n.kids[0])
+                this.w(")")
+                return
+            }
+            if cn == "StrBuf" {
+                this.w("new StringBuilder()")
+                return
+            }
+            if cn == "list" || cn == "List" {
+                this.w("new ArrayList<>()")
+                return
+            }
+            if cn == "Map" {
+                this.w("new LinkedHashMap<>()")
+                return
+            }
+            if cn == "abs" && len(n.kids) == 1 {
+                this.w("Math.abs("); this.emitExpr(n.kids[0]); this.w(")")
+                return
+            }
+            if cn == "sqrt" && len(n.kids) == 1 {
+                this.w("Math.sqrt("); this.emitExpr(n.kids[0]); this.w(")")
+                return
+            }
+            if cn != "" && (this.classNames.has(cn) || this.importedTypes.has(cn) || javaIsUpperStart(cn)) {
+                this.w("new " + cn + "(")
+                for i in range(len(n.kids)) {
+                    if i > 0 { this.w(", ") }
+                    this.emitExpr(n.kids[i])
+                }
+                this.w(")")
+                return
+            }
+            if cn != "" {
+                this.w(cn + "(")
+            } else {
+                this.emitExpr(n.a)
+                this.w("(")
+            }
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w(")")
+            return
+        }
+        if k == NodeKind.MethodCall || k == UsNode.OptCall {
+            m = n.s1
+            if m != "" && this.recvMethods.has(m) {
+                this.w(this.recvMethods[m] + "(")
+                this.emitExpr(n.a)
+                for i in range(len(n.kids)) {
+                    this.w(", ")
+                    this.emitExpr(n.kids[i])
+                }
+                this.w(")")
+                return
+            }
+            jm = m
+            if m == "push" { jm = "add" }
+            else if m == "toUpper" { jm = "toUpperCase" }
+            else if m == "toLower" { jm = "toLowerCase" }
+            else if m == "toStr" || m == "str" { jm = "toString" }
+            else if m == "has" { jm = "containsKey" }
+            else if m == "toInt" {
+                this.w("Integer.parseInt(")
+                this.emitExpr(n.a)
+                this.w(")")
+                return
+            }
+            this.emitExpr(n.a)
+            if jm != "" { this.w("." + jm) }
+            this.w("(")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w(")")
+            return
+        }
+        if k == NodeKind.Lambda || k == UsNode.ArrowFunc {
+            this.w("(")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                pn = this.p.nodes[n.kids[i]]
+                this.w(pn.s1)
+            }
+            this.w(") -> ")
+            bn = this.p.nodes[n.a]
+            if bn.kind == NodeKind.Block {
+                this.emitBlockBody(bn)
+            } else {
+                this.emitExpr(n.a)
+            }
+            return
+        }
+        if k == NodeKind.UpFlow {
+            this.usedConcurrency = true
+            this.w("CompletableFuture.supplyAsync(() -> ")
+            this.emitExpr(n.a)
+            this.w(")")
+            return
+        }
+        if k == NodeKind.DownFlow {
+            this.emitExpr(n.a)
+            this.w(".join()")
+            return
+        }
+        this.w("null")
+    }
+}
+
+func uptransEmitJava(srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) -> JavaEmitResult {
+    p = UsParser(srcText, srcFile)
+    p.parseProgram()
+    em = JavaEmitter(p, srcFile, packageName, className, androidMode)
+    return em.emitProgram()
+}

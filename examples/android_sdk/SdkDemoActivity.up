@@ -1,0 +1,57 @@
+# Real Android SDK Activity authored in isomorphic `up` and transpiled to Java 8 via `uptrans emit-java`.
+# Demonstrates direct Android SDK interop: Activity, Bundle, LinearLayout, TextView, Button,
+# SharedPreferences, Toast, Build, and Java 8 lambda OnClickListener.
+
+import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import SharedPreferences from "android.content.SharedPreferences"
+import Build from "android.os.Build"
+import Bundle from "android.os.Bundle"
+import Button from "android.widget.Button"
+import LinearLayout from "android.widget.LinearLayout"
+import TextView from "android.widget.TextView"
+import Toast from "android.widget.Toast"
+
+class SdkDemoActivity : Activity {
+    clicks: int = 0
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+
+        prefs = this.getSharedPreferences("up_sdk_demo", Context.MODE_PRIVATE)
+        this.clicks = prefs.getInt("clicks", 0)
+
+        root = LinearLayout(this)
+        root.setOrientation(LinearLayout.VERTICAL)
+        root.setPadding(48, 96, 48, 48)
+
+        title = TextView(this)
+        title.setText("up + Android SDK Interop")
+        title.setTextSize(22)
+        root.addView(title)
+
+        info = TextView(this)
+        info.setText(`Device: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})`)
+        info.setTextSize(14)
+        info.setPadding(0, 16, 0, 24)
+        root.addView(info)
+
+        counter = TextView(this)
+        counter.setText(`Saved clicks: ${this.clicks}`)
+        counter.setTextSize(18)
+        counter.setPadding(0, 0, 0, 24)
+        root.addView(counter)
+
+        btn = Button(this)
+        btn.setText("Increment & Save to SharedPreferences")
+        btn.setOnClickListener((v) => {
+            this.clicks += 1
+            prefs.edit().putInt("clicks", this.clicks).apply()
+            counter.setText(`Saved clicks: ${this.clicks}`)
+            Toast.makeText(this, `Saved click #${this.clicks}`, Toast.LENGTH_SHORT).show()
+        })
+        root.addView(btn)
+
+        this.setContentView(root)
+    }
+}

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="360" viewBox="0 0 960 360">
+  <style>
+    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #a1a1aa; }
+    .bh { font: 700 13px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .bh-inv { font: 700 13px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #000000; }
+    .bm { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
+    .bm-inv { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #000000; }
+  </style>
+  <rect width="960" height="360" rx="10" fill="#000000"/>
+  <text x="24" y="34" class="t">uptrans Ecosystem Interop Architecture</text>
+  <text x="24" y="54" class="sub">One isomorphic .up codebase compiling to Web (ES2022/JSX), Android (Java SDK + Native JNI), and iOS (Swift + Mach-O C-ABI)</text>
+  <rect x="24" y="132" width="200" height="112" rx="8" fill="#ffffff"/>
+  <text x="40" y="160" class="bh-inv">Shared .up / .upx Source</text>
+  <text x="40" y="182" class="bm-inv">up_ui.up declarative UI</text>
+  <text x="40" y="200" class="bm-inv">Business logic &amp; types</text>
+  <text x="40" y="218" class="bm-inv">Shared UsParser AST</text>
+  <path d="M224 188 L266 188 L266 106 L300 106" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <path d="M224 188 L300 188" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <path d="M224 188 L266 188 L266 286 L300 286" fill="none" stroke="#a1a1aa" stroke-width="1.5"/>
+  <rect x="300" y="72" width="280" height="68" rx="8" fill="#111111" stroke="#27272a" stroke-width="1"/>
+  <text x="316" y="96" class="bh">Web Target (uptrans emit-js / web bundle)</text>
+  <text x="316" y="116" class="bm">ES2022 + React 19 JSX + Source Map v3</text>
+  <text x="316" y="130" class="bm">node_modules linker, CSS, inline SVG</text>
+  <rect x="300" y="154" width="280" height="86" rx="8" fill="#111111" stroke="#ffffff" stroke-width="1.5"/>
+  <text x="316" y="178" class="bh">Android Target (emit-java + android bridge)</text>
+  <text x="316" y="198" class="bm">Java 8 Activities + Android SDK imports</text>
+  <text x="316" y="214" class="bm">public static native JNI + _jni.ll thunks</text>
+  <text x="316" y="230" class="bm">Gradle AAR, Kotlin/Compose client, SDK kit</text>
+  <rect x="300" y="254" width="280" height="80" rx="8" fill="#111111" stroke="#27272a" stroke-width="1"/>
+  <text x="316" y="278" class="bh">iOS Target (emit-swift + ios bridge)</text>
+  <text x="316" y="298" class="bm">Swift 5.9 + UIKit/SwiftUI/Foundation SDK</text>
+  <text x="316" y="314" class="bm">UpBridge.h + _ios.ll Mach-O C-ABI thunks</text>
+  <text x="316" y="328" class="bm">Swift Package Manager + XCFramework</text>
+  <line x1="580" y1="106" x2="624" y2="106" stroke="#a1a1aa" stroke-width="1.5"/>
+  <line x1="580" y1="197" x2="624" y2="197" stroke="#a1a1aa" stroke-width="1.5"/>
+  <line x1="580" y1="294" x2="624" y2="294" stroke="#a1a1aa" stroke-width="1.5"/>
+  <rect x="624" y="72" width="312" height="68" rx="8" fill="#111111" stroke="#27272a" stroke-width="1"/>
+  <text x="640" y="96" class="bh">Browser &amp; Node.js Runtime</text>
+  <text x="640" y="116" class="bm">dist/bundle.js + bundle.js.map (17 ms cold)</text>
+  <text x="640" y="130" class="bm">Zero Webpack / Vite / Rollup dependency</text>
+  <rect x="624" y="154" width="312" height="86" rx="8" fill="#111111" stroke="#27272a" stroke-width="1"/>
+  <text x="640" y="178" class="bh">Android Studio / ART / NDK Ecosystem</text>
+  <text x="640" y="198" class="bm">javac -source 8 + d8 --release + aapt2</text>
+  <text x="640" y="214" class="bm">arm64-v8a &amp; x86_64 libupapp.so (memLive=0)</text>
+  <text x="640" y="230" class="bm">SharedPreferences, Toast, Intent, Compose</text>
+  <rect x="624" y="254" width="312" height="80" rx="8" fill="#111111" stroke="#27272a" stroke-width="1"/>
+  <text x="640" y="278" class="bh">Xcode / SwiftUI / UIKit Ecosystem</text>
+  <text x="640" y="298" class="bm">Mach-O arm64 device + arm64/x64 sim (.a)</text>
+  <text x="640" y="314" class="bm">Zero-leak up_ios_* &amp; up_native_* C-ABI</text>
+  <text x="640" y="328" class="bm">UserDefaults, Haptics, UIPasteboard, SPM</text>
+</svg>

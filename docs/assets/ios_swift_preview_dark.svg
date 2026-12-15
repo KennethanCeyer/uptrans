@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="527" viewBox="0 0 960 527">
+  <style>
+    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #a1a1aa; }
+    .ch { font: 700 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .cl { font: 400 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .ft { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
+  </style>
+  <rect width="960" height="527" rx="10" fill="#000000"/>
+  <text x="24" y="34" class="t">iOS SDK Interop: uptrans emit-swift + Mach-O C-ABI</text>
+  <text x="24" y="54" class="sub">Isomorphic .up UIKit controller lowered to Swift 5.9 + native Mach-O arm64 static library (.a)</text>
+  <rect x="24" y="70" width="448" height="409" rx="8" fill="#0c0c0d" stroke="#27272a" stroke-width="1"/>
+  <rect x="24" y="70" width="448" height="28" rx="8" fill="#161618"/>
+  <text x="38" y="88" class="ch">ProfileViewController.up (input)</text>
+  <text x="38" y="116" class="cl">import Foundation from &quot;Foundation&quot;</text>
+  <text x="38" y="133" class="cl">import UIKit from &quot;UIKit&quot;</text>
+  <text x="38" y="150" class="cl"></text>
+  <text x="38" y="167" class="cl">func int.doubled() -&gt; int =&gt; it * 2</text>
+  <text x="38" y="184" class="cl"></text>
+  <text x="38" y="201" class="cl">class ProfileViewController : UIViewController {</text>
+  <text x="38" y="218" class="cl">  tapCount: int = 0</text>
+  <text x="38" y="235" class="cl">  func viewDidLoad() -&gt; nil {</text>
+  <text x="38" y="252" class="cl">    super.viewDidLoad()</text>
+  <text x="38" y="269" class="cl">    this.tapCount = UserDefaults.standard</text>
+  <text x="38" y="286" class="cl">      .integer(forKey = &quot;up_taps&quot;)</text>
+  <text x="38" y="303" class="cl">    label = UILabel()</text>
+  <text x="38" y="320" class="cl">    label.text = `Taps: ${this.tapCount}`</text>
+  <text x="38" y="337" class="cl">    this.view.addSubview(label)</text>
+  <text x="38" y="354" class="cl">  }</text>
+  <text x="38" y="371" class="cl">  func incrementAndSave() -&gt; int {</text>
+  <text x="38" y="388" class="cl">    this.tapCount += 1</text>
+  <text x="38" y="405" class="cl">    return this.tapCount.doubled()</text>
+  <text x="38" y="422" class="cl">  }</text>
+  <text x="38" y="439" class="cl">}</text>
+  <rect x="488" y="70" width="448" height="409" rx="8" fill="#0c0c0d" stroke="#27272a" stroke-width="1"/>
+  <rect x="488" y="70" width="448" height="28" rx="8" fill="#161618"/>
+  <text x="502" y="88" class="ch">ProfileViewController.swift (uptrans emit-swift)</text>
+  <text x="502" y="116" class="cl">import Foundation</text>
+  <text x="502" y="133" class="cl">import UIKit</text>
+  <text x="502" y="150" class="cl"></text>
+  <text x="502" y="167" class="cl">public extension Int {</text>
+  <text x="502" y="184" class="cl">  public func doubled() -&gt; Int {</text>
+  <text x="502" y="201" class="cl">    let it = self</text>
+  <text x="502" y="218" class="cl">    return (it * 2)</text>
+  <text x="502" y="235" class="cl">  }</text>
+  <text x="502" y="252" class="cl">}</text>
+  <text x="502" y="269" class="cl"></text>
+  <text x="502" y="286" class="cl">public class ProfileViewController: UIViewController {</text>
+  <text x="502" y="303" class="cl">  public var tapCount: Int = 0</text>
+  <text x="502" y="320" class="cl">  override public func viewDidLoad() {</text>
+  <text x="502" y="337" class="cl">    super.viewDidLoad()</text>
+  <text x="502" y="354" class="cl">    self.tapCount = UserDefaults.standard</text>
+  <text x="502" y="371" class="cl">      .integer(forKey: &quot;up_taps&quot;)</text>
+  <text x="502" y="388" class="cl">    var label = UILabel()</text>
+  <text x="502" y="405" class="cl">    label.text = &quot;Taps: \(self.tapCount)&quot;</text>
+  <text x="502" y="422" class="cl">    self.view.addSubview(label)</text>
+  <text x="502" y="439" class="cl">  }</text>
+  <text x="502" y="456" class="cl">}</text>
+  <text x="24" y="503" class="ft">Verified: Mach-O 64-bit arm64 (110 KB) + arm64-sim (110 KB) + x86_64-sim (87 KB) with _up_ios_* &amp; _up_native_* symbols</text>
+</svg>

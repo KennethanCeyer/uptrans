@@ -1,0 +1,26 @@
+# Native iOS UIKit ViewController authored in isomorphic `up` and transpiled to Swift 5.9+ via `uptrans emit-swift`.
+# Demonstrates UIKit/Foundation SDK interop, Swift extension lowering for `up` receiver methods,
+# and UserDefaults / UIDevice access.
+
+import Foundation from "Foundation"
+import UIKit from "UIKit"
+
+func int.doubled() -> int => it * 2
+
+class ProfileViewController : UIViewController {
+    tapCount: int = 0
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
+        label = UILabel()
+        label.text = `iOS Device: ${UIDevice.current.model} (taps: ${this.tapCount})`
+        this.view.addSubview(label)
+    }
+
+    func incrementAndSave() -> int {
+        this.tapCount += 1
+        UserDefaults.standard.set(this.tapCount, forKey = "up_taps")
+        return this.tapCount.doubled()
+    }
+}

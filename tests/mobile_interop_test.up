@@ -1,0 +1,216 @@
+# Comprehensive test suite for uptrans Android (Java 8 SDK + native JNI) and iOS (Swift 5.9 + Mach-O C-ABI) interop.
+
+import file
+import uptransEmitJava from java_emit
+import uptransGenerateAndroidBridge from android_bridge
+import uptransEmitSwift from swift_emit
+import uptransGenerateIosBridge from ios_bridge
+import uptransRunCli from cli
+
+test "emit-java lowers Android SDK Activity, overrides, lambdas, and string interpolation" {
+    src = """
+import Activity from "android.app.Activity"
+import Context from "android.content.Context"
+import Bundle from "android.os.Bundle"
+import Button from "android.widget.Button"
+import Toast from "android.widget.Toast"
+
+class DemoActivity : Activity {
+    clicks: int = 0
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        prefs = this.getSharedPreferences("demo", Context.MODE_PRIVATE)
+        btn = Button(this)
+        btn.setOnClickListener((v) => {
+            this.clicks += 1
+            Toast.makeText(this, `Count: ${this.clicks}`, Toast.LENGTH_SHORT).show()
+        })
+        this.setContentView(btn)
+    }
+}
+"""
+    res = uptransEmitJava(src, "DemoActivity.up", "dev.uplang.demo", "", true)
+    assert res.className == "DemoActivity"
+    assert res.java.contains("package dev.uplang.demo;")
+    assert res.java.contains("import android.app.Activity;")
+    assert res.java.contains("import android.widget.Toast;")
+    assert res.java.contains("public class DemoActivity extends Activity")
+    assert res.java.contains("@Override")
+    assert res.java.contains("protected void onCreate(Bundle savedInstanceState)")
+    assert res.java.contains("new Button(this)")
+    assert res.java.contains("(v) -> {")
+    assert res.java.contains("(\"Count: \" + (this.clicks))")
+}
+
+test "emit-java handles functions, enums, match, loops, receivers, String equality, and CompletableFuture" {
+    src = """
+enum Status { Ready, Busy }
+
+func int.triple() -> int => it * 3
+
+func classify(s: str, n: int) -> str {
+    if s == "ok" {
+        acc = 0
+        for i in range(n) {
+            acc += i.triple()
+        }
+        return `sum=${acc}`
+    }
+    match s {
+        "warn" => return "W"
+        _ => return "E"
+    }
+}
+
+func runAsync(x: int) -> int {
+    f = up (x + 1)
+    return down f
+}
+
+func main() {
+    items = ["a", "b"]
+    print(len(items), classify("ok", 3))
+}
+"""
+    res = uptransEmitJava(src, "math_utils.up", "dev.uplang.util", "", false)
+    assert res.className == "MathUtils"
+    assert res.java.contains("public static enum Status { Ready, Busy }")
+    assert res.java.contains("public static int __recv_int__triple(int it)")
+    assert res.java.contains("Objects.equals(s, \"ok\")")
+    assert res.java.contains("for (int i = 0; i < n; i++)")
+    assert res.java.contains("CompletableFuture<Integer> f = CompletableFuture.supplyAsync")
+    assert res.java.contains(".join()")
+    assert res.java.contains("private static int __upLen(Object x)")
+    assert res.java.contains("public static void main(String[] args)")
+}
+
+test "android bridge generates native Java JNI, LLVM _jni.ll thunks, SDK adapter, and Gradle module" {
+    outDir = "/tmp/uptrans_test_android_bridge"
+    res = uptransGenerateAndroidBridge("examples/native_bridge/calc_engine.up", outDir, "dev.uplang.calc", "calcengine", true)
+    assert res.ok
+    assert file.exists(res.bridgeJavaPath)
+    assert file.exists(res.sdkAdapterPath)
+    assert file.exists(res.jniIrPath)
+    assert file.exists(res.gradlePath)
+    assert file.exists(res.manifestPath)
+    assert file.exists(res.kotlinSamplePath)
+
+    bridge = file.readAll(res.bridgeJavaPath)
+    assert bridge.contains("System.loadLibrary(\"calcengine\")")
+    assert bridge.contains("public static native int computeTax(int price, int ratePct);")
+    assert bridge.contains("public static native boolean isDiscountEligible(int total);")
+    assert bridge.contains("public static native String formatReceipt(String item, int total);")
+
+    jniIr = file.readAll(res.jniIrPath)
+    assert jniIr.contains("define i32 @Java_dev_uplang_calc_CalcEngineBridge_computeTax")
+    assert jniIr.contains("define i8 @Java_dev_uplang_calc_CalcEngineBridge_isDiscountEligible")
+    assert jniIr.contains("define ptr @Java_dev_uplang_calc_CalcEngineBridge_formatReceipt")
+    assert jniIr.contains("call i32 @up_scope_enter()")
+    assert jniIr.contains("call void @up_scope_exit(i32 %sc)")
+
+    sdk = file.readAll(res.sdkAdapterPath)
+    assert sdk.contains("SharedPreferences")
+    assert sdk.contains("ClipboardManager")
+    assert sdk.contains("dispatchSdkAction")
+}
+
+test "emit-swift lowers UIKit controller, extensions, named args, switch, and Swift Concurrency" {
+    src = """
+import Foundation from "Foundation"
+import UIKit from "UIKit"
+
+enum Mode { Light, Dark }
+
+func int.doubled() -> int => it * 2
+
+class ProfileVC : UIViewController {
+    taps: int = 0
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.taps = UserDefaults.standard.integer(forKey = "taps")
+        lbl = UILabel()
+        lbl.text = `Taps: ${this.taps}`
+        this.view.addSubview(lbl)
+    }
+
+    func pick(k: int) -> str {
+        match k {
+            1 => return "one"
+            _ => return "other"
+        }
+    }
+
+    func fetchAsync(v: int) -> int {
+        t = up v.doubled()
+        return down t
+    }
+}
+"""
+    res = uptransEmitSwift(src, "ProfileVC.up", "")
+    assert res.moduleName == "ProfileVC"
+    assert res.swift.contains("import Foundation")
+    assert res.swift.contains("import UIKit")
+    assert res.swift.contains("public extension Int {")
+    assert res.swift.contains("public class ProfileVC: UIViewController")
+    assert res.swift.contains("override public func viewDidLoad()")
+    assert res.swift.contains("forKey: \"taps\"")
+    assert res.swift.contains("\"Taps: \\(self.taps)\"")
+    assert res.swift.contains("switch k {")
+    assert res.swift.contains("Task {")
+    assert res.swift.contains("await t.value")
+}
+
+test "ios bridge generates UpBridge.h, modulemap, LLVM _ios.ll C-ABI thunks, Swift bridge, and Package.swift" {
+    outDir = "/tmp/uptrans_test_ios_bridge"
+    res = uptransGenerateIosBridge("examples/native_bridge/calc_engine.up", outDir, "CalcEngine", true)
+    assert res.ok
+    assert file.exists(res.headerPath)
+    assert file.exists(res.moduleMapPath)
+    assert file.exists(res.swiftBridgePath)
+    assert file.exists(res.iosIrPath)
+    assert file.exists(res.packageSwiftPath)
+
+    hdr = file.readAll(res.headerPath)
+    assert hdr.contains("int64_t up_native_computeTax(int64_t price, int64_t ratePct);")
+    assert hdr.contains("bool up_native_isDiscountEligible(int64_t total);")
+    assert hdr.contains("char *up_native_formatReceipt(const char *item, int64_t total);")
+
+    iosIr = file.readAll(res.iosIrPath)
+    assert iosIr.contains("define i64 @up_native_computeTax")
+    assert iosIr.contains("define i8 @up_native_isDiscountEligible")
+    assert iosIr.contains("define ptr @up_native_formatReceipt")
+    assert iosIr.contains("call i32 @up_scope_enter()")
+    assert iosIr.contains("call void @up_scope_exit(i32 %sc)")
+
+    sw = file.readAll(res.swiftBridgePath)
+    assert sw.contains("defer { up_ios_free_str(cptr) }")
+    assert sw.contains("UIImpactFeedbackGenerator")
+
+    pkg = file.readAll(res.packageSwiftPath)
+    assert pkg.contains("swift-tools-version: 5.9")
+    assert pkg.contains("CalcEngineNative")
+}
+
+test "uptrans CLI routes emit-java, emit-swift, android bridge, and ios bridge cleanly" {
+    rc1 = uptransRunCli(["uptrans", "emit-java", "examples/android_sdk/SdkDemoActivity.up", "--package", "dev.uplang.cli", "--android", "-o", "/tmp/uptrans_cli_sdk.java"])
+    assert rc1 == 0
+    assert file.exists("/tmp/uptrans_cli_sdk.java")
+
+    rc2 = uptransRunCli(["uptrans", "emit-swift", "examples/ios_sdk/ProfileViewController.up", "-o", "/tmp/uptrans_cli_ios.swift"])
+    assert rc2 == 0
+    assert file.exists("/tmp/uptrans_cli_ios.swift")
+
+    rc3 = uptransRunCli(["uptrans", "android", "bridge", "examples/native_bridge/calc_engine.up", "-o", "/tmp/uptrans_cli_and_br"])
+    assert rc3 == 0
+
+    rc4 = uptransRunCli(["uptrans", "ios", "bridge", "examples/native_bridge/calc_engine.up", "-o", "/tmp/uptrans_cli_ios_br"])
+    assert rc4 == 0
+
+    # Missing argument errors return non-zero cleanly
+    assert uptransRunCli(["uptrans", "emit-java"]) == 1
+    assert uptransRunCli(["uptrans", "emit-swift"]) == 1
+    assert uptransRunCli(["uptrans", "android", "bridge"]) == 1
+    assert uptransRunCli(["uptrans", "ios", "bridge"]) == 1
+}

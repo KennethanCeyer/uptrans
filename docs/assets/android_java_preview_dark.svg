@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="561" viewBox="0 0 960 561">
+  <style>
+    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #a1a1aa; }
+    .ch { font: 700 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .cl { font: 400 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+    .ft { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
+  </style>
+  <rect width="960" height="561" rx="10" fill="#000000"/>
+  <text x="24" y="34" class="t">Android SDK Interop: uptrans emit-java</text>
+  <text x="24" y="54" class="sub">Isomorphic .up Android Activity transpiled to Java 8 and verified with javac -classpath android-34/android.jar + d8</text>
+  <rect x="24" y="70" width="448" height="443" rx="8" fill="#0c0c0d" stroke="#27272a" stroke-width="1"/>
+  <rect x="24" y="70" width="448" height="28" rx="8" fill="#161618"/>
+  <text x="38" y="88" class="ch">SdkDemoActivity.up (input)</text>
+  <text x="38" y="116" class="cl">import Activity from &quot;android.app.Activity&quot;</text>
+  <text x="38" y="133" class="cl">import Context from &quot;android.content.Context&quot;</text>
+  <text x="38" y="150" class="cl">import Bundle from &quot;android.os.Bundle&quot;</text>
+  <text x="38" y="167" class="cl">import Button from &quot;android.widget.Button&quot;</text>
+  <text x="38" y="184" class="cl">import Toast from &quot;android.widget.Toast&quot;</text>
+  <text x="38" y="201" class="cl"></text>
+  <text x="38" y="218" class="cl">class SdkDemoActivity : Activity {</text>
+  <text x="38" y="235" class="cl">  clicks: int = 0</text>
+  <text x="38" y="252" class="cl">  func onCreate(saved: Bundle?) -&gt; nil {</text>
+  <text x="38" y="269" class="cl">    super.onCreate(saved)</text>
+  <text x="38" y="286" class="cl">    prefs = this.getSharedPreferences(</text>
+  <text x="38" y="303" class="cl">      &quot;up_sdk&quot;, Context.MODE_PRIVATE)</text>
+  <text x="38" y="320" class="cl">    btn = Button(this)</text>
+  <text x="38" y="337" class="cl">    btn.setOnClickListener((v) =&gt; {</text>
+  <text x="38" y="354" class="cl">      this.clicks += 1</text>
+  <text x="38" y="371" class="cl">      prefs.edit().putInt(&quot;c&quot;, this.clicks).apply()</text>
+  <text x="38" y="388" class="cl">      Toast.makeText(this, `Click #${this.clicks}`,</text>
+  <text x="38" y="405" class="cl">        Toast.LENGTH_SHORT).show()</text>
+  <text x="38" y="422" class="cl">    })</text>
+  <text x="38" y="439" class="cl">  }</text>
+  <text x="38" y="456" class="cl">}</text>
+  <rect x="488" y="70" width="448" height="443" rx="8" fill="#0c0c0d" stroke="#27272a" stroke-width="1"/>
+  <rect x="488" y="70" width="448" height="28" rx="8" fill="#161618"/>
+  <text x="502" y="88" class="ch">SdkDemoActivity.java (uptrans emit-java)</text>
+  <text x="502" y="116" class="cl">import android.app.Activity;</text>
+  <text x="502" y="133" class="cl">import android.content.Context;</text>
+  <text x="502" y="150" class="cl">import android.content.SharedPreferences;</text>
+  <text x="502" y="167" class="cl">import android.os.Bundle;</text>
+  <text x="502" y="184" class="cl">import android.widget.Button;</text>
+  <text x="502" y="201" class="cl">import android.widget.Toast;</text>
+  <text x="502" y="218" class="cl"></text>
+  <text x="502" y="235" class="cl">public class SdkDemoActivity extends Activity {</text>
+  <text x="502" y="252" class="cl">  public int clicks = 0;</text>
+  <text x="502" y="269" class="cl">  @Override</text>
+  <text x="502" y="286" class="cl">  protected void onCreate(Bundle saved) {</text>
+  <text x="502" y="303" class="cl">    super.onCreate(saved);</text>
+  <text x="502" y="320" class="cl">    SharedPreferences prefs =</text>
+  <text x="502" y="337" class="cl">      this.getSharedPreferences(&quot;up_sdk&quot;, 0);</text>
+  <text x="502" y="354" class="cl">    Button btn = new Button(this);</text>
+  <text x="502" y="371" class="cl">    btn.setOnClickListener((v) -&gt; {</text>
+  <text x="502" y="388" class="cl">      this.clicks += 1;</text>
+  <text x="502" y="405" class="cl">      prefs.edit().putInt(&quot;c&quot;, this.clicks).apply();</text>
+  <text x="502" y="422" class="cl">      Toast.makeText(this, (&quot;Click #&quot; +</text>
+  <text x="502" y="439" class="cl">        (this.clicks)), Toast.LENGTH_SHORT).show();</text>
+  <text x="502" y="456" class="cl">    });</text>
+  <text x="502" y="473" class="cl">  }</text>
+  <text x="502" y="490" class="cl">}</text>
+  <text x="24" y="537" class="ft">Verified: javac -source 8 -target 8 (0 errors) -&gt; d8 --release --min-api 24 -&gt; signed 16 KB APK</text>
+</svg>

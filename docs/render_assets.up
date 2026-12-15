@@ -1,0 +1,315 @@
+##! Pure-up monochrome Light/Dark SVG visual generator for `uptrans` documentation.
+##! Renders architecture and side-by-side Android/iOS interop preview SVGs under `uptrans/docs/assets/`.
+
+import os
+import file
+
+func esc(s: str) -> str {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+func renderArchSvg(dark: bool, outPath: str) -> nil {
+    bg = "#ffffff"
+    fg = "#101216"
+    muted = "#52525b"
+    boxFill = "#fafafa"
+    hiFill = "#101216"
+    hiText = "#ffffff"
+    stroke = "#d4d4d8"
+    lineCol = "#52525b"
+    if dark {
+        bg = "#000000"
+        fg = "#ffffff"
+        muted = "#a1a1aa"
+        boxFill = "#111111"
+        hiFill = "#ffffff"
+        hiText = "#000000"
+        stroke = "#27272a"
+        lineCol = "#a1a1aa"
+    }
+
+    sb = StrBuf()
+    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"360\" viewBox=\"0 0 960 360\">\n")
+    sb.append("  <style>\n")
+    sb.append("    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + muted + "; }\n")
+    sb.append("    .bh { font: 700 13px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .bh-inv { font: 700 13px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + hiText + "; }\n")
+    sb.append("    .bm { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
+    sb.append("    .bm-inv { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + hiText + "; }\n")
+    sb.append("  </style>\n")
+    sb.append("  <rect width=\"960\" height=\"360\" rx=\"10\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <text x=\"24\" y=\"34\" class=\"t\">uptrans Ecosystem Interop Architecture</text>\n")
+    sb.append("  <text x=\"24\" y=\"54\" class=\"sub\">One isomorphic .up codebase compiling to Web (ES2022/JSX), Android (Java SDK + Native JNI), and iOS (Swift + Mach-O C-ABI)</text>\n")
+
+    # Source box (left)
+    sb.append("  <rect x=\"24\" y=\"132\" width=\"200\" height=\"112\" rx=\"8\" fill=\"" + hiFill + "\"/>\n")
+    sb.append("  <text x=\"40\" y=\"160\" class=\"bh-inv\">Shared .up / .upx Source</text>\n")
+    sb.append("  <text x=\"40\" y=\"182\" class=\"bm-inv\">up_ui.up declarative UI</text>\n")
+    sb.append("  <text x=\"40\" y=\"200\" class=\"bm-inv\">Business logic &amp; types</text>\n")
+    sb.append("  <text x=\"40\" y=\"218\" class=\"bm-inv\">Shared UsParser AST</text>\n")
+
+    # Branch lines
+    sb.append("  <path d=\"M224 188 L266 188 L266 106 L300 106\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+    sb.append("  <path d=\"M224 188 L300 188\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+    sb.append("  <path d=\"M224 188 L266 188 L266 286 L300 286\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+
+    # Middle column: uptrans emitters
+    # 1. Web
+    sb.append("  <rect x=\"300\" y=\"72\" width=\"280\" height=\"68\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <text x=\"316\" y=\"96\" class=\"bh\">Web Target (uptrans emit-js / web bundle)</text>\n")
+    sb.append("  <text x=\"316\" y=\"116\" class=\"bm\">ES2022 + React 19 JSX + Source Map v3</text>\n")
+    sb.append("  <text x=\"316\" y=\"130\" class=\"bm\">node_modules linker, CSS, inline SVG</text>\n")
+
+    # 2. Android
+    sb.append("  <rect x=\"300\" y=\"154\" width=\"280\" height=\"86\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + fg + "\" stroke-width=\"1.5\"/>\n")
+    sb.append("  <text x=\"316\" y=\"178\" class=\"bh\">Android Target (emit-java + android bridge)</text>\n")
+    sb.append("  <text x=\"316\" y=\"198\" class=\"bm\">Java 8 Activities + Android SDK imports</text>\n")
+    sb.append("  <text x=\"316\" y=\"214\" class=\"bm\">public static native JNI + _jni.ll thunks</text>\n")
+    sb.append("  <text x=\"316\" y=\"230\" class=\"bm\">Gradle AAR, Kotlin/Compose client, SDK kit</text>\n")
+
+    # 3. iOS
+    sb.append("  <rect x=\"300\" y=\"254\" width=\"280\" height=\"80\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <text x=\"316\" y=\"278\" class=\"bh\">iOS Target (emit-swift + ios bridge)</text>\n")
+    sb.append("  <text x=\"316\" y=\"298\" class=\"bm\">Swift 5.9 + UIKit/SwiftUI/Foundation SDK</text>\n")
+    sb.append("  <text x=\"316\" y=\"314\" class=\"bm\">UpBridge.h + _ios.ll Mach-O C-ABI thunks</text>\n")
+    sb.append("  <text x=\"316\" y=\"328\" class=\"bm\">Swift Package Manager + XCFramework</text>\n")
+
+    # Connectors to right column
+    sb.append("  <line x1=\"580\" y1=\"106\" x2=\"624\" y2=\"106\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+    sb.append("  <line x1=\"580\" y1=\"197\" x2=\"624\" y2=\"197\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+    sb.append("  <line x1=\"580\" y1=\"294\" x2=\"624\" y2=\"294\" stroke=\"" + lineCol + "\" stroke-width=\"1.5\"/>\n")
+
+    # Right column: Ecosystem outputs
+    sb.append("  <rect x=\"624\" y=\"72\" width=\"312\" height=\"68\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <text x=\"640\" y=\"96\" class=\"bh\">Browser &amp; Node.js Runtime</text>\n")
+    sb.append("  <text x=\"640\" y=\"116\" class=\"bm\">dist/bundle.js + bundle.js.map (17 ms cold)</text>\n")
+    sb.append("  <text x=\"640\" y=\"130\" class=\"bm\">Zero Webpack / Vite / Rollup dependency</text>\n")
+
+    sb.append("  <rect x=\"624\" y=\"154\" width=\"312\" height=\"86\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <text x=\"640\" y=\"178\" class=\"bh\">Android Studio / ART / NDK Ecosystem</text>\n")
+    sb.append("  <text x=\"640\" y=\"198\" class=\"bm\">javac -source 8 + d8 --release + aapt2</text>\n")
+    sb.append("  <text x=\"640\" y=\"214\" class=\"bm\">arm64-v8a &amp; x86_64 libupapp.so (memLive=0)</text>\n")
+    sb.append("  <text x=\"640\" y=\"230\" class=\"bm\">SharedPreferences, Toast, Intent, Compose</text>\n")
+
+    sb.append("  <rect x=\"624\" y=\"254\" width=\"312\" height=\"80\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <text x=\"640\" y=\"278\" class=\"bh\">Xcode / SwiftUI / UIKit Ecosystem</text>\n")
+    sb.append("  <text x=\"640\" y=\"298\" class=\"bm\">Mach-O arm64 device + arm64/x64 sim (.a)</text>\n")
+    sb.append("  <text x=\"640\" y=\"314\" class=\"bm\">Zero-leak up_ios_* &amp; up_native_* C-ABI</text>\n")
+    sb.append("  <text x=\"640\" y=\"328\" class=\"bm\">UserDefaults, Haptics, UIPasteboard, SPM</text>\n")
+
+    sb.append("</svg>\n")
+    file.writeAll(outPath, sb.str())
+}
+
+func renderCodePreviewSvg(title: str, subtitle: str, leftHdr: str, leftLines: list<str>, rightHdr: str, rightLines: list<str>, footerLine: str, dark: bool, outPath: str) -> nil {
+    bg = "#ffffff"
+    fg = "#101216"
+    muted = "#52525b"
+    boxFill = "#fafafa"
+    hdrFill = "#f4f4f5"
+    stroke = "#e4e4e7"
+    if dark {
+        bg = "#000000"
+        fg = "#ffffff"
+        muted = "#a1a1aa"
+        boxFill = "#0c0c0d"
+        hdrFill = "#161618"
+        stroke = "#27272a"
+    }
+
+    maxLines = len(leftLines)
+    if len(rightLines) > maxLines { maxLines = len(rightLines) }
+    codeH = 38 + maxLines * 17 + 14
+    totalH = 74 + codeH + 44
+
+    sb = StrBuf()
+    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"" + str(totalH) + "\" viewBox=\"0 0 960 " + str(totalH) + "\">\n")
+    sb.append("  <style>\n")
+    sb.append("    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + muted + "; }\n")
+    sb.append("    .ch { font: 700 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .cl { font: 400 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .ft { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
+    sb.append("  </style>\n")
+    sb.append("  <rect width=\"960\" height=\"" + str(totalH) + "\" rx=\"10\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <text x=\"24\" y=\"34\" class=\"t\">" + esc(title) + "</text>\n")
+    sb.append("  <text x=\"24\" y=\"54\" class=\"sub\">" + esc(subtitle) + "</text>\n")
+
+    # Left panel
+    sb.append("  <rect x=\"24\" y=\"70\" width=\"448\" height=\"" + str(codeH) + "\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <rect x=\"24\" y=\"70\" width=\"448\" height=\"28\" rx=\"8\" fill=\"" + hdrFill + "\"/>\n")
+    sb.append("  <text x=\"38\" y=\"88\" class=\"ch\">" + esc(leftHdr) + "</text>\n")
+    for i in range(len(leftLines)) {
+        y = 116 + i * 17
+        sb.append("  <text x=\"38\" y=\"" + str(y) + "\" class=\"cl\">" + esc(leftLines[i]) + "</text>\n")
+    }
+
+    # Right panel
+    sb.append("  <rect x=\"488\" y=\"70\" width=\"448\" height=\"" + str(codeH) + "\" rx=\"8\" fill=\"" + boxFill + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
+    sb.append("  <rect x=\"488\" y=\"70\" width=\"448\" height=\"28\" rx=\"8\" fill=\"" + hdrFill + "\"/>\n")
+    sb.append("  <text x=\"502\" y=\"88\" class=\"ch\">" + esc(rightHdr) + "</text>\n")
+    for i in range(len(rightLines)) {
+        y = 116 + i * 17
+        sb.append("  <text x=\"502\" y=\"" + str(y) + "\" class=\"cl\">" + esc(rightLines[i]) + "</text>\n")
+    }
+
+    # Footer verification strip
+    fy = 70 + codeH + 24
+    sb.append("  <text x=\"24\" y=\"" + str(fy) + "\" class=\"ft\">" + esc(footerLine) + "</text>\n")
+    sb.append("</svg>\n")
+    file.writeAll(outPath, sb.str())
+}
+
+func main() {
+    cwd = os.cwd()
+    assetsDir = cwd + "/docs/assets"
+    if !file.exists(cwd + "/src/cli.up") && file.exists(cwd + "/uptrans/src/cli.up") {
+        assetsDir = cwd + "/uptrans/docs/assets"
+    }
+    file.mkdirAll(assetsDir)
+
+    renderArchSvg(true, assetsDir + "/ecosystem_arch_dark.svg")
+    renderArchSvg(false, assetsDir + "/ecosystem_arch_light.svg")
+
+    andLeft = [
+        "import Activity from \"android.app.Activity\"",
+        "import Context from \"android.content.Context\"",
+        "import Bundle from \"android.os.Bundle\"",
+        "import Button from \"android.widget.Button\"",
+        "import Toast from \"android.widget.Toast\"",
+        "",
+        "class SdkDemoActivity : Activity {",
+        "  clicks: int = 0",
+        "  func onCreate(saved: Bundle?) -> nil {",
+        "    super.onCreate(saved)",
+        "    prefs = this.getSharedPreferences(",
+        "      \"up_sdk\", Context.MODE_PRIVATE)",
+        "    btn = Button(this)",
+        "    btn.setOnClickListener((v) => {",
+        "      this.clicks += 1",
+        "      prefs.edit().putInt(\"c\", this.clicks).apply()",
+        "      Toast.makeText(this, `Click #${this.clicks}`,",
+        "        Toast.LENGTH_SHORT).show()",
+        "    })",
+        "  }",
+        "}"
+    ]
+    andRight = [
+        "import android.app.Activity;",
+        "import android.content.Context;",
+        "import android.content.SharedPreferences;",
+        "import android.os.Bundle;",
+        "import android.widget.Button;",
+        "import android.widget.Toast;",
+        "",
+        "public class SdkDemoActivity extends Activity {",
+        "  public int clicks = 0;",
+        "  @Override",
+        "  protected void onCreate(Bundle saved) {",
+        "    super.onCreate(saved);",
+        "    SharedPreferences prefs =",
+        "      this.getSharedPreferences(\"up_sdk\", 0);",
+        "    Button btn = new Button(this);",
+        "    btn.setOnClickListener((v) -> {",
+        "      this.clicks += 1;",
+        "      prefs.edit().putInt(\"c\", this.clicks).apply();",
+        "      Toast.makeText(this, (\"Click #\" +",
+        "        (this.clicks)), Toast.LENGTH_SHORT).show();",
+        "    });",
+        "  }",
+        "}"
+    ]
+    renderCodePreviewSvg(
+        "Android SDK Interop: uptrans emit-java",
+        "Isomorphic .up Android Activity transpiled to Java 8 and verified with javac -classpath android-34/android.jar + d8",
+        "SdkDemoActivity.up (input)",
+        andLeft,
+        "SdkDemoActivity.java (uptrans emit-java)",
+        andRight,
+        "Verified: javac -source 8 -target 8 (0 errors) -> d8 --release --min-api 24 -> signed 16 KB APK",
+        true,
+        assetsDir + "/android_java_preview_dark.svg"
+    )
+    renderCodePreviewSvg(
+        "Android SDK Interop: uptrans emit-java",
+        "Isomorphic .up Android Activity transpiled to Java 8 and verified with javac -classpath android-34/android.jar + d8",
+        "SdkDemoActivity.up (input)",
+        andLeft,
+        "SdkDemoActivity.java (uptrans emit-java)",
+        andRight,
+        "Verified: javac -source 8 -target 8 (0 errors) -> d8 --release --min-api 24 -> signed 16 KB APK",
+        false,
+        assetsDir + "/android_java_preview_light.svg"
+    )
+
+    iosLeft = [
+        "import Foundation from \"Foundation\"",
+        "import UIKit from \"UIKit\"",
+        "",
+        "func int.doubled() -> int => it * 2",
+        "",
+        "class ProfileViewController : UIViewController {",
+        "  tapCount: int = 0",
+        "  func viewDidLoad() -> nil {",
+        "    super.viewDidLoad()",
+        "    this.tapCount = UserDefaults.standard",
+        "      .integer(forKey = \"up_taps\")",
+        "    label = UILabel()",
+        "    label.text = `Taps: ${this.tapCount}`",
+        "    this.view.addSubview(label)",
+        "  }",
+        "  func incrementAndSave() -> int {",
+        "    this.tapCount += 1",
+        "    return this.tapCount.doubled()",
+        "  }",
+        "}"
+    ]
+    iosRight = [
+        "import Foundation",
+        "import UIKit",
+        "",
+        "public extension Int {",
+        "  public func doubled() -> Int {",
+        "    let it = self",
+        "    return (it * 2)",
+        "  }",
+        "}",
+        "",
+        "public class ProfileViewController: UIViewController {",
+        "  public var tapCount: Int = 0",
+        "  override public func viewDidLoad() {",
+        "    super.viewDidLoad()",
+        "    self.tapCount = UserDefaults.standard",
+        "      .integer(forKey: \"up_taps\")",
+        "    var label = UILabel()",
+        "    label.text = \"Taps: \\(self.tapCount)\"",
+        "    self.view.addSubview(label)",
+        "  }",
+        "}"
+    ]
+    renderCodePreviewSvg(
+        "iOS SDK Interop: uptrans emit-swift + Mach-O C-ABI",
+        "Isomorphic .up UIKit controller lowered to Swift 5.9 + native Mach-O arm64 static library (.a)",
+        "ProfileViewController.up (input)",
+        iosLeft,
+        "ProfileViewController.swift (uptrans emit-swift)",
+        iosRight,
+        "Verified: Mach-O 64-bit arm64 (110 KB) + arm64-sim (110 KB) + x86_64-sim (87 KB) with _up_ios_* & _up_native_* symbols",
+        true,
+        assetsDir + "/ios_swift_preview_dark.svg"
+    )
+    renderCodePreviewSvg(
+        "iOS SDK Interop: uptrans emit-swift + Mach-O C-ABI",
+        "Isomorphic .up UIKit controller lowered to Swift 5.9 + native Mach-O arm64 static library (.a)",
+        "ProfileViewController.up (input)",
+        iosLeft,
+        "ProfileViewController.swift (uptrans emit-swift)",
+        iosRight,
+        "Verified: Mach-O 64-bit arm64 (110 KB) + arm64-sim (110 KB) + x86_64-sim (87 KB) with _up_ios_* & _up_native_* symbols",
+        false,
+        assetsDir + "/ios_swift_preview_light.svg"
+    )
+
+    print("Rendered 6 monochrome Light/Dark SVGs to " + assetsDir)
+}

@@ -13,12 +13,20 @@ import UsNode from upx_ast
 import BundleOptions, bundleParseAny, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot from bundler
 import interopLoadTypes from js_interop
 import usLspRun from uptrans_lsp
+import uptransEmitJava, javaClassNameFromPath from java_emit
+import uptransGenerateAndroidBridge from android_bridge
+import uptransEmitSwift from swift_emit
+import uptransGenerateIosBridge from ios_bridge
 
 func uptransUsage() -> str {
-    return """uptrans 0.1.0 (ES2022 Transpiler and Web Bundler for up)
+    return """uptrans 0.1.0 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
 
 Usage:
   uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--no-check]
+  uptrans emit-java <in.up> -o <out.java|dir> [--package <pkg>] [--class <Name>] [--android]
+  uptrans emit-swift <in.up> -o <out.swift|dir> [--module <Name>]
+  uptrans android bridge <in.up> -o <out_dir> [--package <pkg>] [--lib <name>] [--gradle]
+  uptrans ios bridge <in.up> -o <out_dir> [--module <Name>] [--spm]
   uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check]
   uptrans check <file.up|file.upx|dir>          Strict static type-check (.up.d.type + .d.ts)
   uptrans lsp                                   Start uptrans Language Server (stdio)
@@ -173,6 +181,159 @@ func uptransCmdWebBundle(args: list<str>) -> int {
     return 0
 }
 
+func uptransCmdEmitJava(args: list<str>) -> int {
+    inPath = ""
+    outPath = ""
+    pkg = ""
+    cls = ""
+    androidMode = false
+    i = 2
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
+        else if a == "--package" && i + 1 < len(args) { i += 1; pkg = args[i] }
+        else if a == "--class" && i + 1 < len(args) { i += 1; cls = args[i] }
+        else if a == "--android" { androidMode = true }
+        else if !a.startsWith("-") { inPath = a }
+        i += 1
+    }
+    if inPath == "" {
+        io.eprintln("uptrans emit-java: missing input .up file")
+        return 1
+    }
+    if !file.exists(inPath) {
+        io.eprintln("uptrans emit-java: file not found: " + inPath)
+        return 1
+    }
+    src = file.readAll(inPath)
+    res = uptransEmitJava(src, inPath, pkg, cls, androidMode)
+    if outPath == "" {
+        outPath = res.className + ".java"
+    } else if file.isDir(outPath) || outPath.endsWith("/") {
+        baseDir = outPath
+        if baseDir.endsWith("/") { baseDir = baseDir.slice(0, len(baseDir) - 1) }
+        file.mkdirAll(baseDir)
+        outPath = baseDir + "/" + res.className + ".java"
+    } else {
+        parent = loaderDirOf(outPath)
+        if parent != "" && parent != "." { file.mkdirAll(parent) }
+    }
+    file.writeAll(outPath, res.java)
+    print("uptrans emit-java: " + outPath + " (class " + res.className + ")")
+    return 0
+}
+
+func uptransCmdAndroidBridge(args: list<str>) -> int {
+    inPath = ""
+    outDir = "android-bridge"
+    pkg = "dev.uplang.android"
+    libName = "upapp"
+    withGradle = false
+    i = 3
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outDir = args[i] }
+        else if a == "--package" && i + 1 < len(args) { i += 1; pkg = args[i] }
+        else if a == "--lib" && i + 1 < len(args) { i += 1; libName = args[i] }
+        else if a == "--gradle" { withGradle = true }
+        else if !a.startsWith("-") { inPath = a }
+        i += 1
+    }
+    if inPath == "" {
+        io.eprintln("uptrans android bridge: missing input .up file")
+        return 1
+    }
+    res = uptransGenerateAndroidBridge(inPath, outDir, pkg, libName, withGradle)
+    if !res.ok {
+        io.eprintln("uptrans android bridge failed: " + res.errMsg)
+        return 1
+    }
+    print("uptrans android bridge: generated " + res.bridgeJavaPath)
+    print("  sdk adapter: " + res.sdkAdapterPath)
+    if res.jniIrPath != "" {
+        print("  native jni:  " + res.jniIrPath)
+    }
+    if res.gradlePath != "" {
+        print("  gradle:      " + res.gradlePath)
+        print("  manifest:    " + res.manifestPath)
+        print("  kotlin:      " + res.kotlinSamplePath)
+    }
+    return 0
+}
+
+func uptransCmdEmitSwift(args: list<str>) -> int {
+    inPath = ""
+    outPath = ""
+    modName = ""
+    i = 2
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
+        else if a == "--module" && i + 1 < len(args) { i += 1; modName = args[i] }
+        else if !a.startsWith("-") { inPath = a }
+        i += 1
+    }
+    if inPath == "" {
+        io.eprintln("uptrans emit-swift: missing input .up file")
+        return 1
+    }
+    if !file.exists(inPath) {
+        io.eprintln("uptrans emit-swift: file not found: " + inPath)
+        return 1
+    }
+    src = file.readAll(inPath)
+    res = uptransEmitSwift(src, inPath, modName)
+    if outPath == "" {
+        outPath = res.moduleName + ".swift"
+    } else if file.isDir(outPath) || outPath.endsWith("/") {
+        baseDir = outPath
+        if baseDir.endsWith("/") { baseDir = baseDir.slice(0, len(baseDir) - 1) }
+        file.mkdirAll(baseDir)
+        outPath = baseDir + "/" + res.moduleName + ".swift"
+    } else {
+        parent = loaderDirOf(outPath)
+        if parent != "" && parent != "." { file.mkdirAll(parent) }
+    }
+    file.writeAll(outPath, res.swift)
+    print("uptrans emit-swift: " + outPath + " (module " + res.moduleName + ")")
+    return 0
+}
+
+func uptransCmdIosBridge(args: list<str>) -> int {
+    inPath = ""
+    outDir = "ios-bridge"
+    modName = ""
+    withSpm = false
+    i = 3
+    while i < len(args) {
+        a = args[i]
+        if a == "-o" && i + 1 < len(args) { i += 1; outDir = args[i] }
+        else if a == "--module" && i + 1 < len(args) { i += 1; modName = args[i] }
+        else if a == "--spm" { withSpm = true }
+        else if !a.startsWith("-") { inPath = a }
+        i += 1
+    }
+    if inPath == "" {
+        io.eprintln("uptrans ios bridge: missing input .up file")
+        return 1
+    }
+    res = uptransGenerateIosBridge(inPath, outDir, modName, withSpm)
+    if !res.ok {
+        io.eprintln("uptrans ios bridge failed: " + res.errMsg)
+        return 1
+    }
+    print("uptrans ios bridge: generated " + res.swiftBridgePath)
+    print("  header:    " + res.headerPath)
+    print("  modulemap: " + res.moduleMapPath)
+    if res.iosIrPath != "" {
+        print("  native ir: " + res.iosIrPath)
+    }
+    if res.packageSwiftPath != "" {
+        print("  spm:       " + res.packageSwiftPath)
+    }
+    return 0
+}
+
 func uptransRunCli(args: list<str>) -> int {
     if len(args) < 2 {
         print(uptransUsage())
@@ -180,7 +341,7 @@ func uptransRunCli(args: list<str>) -> int {
     }
     cmd = args[1]
     if cmd == "version" || cmd == "--version" || cmd == "-v" {
-        print("uptrans 0.1.0 (ES2022 Transpiler and Web Bundler for up)")
+        print("uptrans 0.1.0 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)")
         return 0
     }
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
@@ -189,6 +350,10 @@ func uptransRunCli(args: list<str>) -> int {
     }
     if cmd == "check" { return uptransCmdCheck(args) }
     if cmd == "emit-js" { return uptransCmdEmitJs(args) }
+    if cmd == "emit-java" { return uptransCmdEmitJava(args) }
+    if cmd == "emit-swift" { return uptransCmdEmitSwift(args) }
+    if cmd == "android" && len(args) >= 3 && args[2] == "bridge" { return uptransCmdAndroidBridge(args) }
+    if cmd == "ios" && len(args) >= 3 && args[2] == "bridge" { return uptransCmdIosBridge(args) }
     if cmd == "web" && len(args) >= 3 && args[2] == "bundle" { return uptransCmdWebBundle(args) }
     if cmd == "lsp" { return usLspRun() }
     io.eprintln("uptrans: unknown command '" + cmd + "'")
