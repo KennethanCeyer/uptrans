@@ -1357,15 +1357,20 @@ class JsEmitter {
             }
             # Translate up-only method aliases cleanly to native JS methods
             mn = n.s1
+            if mn == "lock" && len(n.kids) == 0 {
+                this.w("((__r) => (typeof WeakRef !== \"undefined\" && __r instanceof WeakRef ? __r.deref() : __r.lock()))(")
+                this.emitExpr(n.a)
+                this.w(")")
+                return
+            }
             if mn == "toUpper" { mn = "toUpperCase" }
             else if mn == "toLower" { mn = "toLowerCase" }
             else if mn == "toStr" { mn = "toString" }
             else if mn == "contains" { mn = "includes" }
-            else if mn == "any" && len(n.kids) == 1 { mn = "some" }
-            else if mn == "all" && len(n.kids) == 1 { mn = "every" }
+            else if mn == "any" && len(n.kids) == 1 && this.p.nodes[n.kids[0]].kind == UsNode.ArrowFunc { mn = "some" }
+            else if mn == "all" && len(n.kids) == 1 && this.p.nodes[n.kids[0]].kind == UsNode.ArrowFunc { mn = "every" }
             else if mn == "for_each" && len(n.kids) == 1 { mn = "forEach" }
             else if mn == "fold" { mn = "reduce" }
-            else if mn == "lock" && len(n.kids) == 0 { mn = "deref" }
             this.emitExpr(n.a)
             this.w("." + mn + "(")
             # Handle up `.reduce(init) { acc, x => ... }` argument order flip to JS `.reduce(fn, init)`

@@ -181,6 +181,31 @@ main()
     assertEq(out, "upx:14")
 }
 
+test "js_emit preserves Promise.all and user class .lock() methods" {
+    src = """class Vault {
+    locked: bool = false
+    func lock() { this.locked = true }
+}
+async func main() {
+    v = new Vault()
+    v.lock()
+    vals = await Promise.all([Promise.resolve(1), Promise.resolve(2)])
+    ok = vals.all((x) => x > 0)
+    print(str(v.locked) + ":" + str(ok) + ":" + str(vals[0] + vals[1]))
+}
+main()
+"""
+    p = usParseSource(src, "lock_promise_all.up")
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "lock_promise_all.up", "lock_promise_all.mjs")
+    assertTrue(em.js.contains("Promise.all("))
+    assertTrue(em.js.contains(".every("))
+    tmp = "/tmp/uptrans_lock_promise_all.mjs"
+    file.writeAll(tmp, em.js)
+    out = process.capture("node '" + tmp + "'").trim()
+    assertEq(out, "true:true:3")
+}
+
 test "bundleWeb preserves inline head scripts and exact multiline template indentation" {
     base = "/tmp/uptrans_inline_html_test"
     _ = process.exec("rm -rf '" + base + "' && mkdir -p '" + base + "/src' '" + base + "/dist'")
