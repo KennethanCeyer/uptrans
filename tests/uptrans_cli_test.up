@@ -1,4 +1,5 @@
 import file
+import os
 import process
 import uptransRunCli, uptransUsage from cli
 
@@ -17,8 +18,14 @@ test "uptrans CLI dispatches version, help, check, emit-js, and web bundle" {
     au = List<str>(); au.push("uptrans"); au.push("unknown_cmd")
     assertEq(uptransRunCli(au), 1)
 
-    tmpDir = "/tmp/uptrans_cli_test"
-    process.exec("rm -rf '" + tmpDir + "'")
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    tmpDir = td + "/uptrans_cli_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + tmpDir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + tmpDir + "'")
+    }
     file.mkdirAll(tmpDir + "/src")
     file.writeAll(tmpDir + "/src/hello.up", """
 func double(x: int) -> int => x * 2

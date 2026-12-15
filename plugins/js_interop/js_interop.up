@@ -34,16 +34,29 @@ func interopStripJsExt(spec: str) -> str {
     return spec
 }
 
+func interopIsDriveAbs(p: str) -> bool {
+    return len(p) >= 2 && p.byteAt(1) == 58
+}
+
 func interopNormalizePath(baseDir: str, rel: str) -> str {
-    raw = baseDir + "/" + rel
+    nb = baseDir.replace("\\", "/")
+    nr = rel.replace("\\", "/")
+    raw = nb + "/" + nr
+    if nr.startsWith("/") || interopIsDriveAbs(nr) {
+        raw = nr
+    }
     parts = raw.split("/")
     stack = List<str>()
-    isAbs = raw.startsWith("/")
+    isSlashAbs = raw.startsWith("/")
+    isDrive = interopIsDriveAbs(raw)
+    isAbs = isSlashAbs || isDrive
     for i in range(len(parts)) {
         seg = parts[i]
         if seg == "" || seg == "." { continue }
         if seg == ".." {
-            if len(stack) > 0 && stack[len(stack) - 1] != ".." {
+            minKeep = 0
+            if isDrive { minKeep = 1 }
+            if len(stack) > minKeep && stack[len(stack) - 1] != ".." {
                 stack.pop()
             } else if !isAbs {
                 stack.push("..")
@@ -53,7 +66,7 @@ func interopNormalizePath(baseDir: str, rel: str) -> str {
         }
     }
     sb = StrBuf()
-    if isAbs { sb.append("/") }
+    if isSlashAbs { sb.append("/") }
     for i in range(len(stack)) {
         if i > 0 { sb.append("/") }
         sb.append(stack[i])
@@ -93,7 +106,7 @@ func interopResolveImport(fromFile: str, spec: str, projectRoot: str) -> Interop
         }
         return InteropTarget(spec, "json", "", false)
     }
-    if !spec.startsWith(".") && !spec.startsWith("/") {
+    if !spec.startsWith(".") && !spec.startsWith("/") && !interopIsDriveAbs(spec) {
         return InteropTarget(spec, "pkg", "", false)
     }
     baseDir = loaderDirOf(fromFile)

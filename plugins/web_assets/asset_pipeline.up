@@ -3,6 +3,7 @@
 # CSS url(...) rewriting, CSS/SVG minification, and optional gzip pre-compression.
 
 import file
+import os
 import crypto
 import process
 import loaderDirOf from loader
@@ -41,9 +42,47 @@ func assetMimeType(p: str) -> str {
 }
 
 func assetBaseName(p: str) -> str {
-    idx = p.lastIndexOf("/")
-    if idx < 0 { return p }
-    return p.readN(idx + 1, len(p) - idx - 1).toStr()
+    np = p.replace("\\", "/")
+    idx = np.lastIndexOf("/")
+    if idx < 0 { return np }
+    return np.readN(idx + 1, len(np) - idx - 1).toStr()
+}
+
+func assetHexNibble(b: int) -> int {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    return 0
+}
+
+func assetHexToBase64(hx: str) -> str {
+    tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    nBytes = len(hx) >> 1
+    sb = StrBuf()
+    i = 0
+    while i < nBytes {
+        b0 = (assetHexNibble(hx.byteAt(i * 2)) << 4) | assetHexNibble(hx.byteAt(i * 2 + 1))
+        has1 = i + 1 < nBytes
+        has2 = i + 2 < nBytes
+        b1 = 0
+        b2 = 0
+        if has1 { b1 = (assetHexNibble(hx.byteAt((i + 1) * 2)) << 4) | assetHexNibble(hx.byteAt((i + 1) * 2 + 1)) }
+        if has2 { b2 = (assetHexNibble(hx.byteAt((i + 2) * 2)) << 4) | assetHexNibble(hx.byteAt((i + 2) * 2 + 1)) }
+        sb.appendByte(byte(tbl.byteAt(b0 >> 2)))
+        sb.appendByte(byte(tbl.byteAt(((b0 & 3) << 4) | (b1 >> 4))))
+        if has1 {
+            sb.appendByte(byte(tbl.byteAt(((b1 & 15) << 2) | (b2 >> 6))))
+        } else {
+            sb.append("=")
+        }
+        if has2 {
+            sb.appendByte(byte(tbl.byteAt(b2 & 63)))
+        } else {
+            sb.append("=")
+        }
+        i += 3
+    }
+    return sb.str()
 }
 
 func assetStripQuery(u: str) -> str {
@@ -167,15 +206,14 @@ func assetProcessFile(srcPath: str, outDir: str, inlineLimit: int, gzipOut: bool
         emName = stem + "-" + h8 + ext
         emPath = assetsDir + "/" + emName
         file.writeAll(emPath, minSvg)
-        if gzipOut { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
+        if gzipOut && os.platform() != "windows" { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
         return AssetResult(srcPath, "/assets/" + emName, emPath, len(rawSvg), len(minSvg), false)
     }
-    # Binary font/image asset: content-hash via sha256sum (binary-safe!)
-    hashLine = process.capture("sha256sum '" + srcPath + "' 2>/dev/null").trim()
-    h8 = "00000000"
-    if len(hashLine) >= 8 { h8 = hashLine.readN(0, 8).toStr() }
+    # Binary font/image asset: pure-up binary-safe hashing, base64 inlining, and file emission
+    hexData = file.readHex(srcPath)
+    h8 = crypto.sha256(hexData).readN(0, 8).toStr()
     if inlineLimit > 0 && rawSize > 0 && rawSize <= inlineLimit {
-        b64 = process.capture("base64 -w 0 '" + srcPath + "' 2>/dev/null").trim()
+        b64 = assetHexToBase64(hexData)
         if b64 != "" {
             return AssetResult(srcPath, "data:" + assetMimeType(srcPath) + ";base64," + b64, "", rawSize, rawSize, true)
         }
@@ -184,8 +222,8 @@ func assetProcessFile(srcPath: str, outDir: str, inlineLimit: int, gzipOut: bool
     file.mkdirAll(assetsDir)
     emName = stem + "-" + h8 + ext
     emPath = assetsDir + "/" + emName
-    process.exec("cp '" + srcPath + "' '" + emPath + "'")
-    if gzipOut { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
+    file.writeHex(emPath, hexData)
+    if gzipOut && os.platform() != "windows" { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
     return AssetResult(srcPath, "/assets/" + emName, emPath, rawSize, rawSize, false)
 }
 

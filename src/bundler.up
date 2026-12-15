@@ -20,7 +20,7 @@ import usCheckProgram from upx_types
 import JsEmitResult, usEmitJs from js_emit
 import SourceMapBuilder from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
-import InteropTarget, interopResolveImport, interopLoadTypes, interopNormalizePath, interopStripJsExt from js_interop
+import InteropTarget, interopResolveImport, interopLoadTypes, interopNormalizePath, interopStripJsExt, interopIsDriveAbs from js_interop
 import assetProcessCss, assetProcessFile, assetBaseName from asset_pipeline
 import NpmLinkResult, npmLinkWebApp from npm_linker
 
@@ -123,9 +123,10 @@ func bundleEmitSingleFile(srcPath: str, outJs: str, emitMap: bool, strictTypes: 
             return res
         }
     }
-    outDir = loaderDirOf(outJs)
+    normOutJs = outJs.replace("\\", "/")
+    outDir = loaderDirOf(normOutJs)
     if outDir != "" && outDir != "." { file.mkdirAll(outDir) }
-    baseJs = assetBaseName(outJs)
+    baseJs = assetBaseName(normOutJs)
     em = usEmitJs(p, src, srcPath, baseJs)
     jsOut = em.js
     if emitMap {
@@ -141,22 +142,43 @@ func bundleEmitSingleFile(srcPath: str, outJs: str, emitMap: bool, strictTypes: 
     return res
 }
 
+func bundleCollectSourceFiles(dir: str, out: List<str>) -> nil {
+    if !file.isDir(dir) { return }
+    entries = file.listDir(dir)
+    entries.sort()
+    base = dir.replace("\\", "/")
+    if base.endsWith("/") && len(base) > 1 { base = base.slice(0, len(base) - 1) }
+    for i in range(len(entries)) {
+        e = entries[i]
+        if e == "." || e == ".." || e == ".git" || e == "node_modules" { continue }
+        full = base + "/" + e
+        if file.isDir(full) {
+            bundleCollectSourceFiles(full, out)
+        } else if e.endsWith(".up") || e.endsWith(".upx") || e.endsWith(".us") || e.endsWith(".usx") {
+            out.push(full)
+        }
+    }
+}
+
 # Transpile an entire directory tree of `.up` / `.upx` (and legacy `.us` / `.usx`) files into `outDir/*.js` (+ `.js.map`).
 func bundleEmitDir(srcDir: str, outDir: str, emitMap: bool, strictTypes: bool) -> BundleResult {
     res = BundleResult()
-    found = process.capture("find '" + srcDir + "' \\( -name '*.up' -o -name '*.upx' -o -name '*.us' -o -name '*.usx' \\) -not -path '*/node_modules/*' | sort")
-    lines = found.split("\n")
+    files = List<str>()
+    bundleCollectSourceFiles(srcDir, files)
+    srcBase = srcDir.replace("\\", "/")
+    if srcBase.endsWith("/") && len(srcBase) > 1 { srcBase = srcBase.slice(0, len(srcBase) - 1) }
+    outBase = outDir.replace("\\", "/")
+    if outBase.endsWith("/") && len(outBase) > 1 { outBase = outBase.slice(0, len(outBase) - 1) }
     reg = TypeRegistry()
     cnt = 0
-    for i in range(len(lines)) {
-        fp = lines[i].trim()
-        if fp == "" { continue }
+    for i in range(len(files)) {
+        fp = files[i]
         rel = fp
-        if rel.startsWith(srcDir + "/") {
-            rel = rel.readN(len(srcDir) + 1, len(rel) - len(srcDir) - 1).toStr()
+        if rel.startsWith(srcBase + "/") {
+            rel = rel.readN(len(srcBase) + 1, len(rel) - len(srcBase) - 1).toStr()
         }
         outRel = interopStripJsExt(rel) + ".js"
-        outJs = outDir + "/" + outRel
+        outJs = outBase + "/" + outRel
         r = bundleEmitSingleFile(fp, outJs, emitMap, strictTypes, reg)
         if !r.ok {
             res.errMsg = fp + ": " + r.errMsg
@@ -212,7 +234,7 @@ class ModuleGraph {
                 if imp.i1 == 1 { continue }
                 tgt = interopResolveImport(filePath, imp.s1, projectRoot)
                 if tgt.kind == "css" {
-                    if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") {
+                    if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") || interopIsDriveAbs(tgt.resolvedPath) {
                         this.cssFiles.push(tgt.resolvedPath)
                     } else {
                         this.externalPkgs.push(imp.s1)
@@ -246,7 +268,7 @@ class ModuleGraph {
 # Bundles all `.us`/`.usx`/`.js` modules into one clean JS file + merged VLQ Source Map v3 + CSS!
 func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) -> BundleResult {
     res = BundleResult()
-    outJs = opts.outPath
+    outJs = opts.outPath.replace("\\", "/")
     outDir = loaderDirOf(outJs)
     if outJs.endsWith("/") || (!outJs.endsWith(".js") && !outJs.endsWith(".mjs")) {
         outDir = outJs
@@ -441,7 +463,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         res.outMapPath = mapPath
     }
     file.writeAll(outJs, jsOut)
-    if opts.compress {
+    if opts.compress && os.platform() != "windows" {
         process.exec("gzip -kf -9 '" + outJs + "' 2>/dev/null || true")
     }
 
@@ -471,7 +493,8 @@ func bundleWeb(opts: BundleOptions) -> BundleResult {
         res.errMsg = "entry file not found: " + opts.entry
         return res
     }
-    if !opts.entry.startsWith("/") {
+    opts.entry = opts.entry.replace("\\", "/")
+    if !opts.entry.startsWith("/") && !interopIsDriveAbs(opts.entry) {
         opts.entry = interopNormalizePath(os.cwd(), opts.entry)
     }
     opts.projectRoot = bundleFindProjectRoot(loaderDirOf(opts.entry))

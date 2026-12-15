@@ -1,4 +1,5 @@
 import file
+import os
 import process
 import smEncodeVlq, smJsonEscape, SourceMapBuilder from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
@@ -71,8 +72,11 @@ main()
     em = usEmitJs(p, src, "v8_check.us", "v8_check.mjs")
     assertTrue(em.usedConcurrency)
     assertTrue(em.usedHelpers)
-    file.writeAll("/tmp/upx_v8_check.mjs", em.js)
-    out = process.capture("node /tmp/upx_v8_check.mjs 2>&1").trim()
+    tdV8 = file.tempDir().replace("\\", "/")
+    if tdV8.endsWith("/") && len(tdV8) > 1 { tdV8 = tdV8.slice(0, len(tdV8) - 1) }
+    v8Path = tdV8 + "/upx_v8_check.mjs"
+    file.writeAll(v8Path, em.js)
+    out = process.capture("node \"" + v8Path + "\" 2>&1").trim()
     if out != "45 190 40,30 42 fast 7" {
         throw "node output mismatch: " + out
     }
@@ -106,7 +110,9 @@ test "web_assets plugin processes CSS, fonts, SVG minification, and data-URI inl
     assertEq(assetMinifyCss("/* c */ body {  color: red; \n }"), "body { color: red; }")
     assertEq(assetMinifySvg("<!-- x --><svg>  <rect/> </svg>"), "<svg> <rect/> </svg>")
 
-    tmpDir = "/tmp/upx_asset_test"
+    tdAsset = file.tempDir().replace("\\", "/")
+    if tdAsset.endsWith("/") && len(tdAsset) > 1 { tdAsset = tdAsset.slice(0, len(tdAsset) - 1) }
+    tmpDir = tdAsset + "/upx_asset_test"
     file.mkdirAll(tmpDir + "/src")
     file.mkdirAll(tmpDir + "/dist")
     file.writeAll(tmpDir + "/src/tiny.svg", "<!-- comment --><svg><circle r='5'/></svg>")
@@ -122,8 +128,14 @@ test "web_assets plugin processes CSS, fonts, SVG minification, and data-URI inl
 }
 
 test "upx web bundle natively bundles multi-module .us + .css and maps runtime errors back to .us via Source Map v3" {
-    tmpDir = "/tmp/upx_native_bundle_test"
-    process.exec("rm -rf '" + tmpDir + "'")
+    tdNative = file.tempDir().replace("\\", "/")
+    if tdNative.endsWith("/") && len(tdNative) > 1 { tdNative = tdNative.slice(0, len(tdNative) - 1) }
+    tmpDir = tdNative + "/upx_native_bundle_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + tmpDir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + tmpDir + "'")
+    }
     file.mkdirAll(tmpDir + "/src")
     file.writeAll(tmpDir + "/src/math.us", """export func add(a: int, b: int) -> int {
     return a + b
@@ -151,10 +163,15 @@ if process.env.TRIGGER_ERR == "1" {
     assertTrue(file.exists(br.outMapPath))
     assertTrue(file.exists(br.outCssPath))
     # Execute bundle in Node.js V8!
-    out = process.capture("node '" + br.outJsPath + "' 2>&1").trim()
+    out = process.capture("node \"" + br.outJsPath + "\" 2>&1").trim()
     assertEq(out, "SUM=42")
     # Execute with --enable-source-maps and verify stack trace points to math.us (NOT bundle.mjs)!
-    errOut = process.capture("TRIGGER_ERR=1 node --enable-source-maps '" + br.outJsPath + "' 2>&1 || true")
+    errOut = ""
+    if os.platform() == "windows" {
+        errOut = process.capture("set TRIGGER_ERR=1&& node --enable-source-maps \"" + br.outJsPath + "\" 2>&1")
+    } else {
+        errOut = process.capture("TRIGGER_ERR=1 node --enable-source-maps \"" + br.outJsPath + "\" 2>&1 || true")
+    }
     assertTrue(errOut.contains("upscript_boom"))
     assertTrue(errOut.contains("math.us"))
 }
@@ -175,9 +192,11 @@ main()
     assertTrue(em.js.contains("new WeakRef("))
     assertTrue(em.js.contains(".deref()"))
     assertTrue(em.js.contains("new Array("))
-    tmp = "/tmp/uptrans_weak_fill.mjs"
+    tdWeak = file.tempDir().replace("\\", "/")
+    if tdWeak.endsWith("/") && len(tdWeak) > 1 { tdWeak = tdWeak.slice(0, len(tdWeak) - 1) }
+    tmp = tdWeak + "/uptrans_weak_fill.mjs"
     file.writeAll(tmp, em.js)
-    out = process.capture("node '" + tmp + "'").trim()
+    out = process.capture("node \"" + tmp + "\"").trim()
     assertEq(out, "upx:14")
 }
 
@@ -200,15 +219,25 @@ main()
     em = usEmitJs(p, src, "lock_promise_all.up", "lock_promise_all.mjs")
     assertTrue(em.js.contains("Promise.all("))
     assertTrue(em.js.contains(".every("))
-    tmp = "/tmp/uptrans_lock_promise_all.mjs"
+    tdLock = file.tempDir().replace("\\", "/")
+    if tdLock.endsWith("/") && len(tdLock) > 1 { tdLock = tdLock.slice(0, len(tdLock) - 1) }
+    tmp = tdLock + "/uptrans_lock_promise_all.mjs"
     file.writeAll(tmp, em.js)
-    out = process.capture("node '" + tmp + "'").trim()
+    out = process.capture("node \"" + tmp + "\"").trim()
     assertEq(out, "true:true:3")
 }
 
 test "bundleWeb preserves inline head scripts and exact multiline template indentation" {
-    base = "/tmp/uptrans_inline_html_test"
-    _ = process.exec("rm -rf '" + base + "' && mkdir -p '" + base + "/src' '" + base + "/dist'")
+    tdHtml = file.tempDir().replace("\\", "/")
+    if tdHtml.endsWith("/") && len(tdHtml) > 1 { tdHtml = tdHtml.slice(0, len(tdHtml) - 1) }
+    base = tdHtml + "/uptrans_inline_html_test"
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src")
+    file.mkdirAll(base + "/dist")
     file.writeAll(base + "/index.html", """<!doctype html>
 <html>
 <head>
@@ -229,5 +258,9 @@ console.log(SNIP)
     assertTrue(outHtml.contains("type=\"module\""))
     outJs = file.readAll(res.outJsPath)
     assertTrue(outJs.contains("line1\nline2\n    line3"))
-    _ = process.exec("rm -rf '" + base + "'")
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
 }

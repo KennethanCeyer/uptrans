@@ -10,7 +10,7 @@ import loaderDirOf from loader
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import UsNode from upx_ast
-import BundleOptions, bundleParseAny, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot from bundler
+import BundleOptions, bundleParseAny, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot, bundleCollectSourceFiles from bundler
 import interopLoadTypes from js_interop
 import usLspRun from uptrans_lsp
 import uptransEmitJava, javaClassNameFromPath from java_emit
@@ -74,13 +74,12 @@ func uptransCmdCheck(args: List<str>) -> int {
     target = args[2]
     reg = TypeRegistry()
     if file.isDir(target) {
-        found = process.capture("find '" + target + "' \\( -name '*.up' -o -name '*.upx' -o -name '*.us' -o -name '*.usx' \\) -not -path '*/node_modules/*' | sort")
-        lines = found.split("\n")
+        files = List<str>()
+        bundleCollectSourceFiles(target, files)
         checked = 0
         errs = 0
-        for i in range(len(lines)) {
-            fp = lines[i].trim()
-            if fp == "" { continue }
+        for i in range(len(files)) {
+            fp = files[i]
             if uptransCheckOneFile(fp, reg) != 0 { errs += 1 }
             checked += 1
         }
@@ -207,6 +206,7 @@ func uptransCmdEmitJava(args: List<str>) -> int {
     }
     src = file.readAll(inPath)
     res = uptransEmitJava(src, inPath, pkg, cls, androidMode)
+    outPath = outPath.replace("\\", "/")
     if outPath == "" {
         outPath = res.className + ".java"
     } else if file.isDir(outPath) || outPath.endsWith("/") {
@@ -283,6 +283,7 @@ func uptransCmdEmitSwift(args: List<str>) -> int {
     }
     src = file.readAll(inPath)
     res = uptransEmitSwift(src, inPath, modName)
+    outPath = outPath.replace("\\", "/")
     if outPath == "" {
         outPath = res.moduleName + ".swift"
     } else if file.isDir(outPath) || outPath.endsWith("/") {

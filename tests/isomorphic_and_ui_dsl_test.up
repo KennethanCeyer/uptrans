@@ -1,6 +1,7 @@
 # Isomorphic `.up` 3-engine parity + Pure `.up` Receiver UI DSL + `.up`/`.upx`/`.up.d.type` tests.
 
 import file
+import os
 import process
 import UiElement, uiRoot, uiEscapeHtml from ui_dsl
 import UsInterp from interp
@@ -29,8 +30,14 @@ test "pure .up Receiver UI DSL renders escaped HTML tree without JSX" {
 }
 
 test "isomorphic .up runs identically on up (LLVM), upx (interp), and upx web bundle (Node/V8)" {
-    dir = "/tmp/upx_iso_parity"
-    process.exec("rm -rf '" + dir + "'")
+    td1 = file.tempDir().replace("\\", "/")
+    if td1.endsWith("/") && len(td1) > 1 { td1 = td1.slice(0, len(td1) - 1) }
+    dir = td1 + "/upx_iso_parity"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
     file.mkdirAll(dir)
     isoPath = dir + "/shared_lib.up"
     isoSrc = """# Identical .up file shared across native up, upx interp, and web JS bundle!
@@ -55,7 +62,9 @@ func main() {
     file.writeAll(isoPath, isoSrc)
 
     # 1. Native `up` compiler (LLVM)
-    upOut = process.capture("up run '" + isoPath + "'").trim()
+    upBin = "up"
+    if os.platform() == "windows" { upBin = "up.exe" }
+    upOut = process.capture(upBin + " run \"" + isoPath + "\"").trim()
     assert(upOut == "166")
 
     # 2. Native `upx` interpreter
@@ -72,13 +81,19 @@ func main() {
     assert(res.ok)
     assert(file.exists(res.outJsPath))
     assert(file.exists(res.outMapPath))
-    jsOut = process.capture("node '" + res.outJsPath + "'").trim()
+    jsOut = process.capture("node \"" + res.outJsPath + "\"").trim()
     assert(jsOut == upOut)
 }
 
 test ".up, .upx, and .up.d.type interop resolution" {
-    dir = "/tmp/upx_iso_interop"
-    process.exec("rm -rf '" + dir + "'")
+    td2 = file.tempDir().replace("\\", "/")
+    if td2.endsWith("/") && len(td2) > 1 { td2 = td2.slice(0, len(td2) - 1) }
+    dir = td2 + "/upx_iso_interop"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
     file.mkdirAll(dir + "/sub")
     file.writeAll(dir + "/entry.up", "import { add } from './math'\n")
     file.writeAll(dir + "/math.up", "export func add(a: int, b: int) -> int { return a + b }\n")

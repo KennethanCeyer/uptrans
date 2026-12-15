@@ -22,7 +22,9 @@ declare global {
     assertTrue(cnt >= 3)
     assertTrue(reg.hasSymbol("react", "useState"))
     assertTrue(reg.lookupGlobal("__BUILD_ID__") >= 0)
-    tmpPkg = "/tmp/uptrans_dts_pkg_test"
+    tdDts = file.tempDir().replace("\\", "/")
+    if tdDts.endsWith("/") && len(tdDts) > 1 { tdDts = tdDts.slice(0, len(tdDts) - 1) }
+    tmpPkg = tdDts + "/uptrans_dts_pkg_test"
     file.mkdirAll(tmpPkg + "/node_modules/@types/react")
     file.writeAll(tmpPkg + "/node_modules/@types/react/index.d.ts", "export function useState<T>(v: T): [T, (x: T) => void];\n")
     p = dtsResolvePackage(tmpPkg, "react")
@@ -45,7 +47,9 @@ test "jsx plugin isolates JSX syntax from pure .up core" {
 }
 
 test "js_interop resolves .up, .ts, .js + .up.d.type declarations" {
-    tmpDir = "/tmp/uptrans_interop_test"
+    tdInt = file.tempDir().replace("\\", "/")
+    if tdInt.endsWith("/") && len(tdInt) > 1 { tdInt = tdInt.slice(0, len(tdInt) - 1) }
+    tmpDir = tdInt + "/uptrans_interop_test"
     file.mkdirAll(tmpDir)
     file.writeAll(tmpDir + "/legacy.js", "export function mul(a, b) { return a * b; }\n")
     file.writeAll(tmpDir + "/legacy.up.d.type", "func mul(a: int, b: int) -> int\n")

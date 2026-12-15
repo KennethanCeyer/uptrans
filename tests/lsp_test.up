@@ -7,7 +7,7 @@ import UsInterp from interp
 import sandboxTrusted from sandbox
 
 test "shared builtin_docs resolves hover signatures and Ctrl+Click reference doc lines for up and upx" {
-    cwd = os.cwd()
+    cwd = os.cwd().replace("\\", "/")
     upxMain = cwd + "/src/main.up"
     upMain = cwd + "/../src/main.up"
     docRoot = builtinResolveDocRoot(upxMain)
@@ -56,7 +56,7 @@ test "uptrans LSP handles initialize, diagnostics, hover, Ctrl+Click definition 
     assertTrue(initResp.contains("\"hoverProvider\":true"))
     assertTrue(initResp.contains("\"definitionProvider\":true"))
 
-    uri = "file://" + os.cwd() + "/demo.up"
+    uri = "file://" + os.cwd().replace("\\", "/") + "/demo.up"
     code = "func greet(name: str) -> str {\\n  print(name)\\n  return name.trim()\\n}\\n"
     openMsg = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"" + uri + "\",\"text\":\"" + code + "\"}}}"
     diagResp = usLspHandleMessage(openMsg, docs)
@@ -107,8 +107,14 @@ func main() {
 }
 
 test "upx LSP resolves JSX intrinsic elements (<div>), imported .upx components, and cached .d.ts declarations" {
-    dir = "/tmp/upx_lsp_jsx_test"
-    process.exec("rm -rf '" + dir + "'")
+    tdLsp = file.tempDir().replace("\\", "/")
+    if tdLsp.endsWith("/") && len(tdLsp) > 1 { tdLsp = tdLsp.slice(0, len(tdLsp) - 1) }
+    dir = tdLsp + "/upx_lsp_jsx_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
     file.mkdirAll(dir + "/node_modules/mini-ui")
     file.mkdirAll(dir + "/src")
     file.writeAll(dir + "/package.json", """{"name":"demo"}""")

@@ -1,13 +1,20 @@
 # Pure native zero-esbuild npm/ESM+CJS linker tests (resolving package.json exports, CJS, ESM, dynamic import, CSS, HTML, Source Maps).
 
 import file
+import os
 import process
 import TypeRegistry from upx_d_type
 import npmJsonFindStrVal, npmJsonExtractObj, npmResolveExportSubpath, npmResolveSpec, npmScanCjsRequires, npmRewriteDynamicImports, npmLinkWebApp from npm_linker
 
 test "npm_linker resolves package.json exports, wildcards, scoped packages, and CJS requires" {
-    dir = "/tmp/upx_npm_linker_test"
-    process.exec("rm -rf '" + dir + "'")
+    tdNpm = file.tempDir().replace("\\", "/")
+    if tdNpm.endsWith("/") && len(tdNpm) > 1 { tdNpm = tdNpm.slice(0, len(tdNpm) - 1) }
+    dir = tdNpm + "/upx_npm_linker_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
     file.mkdirAll(dir + "/node_modules/mini-lib/cjs")
     file.mkdirAll(dir + "/node_modules/@acme/modes/mode")
     file.mkdirAll(dir + "/node_modules/mod-only/dist")
@@ -81,7 +88,7 @@ lazyP.then((m) => {
     assert(file.exists(dir + "/dist/robots.txt"))
     assert(file.readAll(res.outMapPath).contains("entry.up"))
 
-    nodeOut = process.capture("node '" + res.outJsPath + "'").trim()
+    nodeOut = process.capture("node \"" + res.outJsPath + "\"").trim()
     assert(nodeOut == "173 acme-demo true")
 
     # Missing entry, parse error, strict type error, and export/import variants
@@ -105,5 +112,5 @@ console.log(d + NS.plain)
 """)
     exRes = npmLinkWebApp(dir + "/src/extra_entry.up", dir + "/dist5", dir, false, false, false, 4096, "", "", true, reg)
     assert(exRes.ok)
-    assert(process.capture("node '" + exRes.outJsPath + "'").trim() == "16")
+    assert(process.capture("node \"" + exRes.outJsPath + "\"").trim() == "16")
 }

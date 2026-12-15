@@ -167,7 +167,7 @@ func usLspResolveSymbolWithReg(uri: str, docText: str, line: int, ch: int, reg: 
                     dLine = usLspFindDtsDeclLine(sym.sourceFile, matchedOrig)
                     md = "```up\n" + sym.kind + " " + sym.name + ": " + sym.typeStr + "\n```\n\nImported from `" + imp.s1 + "`"
                     dUri = ""
-                    if sym.sourceFile != "" && sym.sourceFile.startsWith("/") {
+                    if sym.sourceFile != "" && (sym.sourceFile.startsWith("/") || (len(sym.sourceFile) >= 2 && sym.sourceFile.byteAt(1) == 58)) {
                         dUri = "file://" + sym.sourceFile
                         md = md + " ([Open Declaration](file://" + sym.sourceFile + "#L" + str(dLine + 1) + "))"
                     }

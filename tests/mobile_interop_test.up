@@ -85,7 +85,9 @@ func main() {
 }
 
 test "android bridge generates native Java JNI, LLVM _jni.ll thunks, SDK adapter, and Gradle module" {
-    outDir = "/tmp/uptrans_test_android_bridge"
+    tdAnd = file.tempDir().replace("\\", "/")
+    if tdAnd.endsWith("/") && len(tdAnd) > 1 { tdAnd = tdAnd.slice(0, len(tdAnd) - 1) }
+    outDir = tdAnd + "/uptrans_test_android_bridge"
     res = uptransGenerateAndroidBridge("examples/native_bridge/calc_engine.up", outDir, "dev.uplang.calc", "calcengine", true)
     assert res.ok
     assert file.exists(res.bridgeJavaPath)
@@ -162,7 +164,9 @@ class ProfileVC : UIViewController {
 }
 
 test "ios bridge generates UpBridge.h, modulemap, LLVM _ios.ll C-ABI thunks, Swift bridge, and Package.swift" {
-    outDir = "/tmp/uptrans_test_ios_bridge"
+    tdIos = file.tempDir().replace("\\", "/")
+    if tdIos.endsWith("/") && len(tdIos) > 1 { tdIos = tdIos.slice(0, len(tdIos) - 1) }
+    outDir = tdIos + "/uptrans_test_ios_bridge"
     res = uptransGenerateIosBridge("examples/native_bridge/calc_engine.up", outDir, "CalcEngine", true)
     assert res.ok
     assert file.exists(res.headerPath)
@@ -193,18 +197,25 @@ test "ios bridge generates UpBridge.h, modulemap, LLVM _ios.ll C-ABI thunks, Swi
 }
 
 test "uptrans CLI routes emit-java, emit-swift, android bridge, and ios bridge cleanly" {
-    rc1 = uptransRunCli(["uptrans", "emit-java", "examples/android_sdk/SdkDemoActivity.up", "--package", "dev.uplang.cli", "--android", "-o", "/tmp/uptrans_cli_sdk.java"])
+    tdCli = file.tempDir().replace("\\", "/")
+    if tdCli.endsWith("/") && len(tdCli) > 1 { tdCli = tdCli.slice(0, len(tdCli) - 1) }
+    sdkJava = tdCli + "/uptrans_cli_sdk.java"
+    iosSwift = tdCli + "/uptrans_cli_ios.swift"
+    andBr = tdCli + "/uptrans_cli_and_br"
+    iosBr = tdCli + "/uptrans_cli_ios_br"
+
+    rc1 = uptransRunCli(["uptrans", "emit-java", "examples/android_sdk/SdkDemoActivity.up", "--package", "dev.uplang.cli", "--android", "-o", sdkJava])
     assert rc1 == 0
-    assert file.exists("/tmp/uptrans_cli_sdk.java")
+    assert file.exists(sdkJava)
 
-    rc2 = uptransRunCli(["uptrans", "emit-swift", "examples/ios_sdk/ProfileViewController.up", "-o", "/tmp/uptrans_cli_ios.swift"])
+    rc2 = uptransRunCli(["uptrans", "emit-swift", "examples/ios_sdk/ProfileViewController.up", "-o", iosSwift])
     assert rc2 == 0
-    assert file.exists("/tmp/uptrans_cli_ios.swift")
+    assert file.exists(iosSwift)
 
-    rc3 = uptransRunCli(["uptrans", "android", "bridge", "examples/native_bridge/calc_engine.up", "-o", "/tmp/uptrans_cli_and_br"])
+    rc3 = uptransRunCli(["uptrans", "android", "bridge", "examples/native_bridge/calc_engine.up", "-o", andBr])
     assert rc3 == 0
 
-    rc4 = uptransRunCli(["uptrans", "ios", "bridge", "examples/native_bridge/calc_engine.up", "-o", "/tmp/uptrans_cli_ios_br"])
+    rc4 = uptransRunCli(["uptrans", "ios", "bridge", "examples/native_bridge/calc_engine.up", "-o", iosBr])
     assert rc4 == 0
 
     # Missing argument errors return non-zero cleanly

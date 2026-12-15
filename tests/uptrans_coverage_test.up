@@ -1,6 +1,7 @@
 # Coverage tests for uptrans ES2022 emitter, bundler, npm linker, plugins, LSP, and CLI.
 
 import file
+import os
 import process
 import UsParser, usParseSource from upx_parser
 import TypeRegistry, usLoadDTypeFile from upx_d_type
@@ -85,8 +86,14 @@ export let LET_VAL = 20
 }
 
 test "cov: bundler with npm React .upx app, HTML template, public dir, and error paths" {
-    tmpApp = "/tmp/uptrans_react_web_test"
-    process.exec("rm -rf '" + tmpApp + "'")
+    tdApp = file.tempDir().replace("\\", "/")
+    if tdApp.endsWith("/") && len(tdApp) > 1 { tdApp = tdApp.slice(0, len(tdApp) - 1) }
+    tmpApp = tdApp + "/uptrans_react_web_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + tmpApp.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + tmpApp + "'")
+    }
     file.mkdirAll(tmpApp + "/src")
     file.mkdirAll(tmpApp + "/public")
     file.writeAll(tmpApp + "/package.json", "{\"name\":\"demo\"}\n")
@@ -129,10 +136,10 @@ if root {
     smJson = file.readAll(br.outMapPath)
     assertTrue(smJson.contains("App.upx"))
 
-    badOpts = BundleOptions("/tmp/nonexistent_entry.up", "/tmp/out_none")
+    badOpts = BundleOptions(tdApp + "/nonexistent_entry.up", tdApp + "/out_none")
     assertFalse(bundleWeb(badOpts).ok)
     reg = TypeRegistry()
-    assertFalse(bundleEmitSingleFile("/tmp/nonexistent.up", "/tmp/x.js", false, false, reg).ok)
+    assertFalse(bundleEmitSingleFile(tdApp + "/nonexistent.up", tdApp + "/x.js", false, false, reg).ok)
     assertEq(assetMimeType("a.woff"), "font/woff")
     assertEq(assetMimeType("a.ttf"), "font/ttf")
     assertEq(assetMimeType("a.eot"), "application/vnd.ms-fontobject")
@@ -147,8 +154,14 @@ if root {
 }
 
 test "edge: js_emit, bundler, web_assets, js_interop, dts, lsp, and cli branches" {
-    tmpB = "/tmp/uptrans_bundle_edge"
-    process.exec("rm -rf '" + tmpB + "'")
+    tdB = file.tempDir().replace("\\", "/")
+    if tdB.endsWith("/") && len(tdB) > 1 { tdB = tdB.slice(0, len(tdB) - 1) }
+    tmpB = tdB + "/uptrans_bundle_edge"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + tmpB.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + tmpB + "'")
+    }
     file.mkdirAll(tmpB + "/src")
     file.writeAll(tmpB + "/src/lib.up", """export async func fetchVal() -> int { return 1 }
 export class Box { v: int = 1 }
@@ -165,7 +178,7 @@ console.log(defVal, libNs.K, libNs.M)
     br = bundleWeb(opts)
     if !br.ok { throw "native edge bundle failed: " + br.errMsg }
     assertTrue(file.exists(tmpB + "/out_dir/bundle.js"))
-    outN = process.capture("node '" + tmpB + "/out_dir/bundle.js' 2>&1").trim()
+    outN = process.capture("node \"" + tmpB + "/out_dir/bundle.js\" 2>&1").trim()
     assertEq(outN, "99 7 8")
 
     file.writeAll(tmpB + "/src/bad_parse.up", "func ( {")

@@ -5,6 +5,7 @@
 # directly back to original `.up`/`.upx` sources.
 
 import file
+import os
 import crypto
 import process
 import NodeKind from ast
@@ -155,7 +156,7 @@ func npmTryFile(base: str) -> str {
 func npmResolveSpec(fromFile: str, spec: str, nmDirs: List<str>) -> str {
     if spec == "" { return "" }
     # Relative or absolute path
-    if spec.startsWith(".") || spec.startsWith("/") {
+    if spec.startsWith(".") || spec.startsWith("/") || (len(spec) >= 2 && spec.byteAt(1) == 58) {
         target = spec
         if spec.startsWith(".") {
             target = interopNormalizePath(loaderDirOf(fromFile), spec)
@@ -593,6 +594,24 @@ class NpmLinkResult {
     }
 }
 
+func npmCopyDir(srcDir: str, dstDir: str) -> nil {
+    if !file.isDir(srcDir) { return }
+    file.mkdirAll(dstDir)
+    entries = file.listDir(srcDir)
+    for i in range(len(entries)) {
+        e = entries[i]
+        if e == "." || e == ".." { continue }
+        sp = srcDir + "/" + e
+        dp = dstDir + "/" + e
+        if file.isDir(sp) {
+            npmCopyDir(sp, dp)
+        } else {
+            hx = file.readHex(sp)
+            file.writeHex(dp, hx)
+        }
+    }
+}
+
 func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, compress: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
     res = NpmLinkResult()
     g = NpmGraph(projectRoot, strictTypes, reg)
@@ -928,7 +947,7 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
 
     # Copy public directory assets if provided
     if publicDir != "" && file.exists(publicDir) {
-        process.exec("cp -r '" + publicDir + "'/. '" + outDir + "/'")
+        npmCopyDir(publicDir.replace("\\", "/"), outDir.replace("\\", "/"))
     }
 
     # Rewrite HTML template to reference content-hashed JS & CSS assets!
@@ -975,7 +994,7 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
         file.writeAll(outDir + "/index.html", html)
     }
 
-    if compress {
+    if compress && os.platform() != "windows" {
         process.exec("gzip -kf -9 '" + outJsPath + "' 2>/dev/null || true")
         if outCssPath != "" { process.exec("gzip -kf -9 '" + outCssPath + "' 2>/dev/null || true") }
     }
