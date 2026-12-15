@@ -281,25 +281,53 @@ uptrans lsp`
         description: "Transpile .up Android Activities to Java 8+ with emit-java and generate native public static native JNI bridges, LLVM 18 thunks, SDK adapters, and Gradle modules.",
         sections: [
             {
-                id: "android-commands",
-                heading: "emit-java & android bridge",
-                body: "Compile .up classes directly against android.jar with Java 8 lambdas and @Override lifecycle detection, or generate a native LLVM 18 .so JNI bridge with Gradle AAR and Kotlin/Compose wrappers.",
+                id: "android-step-by-step",
+                heading: "Step-by-Step Android Guide",
+                body: "Follow these five steps to build and run an isomorphic .up Android Activity against the real Android 14 SDK, or link a zero-leak native LLVM 18 .so library into an existing Gradle/Kotlin project.",
+                steps: [
+                    { title: "Install Android SDK 34, Build-Tools 35, and NDK 27+", text: "Export ANDROID_SDK_ROOT and ANDROID_NDK_HOME so javac, d8, aapt2, apksigner, and NDK clang are reachable." },
+                    { title: "Transpile Activity or generate native JNI bridge", text: "Use uptrans emit-java --android for direct Android SDK Activities, or uptrans android bridge --gradle for public static native JNI symbols, _jni.ll LLVM thunks, and Kotlin/Compose wrappers." },
+                    { title: "Compile Java 8 bytecode and DEX", text: "Compile emitted .java files with javac -source 8 -target 8 -classpath android-34/android.jar and package classes.dex with d8 --release --min-api 24." },
+                    { title: "Compile native .so slices (Model B)", text: "Pass UP_EXTRA_IR=<Name>_jni.ll to up build --shared -O2 --target aarch64-linux-android (device) and --target x86_64-linux-android (emulator)." },
+                    { title: "Install, tap, and verify persistence", text: "Install via adb install -r, tap the Activity button, force-stop and relaunch to confirm SharedPreferences persistence and native Toast popups." }
+                ],
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: `# Transpile an Android SDK Activity to Java 8
+                code: `# Model A: Transpile an Android SDK Activity to Java 8 and compile against android-34
 uptrans emit-java examples/android_sdk/SdkDemoActivity.up \\
-  --package dev.uplang.sdkdemo --android -o build/SdkDemoActivity.java
+  --package dev.uplang.sdkdemo --android -o build/dev/uplang/sdkdemo/SdkDemoActivity.java
 
-# Generate native JNI bridge, LLVM 18 _jni.ll thunks, SDK adapter & Gradle module
+javac -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \\
+  -d build/classes build/dev/uplang/sdkdemo/SdkDemoActivity.java
+
+"$ANDROID_SDK_ROOT/build-tools/35.0.0/d8" --release --min-api 24 \\
+  --lib "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \\
+  --output build/dex build/classes/dev/uplang/sdkdemo/*.class
+
+# Model B: Generate native JNI bridge, LLVM 18 _jni.ll thunks, SDK adapter & Gradle module
 uptrans android bridge examples/native_bridge/calc_engine.up \\
-  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc`,
+  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc
+
+UP_EXTRA_IR=build/android-calc/CalcEngine_jni.ll \\
+  up build --shared -O2 --target aarch64-linux-android \\
+  -o build/android-calc/src/main/jniLibs/arm64-v8a/libcalcengine.so \\
+  examples/native_bridge/calc_engine.up`,
                 preview: {
                     light: "/assets/android_java_preview_light.svg",
                     dark: "/assets/android_java_preview_dark.svg",
                     alt: "uptrans emit-java lowering .up Activity to Android Java 8 SDK code",
-                    phoneImage: "/assets/android_sdk_emulator.png",
-                    phoneAlt: "SdkDemoActivity running on Android 14 API 34 emulator",
-                    caption: "Left: SdkDemoActivity.up lowered to Android Java 8 SDK. Right: Real Android 14 (API 34) emulator execution."
+                    phoneImage: "/assets/android_sdk_demo.webp",
+                    phoneAlt: "Animated Android 14 emulator capture of SdkDemoActivity saving clicks to SharedPreferences and showing native Toast popups",
+                    caption: "Left: SdkDemoActivity.up lowered to Android Java 8 SDK. Right: Real Android 14 (API 34) animated recording of live button taps, SharedPreferences persistence, and native Toast notifications."
+                },
+                table: {
+                    headers: ["up Construct", "Emitted Java 8 / JNI Output", "Notes"],
+                    rows: [
+                        ["import Toast from \"android.widget.Toast\"", "import android.widget.Toast;", "Works with android.*, androidx.*, java.*, kotlin.*"],
+                        ["class SdkDemo : Activity", "public class SdkDemo extends Activity", "Lifecycle methods receive @Override automatically"],
+                        ["btn.setOnClickListener((v) => { ... })", "btn.setOnClickListener((v) -> { ... });", "Zero runtime wrapper jars required"],
+                        ["uptrans android bridge --gradle", "public static native + *_jni.ll + build.gradle.kts", "Zero-leak scope frames (memLive = 0) on every JNI call"]
+                    ]
                 }
             },
             {
@@ -392,21 +420,45 @@ public class SdkDemoActivity extends Activity {
         description: "Transpile .up UIKit/SwiftUI controllers and extensions to Swift 5.9+ and package zero-leak Mach-O arm64/simulator static libraries with Swift Package Manager.",
         sections: [
             {
-                id: "ios-commands",
-                heading: "emit-swift & ios bridge",
-                body: "Lower .up modules directly to Swift 5.9+ with Foundation, UIKit, and SwiftUI imports, and generate UpBridge.h, module.modulemap, LLVM 18 _ios.ll C-ABI thunks, and Package.swift.",
+                id: "ios-step-by-step",
+                heading: "Step-by-Step iOS Guide",
+                body: "Cross-compile native Mach-O static libraries and emit Swift 5.9 directly on Linux or macOS, then bundle an XCFramework or local Swift Package inside Xcode on macOS.",
+                steps: [
+                    { title: "Transpile UIKit or SwiftUI classes to Swift 5.9", text: "Run uptrans emit-swift to lower .up classes, receiver extensions, template strings, and named arguments (forKey = ...) directly into idiomatic Swift." },
+                    { title: "Generate C-ABI bridge and Swift Package layout", text: "Run uptrans ios bridge <file.up> --module CalcEngine --spm to emit UpBridge.h, module.modulemap, CalcEngine_ios.ll, an ObservableObject Swift wrapper, and Package.swift." },
+                    { title: "Cross-compile Mach-O arm64 & simulator static libraries", text: "Link CalcEngine_ios.ll via UP_EXTRA_IR with up build -O2 --target aarch64-apple-ios (device), aarch64-apple-ios-simulator, and x86_64-apple-ios-simulator." },
+                    { title: "Verify exported Mach-O symbols and zero leaks", text: "Inspect exported _up_ios_* and _up_native_* symbols with llvm-nm and verify up_ios_mem_live() returns 0 after every call." },
+                    { title: "Package XCFramework and link in Xcode (macOS)", text: "Run xcodebuild -create-xcframework on macOS and add the local Swift Package via Xcode (File -> Add Package Dependencies -> Add Local...)." }
+                ],
                 codeTitle: "shell",
                 codeLang: "bash",
-                code: `# Transpile a UIKit controller to Swift 5.9
+                code: `# Step 1: Transpile a UIKit controller to Swift 5.9
 uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift
 
-# Generate C-ABI bridge, LLVM 18 _ios.ll thunks & Swift Package Manager layout
-uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc`,
+# Step 2: Generate UpBridge.h, module.modulemap, LLVM 18 _ios.ll thunks & Package.swift
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc
+
+# Step 3: Cross-compile iPhone Mach-O arm64 static library (.a) from Linux or macOS
+UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll \\
+  up build -O2 --target aarch64-apple-ios \\
+  -o build/ios-calc/libcalcengine_arm64.a examples/native_bridge/calc_engine.up
+
+# Step 4: Verify Mach-O arm64 symbols
+llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                 preview: {
-                    light: "/assets/ios_swift_preview_light.svg",
-                    dark: "/assets/ios_swift_preview_dark.svg",
-                    alt: "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
-                    caption: "ProfileViewController.up lowered directly to Swift 5.9+ extensions, UIKit overrides, and UserDefaults calls."
+                    light: "/assets/ios_workflow_light.webp",
+                    dark: "/assets/ios_workflow_dark.webp",
+                    alt: "Animated recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and exported symbol verification",
+                    caption: "Live recording of emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and exported C-ABI symbol verification."
+                },
+                table: {
+                    headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],
+                    rows: [
+                        ["import UIKit from \"UIKit\"", "import UIKit", "Supports Foundation, UIKit, SwiftUI, Combine, StoreKit"],
+                        ["func int.doubled() -> int => it * 2", "public extension Int { public func doubled() -> Int ... }", "Receiver methods lower to native Swift extensions"],
+                        ["integer(forKey = \"up_taps\")", "integer(forKey: \"up_taps\")", "Named arguments map cleanly to Swift labels"],
+                        ["uptrans ios bridge --spm", "UpBridge.h + module.modulemap + *_ios.ll + Package.swift", "strdup strings freed via defer { up_ios_free_str(ptr) }"]
+                    ]
                 }
             },
             {

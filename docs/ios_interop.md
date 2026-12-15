@@ -3,8 +3,17 @@
 `up` and `uptrans` support native iOS development across **iPhone devices (`aarch64-apple-ios`)**, **Apple Silicon iOS Simulators (`aarch64-apple-ios-simulator`)**, and **Intel iOS Simulators (`x86_64-apple-ios-simulator`)**. Mach-O static libraries (`.a`) can be cross-compiled directly from Linux or macOS, while final app signing, `.xcframework` bundling, and Simulator/device execution run in Xcode on macOS.
 
 <p align="center">
-  <img src="./assets/ios_swift_preview_dark.svg#gh-dark-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
-  <img src="./assets/ios_swift_preview_light.svg#gh-light-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
+  <img src="./assets/ios_swift_preview_dark.svg#gh-dark-mode-only" width="780" alt="uptrans emit-swift iOS preview" />
+  <img src="./assets/ios_swift_preview_light.svg#gh-light-mode-only" width="780" alt="uptrans emit-swift iOS preview" />
+</p>
+
+<p align="center">
+  <img src="./assets/ios_workflow_dark.webp#gh-dark-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+  <img src="./assets/ios_workflow_light.webp#gh-light-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+</p>
+
+<p align="center">
+  <sub>Live animated recording of <code>uptrans emit-swift</code>, <code>uptrans ios bridge --spm</code>, <code>up build --target aarch64-apple-ios</code>, and exported Mach-O symbol verification.</sub>
 </p>
 
 ## Architecture & Two Interop Models

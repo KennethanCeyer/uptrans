@@ -2905,44 +2905,99 @@ html[data-theme="dark"] .demo-img-dark {
   color: var(--text-tertiary);
 }
 
+.docs-list {
+  margin: 12px 0 20px 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.docs-steps {
+  list-style: none;
+  margin: 16px 0 24px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.docs-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-subtle);
+}
+
+.docs-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background-color: var(--text-primary);
+  color: var(--bg-canvas);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.docs-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.docs-step-body strong {
+  font-size: 14.5px;
+  color: var(--text-primary);
+}
+
+.docs-step-body p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
 .docs-figure {
   margin: var(--space-5) 0;
 }
 
 .docs-figure-frame {
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background-color: var(--bg-canvas);
-  padding: var(--space-3);
 }
 
 .docs-figure-split {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.8fr);
-  gap: var(--space-3);
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 0.75fr);
+  gap: var(--space-4);
+  align-items: center;
 }
 
 .docs-figure-img {
   display: block;
   width: 100%;
   height: auto;
-  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background-color: var(--bg-canvas);
-}
-
-.docs-figure-frame .docs-figure-img {
-  border: 0;
 }
 
 .docs-figure-phone {
   display: block;
   width: 100%;
-  max-height: 300px;
-  object-fit: cover;
-  object-position: top center;
-  border: 1px solid var(--border-subtle);
+  max-height: 460px;
+  object-fit: contain;
   border-radius: var(--radius-md);
 }
 

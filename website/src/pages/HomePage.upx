@@ -427,12 +427,12 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                         </div>
                         <figure className="target-showcase-phone-card">
                             <img
-                                src="/assets/android_sdk_emulator.png"
-                                alt="SdkDemoActivity running on Android 14 API 34 emulator"
+                                src="/assets/android_sdk_demo.webp"
+                                alt="Animated recording of SdkDemoActivity running on Android 14 API 34 emulator"
                                 className="target-showcase-phone-img"
                                 loading="lazy"
                             />
-                            <figcaption className="target-showcase-cap">Android 14 (API 34) emulator</figcaption>
+                            <figcaption className="target-showcase-cap">Android 14 (API 34) live capture</figcaption>
                         </figure>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>

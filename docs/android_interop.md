@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <img src="./assets/android_sdk_emulator.png" width="280" alt="SdkDemoActivity running live on Android 14 API 34 emulator with SharedPreferences persistence" />
+  <img src="./assets/android_sdk_demo.webp" width="300" alt="Animated recording of SdkDemoActivity running live on Android 14 API 34 emulator with SharedPreferences persistence and native Toast" />
 </p>
 
 <p align="center">
-  <sub><code>SdkDemoActivity.up</code> transpiled via <code>uptrans emit-java --android</code>, packaged as a 16 KB APK, tapped twice, force-stopped, and relaunched on Android 14 (API 34) confirming <code>SharedPreferences</code> persistence (<code>Saved clicks: 2</code>) alongside <code>Build.MODEL</code> and <code>Toast</code>.</sub>
+  <sub>Live Android 14 (API 34) recording of <code>SdkDemoActivity.up</code> transpiled via <code>uptrans emit-java --android</code>, packaged as a 16 KB APK, saving clicks to <code>SharedPreferences</code> and triggering native Android <code>Toast</code> notifications.</sub>
 </p>
 
 ## Choosing Your Integration Model

@@ -110,7 +110,19 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme }) {
 
             {chapter.sections.map((sec) => <section key={sec.id}>
                 <h2 id={sec.id}>{sec.heading}</h2>
-                <p>{sec.body}</p>
+                {sec.body && <p>{sec.body}</p>}
+                {sec.steps && <ol className="docs-steps">
+                    {sec.steps.map((st, sIdx) => <li key={sIdx} className="docs-step-item">
+                        <span className="docs-step-num tnum">{sIdx + 1}</span>
+                        <div className="docs-step-body">
+                            <strong>{st.title}</strong>
+                            <p>{st.text}</p>
+                        </div>
+                    </li>)}
+                </ol>}
+                {sec.bullets && <ul className="docs-list">
+                    {sec.bullets.map((b, bIdx) => <li key={bIdx}>{b}</li>)}
+                </ul>}
                 {sec.code && <CodeBlock
                     title={sec.codeTitle}
                     lang={sec.codeLang || "up"}

@@ -235,8 +235,8 @@ func AndroidInteractivePreview() {
             </div>
             <figure className="mobile-emu-figure">
                 <img
-                    src="/assets/android_sdk_emulator.png"
-                    alt="SdkDemoActivity running on Android 14 API 34 emulator"
+                    src="/assets/android_sdk_demo.webp"
+                    alt="Animated Android 14 emulator capture of SdkDemoActivity"
                     className="mobile-emu-img"
                 />
                 <figcaption className="mobile-emu-cap">Verified on Android 14 emulator (API 34)</figcaption>
