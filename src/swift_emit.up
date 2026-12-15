@@ -10,10 +10,10 @@ import UsParser from upx_parser
 class SwiftEmitResult {
     swift: str
     moduleName: str
-    iosImports: list<str>
-    exportedFuncs: list<str>
+    iosImports: List<str>
+    exportedFuncs: List<str>
 
-    func init(swift: str, moduleName: str, iosImports: list<str>, exportedFuncs: list<str>) {
+    func init(swift: str, moduleName: str, iosImports: List<str>, exportedFuncs: List<str>) {
         this.swift = swift
         this.moduleName = moduleName
         this.iosImports = iosImports
@@ -46,7 +46,7 @@ func swiftMapType(upTy: str) -> str {
         t = t.slice(0, len(t) - 1).trim()
     }
     res = ""
-    if (t.startsWith("list<") || t.startsWith("List<")) && t.endsWith(">") {
+    if t.startsWith("List<") && t.endsWith(">") {
         res = "[" + swiftMapType(t.slice(5, len(t) - 1)) + "]"
     } else if t.startsWith("Map<") && t.endsWith(">") {
         inner = t.slice(4, len(t) - 1)
@@ -60,7 +60,7 @@ func swiftMapType(upTy: str) -> str {
         }
     } else if t.startsWith("Set<") && t.endsWith(">") {
         res = "Set<" + swiftMapType(t.slice(4, len(t) - 1)) + ">"
-    } else if t.startsWith("upflow<") && t.endsWith(">") {
+    } else if t.startsWith("UpFlow<") && t.endsWith(">") {
         res = "Task<" + swiftMapType(t.slice(7, len(t) - 1)) + ", Never>"
     } else {
         res = match t {
@@ -120,9 +120,9 @@ class SwiftEmitter {
     moduleName: str
     sb: StrBuf
     indent: int
-    scopes: list<Map<str, int>>
-    iosImports: list<str>
-    exportedFuncs: list<str>
+    scopes: List<Map<str, int>>
+    iosImports: List<str>
+    exportedFuncs: List<str>
     curClassHasSuper: bool
 
     func init(p: UsParser, srcFile: str, moduleName: str) {
@@ -132,9 +132,9 @@ class SwiftEmitter {
         if this.moduleName == "" { this.moduleName = swiftModuleNameFromPath(srcFile) }
         this.sb = StrBuf()
         this.indent = 0
-        this.scopes = list<Map<str, int>>()
-        this.iosImports = list<str>()
-        this.exportedFuncs = list<str>()
+        this.scopes = List<Map<str, int>>()
+        this.iosImports = List<str>()
+        this.exportedFuncs = List<str>()
         this.curClassHasSuper = false
         this.pushScope()
     }
@@ -165,8 +165,8 @@ class SwiftEmitter {
         for i in range(len(this.p.stmts)) {
             st = this.p.nodes[this.p.stmts[i]]
             if st.kind == UsNode.ExportDecl && st.a >= 0 { st = this.p.nodes[st.a] }
-            if st.kind == UsNode.UsImportDecl {
-                mod = st.s1
+            if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl {
+                mod = st.s1.replace("/", ".")
                 if mod == "UIKit" || mod == "SwiftUI" || mod == "Foundation" || mod == "Combine" || mod == "CoreLocation" || mod == "UserNotifications" || mod == "CoreGraphics" || mod == "AVFoundation" || mod == "StoreKit" || mod == "WebKit" {
                     if !seen.has(mod) {
                         seen[mod] = 1
@@ -660,7 +660,7 @@ class SwiftEmitter {
                 this.emitExpr(n.kids[0]); this.w(".count")
                 return
             }
-            if cn == "list" || cn == "List" { this.w("[]"); return }
+            if cn == "List" { this.w("[]"); return }
             if cn == "Map" { this.w("[:]"); return }
             if cn != "" { this.w(cn + "(") } else { this.emitExpr(n.a); this.w("(") }
             for i in range(len(n.kids)) {

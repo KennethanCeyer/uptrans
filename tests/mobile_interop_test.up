@@ -9,11 +9,10 @@ import uptransRunCli from cli
 
 test "emit-java lowers Android SDK Activity, overrides, lambdas, and string interpolation" {
     src = """
-import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import Bundle from "android.os.Bundle"
-import Button from "android.widget.Button"
-import Toast from "android.widget.Toast"
+import Activity from android.app
+import Context from android.content
+import Bundle from android.os
+import Button, Toast from android.widget
 
 class DemoActivity : Activity {
     clicks: int = 0
@@ -24,7 +23,7 @@ class DemoActivity : Activity {
         btn = Button(this)
         btn.setOnClickListener((v) => {
             this.clicks += 1
-            Toast.makeText(this, `Count: ${this.clicks}`, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, `Count: {this.clicks}`, Toast.LENGTH_SHORT).show()
         })
         this.setContentView(btn)
     }
@@ -55,7 +54,7 @@ func classify(s: str, n: int) -> str {
         for i in range(n) {
             acc += i.triple()
         }
-        return `sum=${acc}`
+        return `sum={acc}`
     }
     match s {
         "warn" => return "W"
@@ -117,8 +116,8 @@ test "android bridge generates native Java JNI, LLVM _jni.ll thunks, SDK adapter
 
 test "emit-swift lowers UIKit controller, extensions, named args, switch, and Swift Concurrency" {
     src = """
-import Foundation from "Foundation"
-import UIKit from "UIKit"
+import Foundation
+import UIKit
 
 enum Mode { Light, Dark }
 
@@ -131,7 +130,7 @@ class ProfileVC : UIViewController {
         super.viewDidLoad()
         this.taps = UserDefaults.standard.integer(forKey = "taps")
         lbl = UILabel()
-        lbl.text = `Taps: ${this.taps}`
+        lbl.text = `Taps: {this.taps}`
         this.view.addSubview(lbl)
     }
 

@@ -2,8 +2,8 @@
 # Demonstrates UIKit/Foundation SDK interop, Swift extension lowering for `up` receiver methods,
 # and UserDefaults / UIDevice access.
 
-import Foundation from "Foundation"
-import UIKit from "UIKit"
+import Foundation
+import UIKit
 
 func int.doubled() -> int => it * 2
 
@@ -14,7 +14,7 @@ class ProfileViewController : UIViewController {
         super.viewDidLoad()
         this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
         label = UILabel()
-        label.text = `iOS Device: ${UIDevice.current.model} (taps: ${this.tapCount})`
+        label.text = `iOS Device: {UIDevice.current.model} (taps: {this.tapCount})`
         this.view.addSubview(label)
     }
 

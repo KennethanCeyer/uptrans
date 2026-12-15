@@ -59,7 +59,7 @@ class BundleResult {
     outCssPath: str
     moduleCount: int
     assetCount: int
-    diags: list<Diag>
+    diags: List<Diag>
     errMsg: str
 
     func init() {
@@ -69,7 +69,7 @@ class BundleResult {
         this.outCssPath = ""
         this.moduleCount = 0
         this.assetCount = 0
-        this.diags = list<Diag>()
+        this.diags = List<Diag>()
         this.errMsg = ""
     }
 }
@@ -173,21 +173,21 @@ func bundleEmitDir(srcDir: str, outDir: str, emitMap: bool, strictTypes: bool) -
 
 # Collect all local `.us`/`.usx`/`.js`/`.css` modules reachable from `entry` in topological order.
 class ModuleGraph {
-    order: list<str>
-    cssFiles: list<str>
-    externalPkgs: list<str>
+    order: List<str>
+    cssFiles: List<str>
+    externalPkgs: List<str>
     visited: Map<str, int>
     sources: Map<str, str>
-    diags: list<Diag>
+    diags: List<Diag>
     errMsg: str
 
     func init() {
-        this.order = list<str>()
-        this.cssFiles = list<str>()
-        this.externalPkgs = list<str>()
+        this.order = List<str>()
+        this.cssFiles = List<str>()
+        this.externalPkgs = List<str>()
         this.visited = Map<str, int>()
         this.sources = Map<str, str>()
-        this.diags = list<Diag>()
+        this.diags = List<Diag>()
         this.errMsg = ""
     }
 
@@ -285,7 +285,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         sb.append("__upxModules[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
         genLine += 1
         # Transform top-level ESM import/export lines into lightweight module-table bindings
-        modExports = list<str>()
+        modExports = List<str>()
         lines = em.js.split("\n")
         inTpl = false
         for li in range(len(lines)) {

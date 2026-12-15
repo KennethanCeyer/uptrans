@@ -60,7 +60,7 @@ lazyP.then((m) => {
     file.writeAll(dir + "/public/robots.txt", "User-agent: *\n")
     file.writeAll(dir + "/index.html", "<!doctype html><html><body><div id=\"root\"></div><script type=\"module\" src=\"/src/entry.up\"></script></body></html>")
 
-    nmDirs = list<str>()
+    nmDirs = List<str>()
     nmDirs.push(dir + "/node_modules")
     assert(npmResolveSpec(dir + "/src/entry.up", "mini-lib", nmDirs).endsWith("/mini-lib/index.js"))
     assert(npmResolveSpec(dir + "/src/entry.up", "mini-lib/sub", nmDirs).endsWith("/mini-lib/cjs/sub.js"))

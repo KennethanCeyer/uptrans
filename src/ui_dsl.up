@@ -8,16 +8,16 @@ class UiElement {
     className: str
     textContent: str
     attrs: Map<str, str>
-    attrKeys: list<str>
-    children: list<UiElement>
+    attrKeys: List<str>
+    children: List<UiElement>
 
     func init(tag: str, className: str, textContent: str) {
         this.tag = tag
         this.className = className
         this.textContent = textContent
         this.attrs = Map<str, str>()
-        this.attrKeys = list<str>()
-        this.children = list<UiElement>()
+        this.attrKeys = List<str>()
+        this.children = List<UiElement>()
     }
 
     func attr(k: str, v: str) -> UiElement {

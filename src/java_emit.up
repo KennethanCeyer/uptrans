@@ -12,10 +12,10 @@ class JavaEmitResult {
     java: str
     className: str
     packageName: str
-    androidImports: list<str>
-    exportedFuncs: list<str>
+    androidImports: List<str>
+    exportedFuncs: List<str>
 
-    func init(java: str, className: str, packageName: str, androidImports: list<str>, exportedFuncs: list<str>) {
+    func init(java: str, className: str, packageName: str, androidImports: List<str>, exportedFuncs: List<str>) {
         this.java = java
         this.className = className
         this.packageName = packageName
@@ -120,10 +120,6 @@ func javaMapType(upTy: str) -> str {
         isOpt = true
         t = t.slice(0, len(t) - 1).trim()
     }
-    if t.startsWith("list<") && t.endsWith(">") {
-        inner = javaBoxType(javaMapType(t.slice(5, len(t) - 1)))
-        return "ArrayList<" + inner + ">"
-    }
     if t.startsWith("List<") && t.endsWith(">") {
         inner = javaBoxType(javaMapType(t.slice(5, len(t) - 1)))
         return "ArrayList<" + inner + ">"
@@ -142,7 +138,7 @@ func javaMapType(upTy: str) -> str {
         inner = javaBoxType(javaMapType(t.slice(4, len(t) - 1)))
         return "LinkedHashSet<" + inner + ">"
     }
-    if t.startsWith("upflow<") && t.endsWith(">") {
+    if t.startsWith("UpFlow<") && t.endsWith(">") {
         inner = javaBoxType(javaMapType(t.slice(7, len(t) - 1)))
         return "CompletableFuture<" + inner + ">"
     }
@@ -172,7 +168,7 @@ class JavaEmitter {
     androidMode: bool
     sb: StrBuf
     indent: int
-    scopes: list<Map<str, str>>
+    scopes: List<Map<str, str>>
     classNames: Map<str, int>
     enumNames: Map<str, int>
     importedTypes: Map<str, str>
@@ -180,8 +176,8 @@ class JavaEmitter {
     fieldTypes: Map<str, str>
     methodRetTypes: Map<str, str>
     recvMethods: Map<str, str>
-    androidImports: list<str>
-    exportedFuncs: list<str>
+    androidImports: List<str>
+    exportedFuncs: List<str>
     usedLenHelper: bool
     usedConcurrency: bool
     curClassName: str
@@ -198,7 +194,7 @@ class JavaEmitter {
         this.androidMode = androidMode
         this.sb = StrBuf()
         this.indent = 0
-        this.scopes = list<Map<str, str>>()
+        this.scopes = List<Map<str, str>>()
         this.classNames = Map<str, int>()
         this.enumNames = Map<str, int>()
         this.importedTypes = Map<str, str>()
@@ -206,8 +202,8 @@ class JavaEmitter {
         this.fieldTypes = Map<str, str>()
         this.methodRetTypes = Map<str, str>()
         this.recvMethods = Map<str, str>()
-        this.androidImports = list<str>()
-        this.exportedFuncs = list<str>()
+        this.androidImports = List<str>()
+        this.exportedFuncs = List<str>()
         this.usedLenHelper = false
         this.usedConcurrency = false
         this.curClassName = ""
@@ -269,8 +265,22 @@ class JavaEmitter {
                 } else {
                     this.exportedFuncs.push(st.s1)
                 }
+            } else if st.kind == NodeKind.ImportDecl {
+                spec = st.s1.replace("/", ".")
+                if spec.startsWith("android.") || spec.startsWith("androidx.") || spec.startsWith("java.") || spec.startsWith("javax.") || spec.startsWith("kotlin.") || spec.startsWith("com.") || spec.startsWith("org.") || spec.startsWith("dev.") {
+                    this.androidImports.push(spec)
+                    sym = st.s2
+                    if sym == "" {
+                        lastDot = -1
+                        for ci in range(len(spec)) {
+                            if spec.byteAt(ci) == 46 { lastDot = ci }
+                        }
+                        if lastDot >= 0 { sym = spec.slice(lastDot + 1, len(spec)) } else { sym = spec }
+                    }
+                    if sym != "" { this.importedTypes[sym] = spec }
+                }
             } else if st.kind == UsNode.UsImportDecl {
-                spec = st.s1
+                spec = st.s1.replace("/", ".")
                 if spec.startsWith("android.") || spec.startsWith("androidx.") || spec.startsWith("java.") || spec.startsWith("javax.") || spec.startsWith("kotlin.") || spec.startsWith("com.") || spec.startsWith("org.") || spec.startsWith("dev.") {
                     if st.s2 == "side" {
                         this.androidImports.push(spec)
@@ -350,7 +360,7 @@ class JavaEmitter {
             if cn == "f32" { return "float" }
             if cn == "float" || cn == "sqrt" { return "double" }
             if cn == "StrBuf" { return "StringBuilder" }
-            if cn == "list" || cn == "List" { return "ArrayList<Object>" }
+            if cn == "List" { return "ArrayList<Object>" }
             if cn == "Map" { return "LinkedHashMap<String, Object>" }
             if this.funcRetTypes.has(cn) { return this.funcRetTypes[cn] }
             if javaIsUpperStart(cn) { return cn }
@@ -445,10 +455,10 @@ class JavaEmitter {
         this.scanProgram()
 
         # Check if the file is a single standalone class (e.g., an Android Activity)
-        topClasses = list<int>()
-        topFuncs = list<int>()
-        topEnums = list<int>()
-        topOthers = list<int>()
+        topClasses = List<int>()
+        topFuncs = List<int>()
+        topEnums = List<int>()
+        topOthers = List<int>()
         for i in range(len(this.p.stmts)) {
             sid = this.p.stmts[i]
             st = this.p.nodes[sid]
@@ -1209,7 +1219,7 @@ class JavaEmitter {
                 this.w("new StringBuilder()")
                 return
             }
-            if cn == "list" || cn == "List" {
+            if cn == "List" {
                 this.w("new ArrayList<>()")
                 return
             }

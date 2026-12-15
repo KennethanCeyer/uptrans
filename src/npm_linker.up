@@ -152,7 +152,7 @@ func npmTryFile(base: str) -> str {
     return ""
 }
 
-func npmResolveSpec(fromFile: str, spec: str, nmDirs: list<str>) -> str {
+func npmResolveSpec(fromFile: str, spec: str, nmDirs: List<str>) -> str {
     if spec == "" { return "" }
     # Relative or absolute path
     if spec.startsWith(".") || spec.startsWith("/") {
@@ -235,8 +235,8 @@ func npmResolveSpec(fromFile: str, spec: str, nmDirs: list<str>) -> str {
 }
 
 # Scan CJS `require('...')` / `require("...")` dependencies cleanly (skipping comments and dev-only React builds).
-func npmScanCjsRequires(src: str) -> list<str> {
-    out = list<str>()
+func npmScanCjsRequires(src: str) -> List<str> {
+    out = List<str>()
     seen = Map<str, int>()
     n = len(src)
     i = 0
@@ -366,23 +366,23 @@ func npmLookupDepId(depSpecToId: Map<str, int>, rawSpec: str) -> int {
 }
 
 class NpmGraph {
-    nmDirs: list<str>
+    nmDirs: List<str>
     projectRoot: str
     strictTypes: bool
     reg: TypeRegistry
     pathToId: Map<str, int>
-    modPaths: list<str>
-    modIsEsm: list<int>
-    modOrigSrc: list<str>
-    modJs: list<str>
-    modDeps: list<Map<str, int>>
-    cssFiles: list<str>
+    modPaths: List<str>
+    modIsEsm: List<int>
+    modOrigSrc: List<str>
+    modJs: List<str>
+    modDeps: List<Map<str, int>>
+    cssFiles: List<str>
     cssSeen: Map<str, int>
-    diags: list<Diag>
+    diags: List<Diag>
     errMsg: str
 
     func init(projectRoot: str, strictTypes: bool, reg: TypeRegistry) {
-        this.nmDirs = list<str>()
+        this.nmDirs = List<str>()
         nm1 = projectRoot + "/node_modules"
         nm2 = loaderDirOf(projectRoot) + "/node_modules"
         if file.exists(nm1) { this.nmDirs.push(nm1) }
@@ -391,14 +391,14 @@ class NpmGraph {
         this.strictTypes = strictTypes
         this.reg = reg
         this.pathToId = Map<str, int>()
-        this.modPaths = list<str>()
-        this.modIsEsm = list<int>()
-        this.modOrigSrc = list<str>()
-        this.modJs = list<str>()
-        this.modDeps = list<Map<str, int>>()
-        this.cssFiles = list<str>()
+        this.modPaths = List<str>()
+        this.modIsEsm = List<int>()
+        this.modOrigSrc = List<str>()
+        this.modJs = List<str>()
+        this.modDeps = List<Map<str, int>>()
+        this.cssFiles = List<str>()
         this.cssSeen = Map<str, int>()
-        this.diags = list<Diag>()
+        this.diags = List<Diag>()
         this.errMsg = ""
     }
 
@@ -578,7 +578,7 @@ class NpmLinkResult {
     outCssPath: str
     moduleCount: int
     assetCount: int
-    diags: list<Diag>
+    diags: List<Diag>
     errMsg: str
 
     func init() {
@@ -588,7 +588,7 @@ class NpmLinkResult {
         this.outCssPath = ""
         this.moduleCount = 0
         this.assetCount = 0
-        this.diags = list<Diag>()
+        this.diags = List<Diag>()
         this.errMsg = ""
     }
 }
@@ -669,7 +669,7 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
         dm = g.modDeps[mid]
         rewritten = npmRewriteDynamicImports(g.modJs[mid], dm)
         lines = rewritten.split("\n")
-        modExports = list<str>()
+        modExports = List<str>()
         impCounter = 0
         inTpl = false
         for li in range(len(lines)) {

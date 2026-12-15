@@ -33,15 +33,10 @@
 Source: [`examples/android_sdk/SdkDemoActivity.up`](../examples/android_sdk/SdkDemoActivity.up)
 
 ```up
-import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import SharedPreferences from "android.content.SharedPreferences"
-import Build from "android.os.Build"
-import Bundle from "android.os.Bundle"
-import Button from "android.widget.Button"
-import LinearLayout from "android.widget.LinearLayout"
-import TextView from "android.widget.TextView"
-import Toast from "android.widget.Toast"
+import Activity from android.app
+import Context, SharedPreferences from android.content
+import Build, Bundle from android.os
+import Button, LinearLayout, TextView, Toast from android.widget
 
 class SdkDemoActivity : Activity {
     clicks: int = 0
@@ -57,7 +52,7 @@ class SdkDemoActivity : Activity {
         root.setPadding(48, 96, 48, 48)
 
         counter = TextView(this)
-        counter.setText(`Saved clicks: ${this.clicks}`)
+        counter.setText(`Saved clicks: {this.clicks}`)
         root.addView(counter)
 
         btn = Button(this)
@@ -65,8 +60,8 @@ class SdkDemoActivity : Activity {
         btn.setOnClickListener((v) => {
             this.clicks += 1
             prefs.edit().putInt("clicks", this.clicks).apply()
-            counter.setText(`Saved clicks: ${this.clicks}`)
-            Toast.makeText(this, `Saved click #${this.clicks}`, Toast.LENGTH_SHORT).show()
+            counter.setText(`Saved clicks: {this.clicks}`)
+            Toast.makeText(this, `Saved click #{this.clicks}`, Toast.LENGTH_SHORT).show()
         })
         root.addView(btn)
         this.setContentView(root)
@@ -93,13 +88,13 @@ javac -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-34/and
 
 | `up` Construct | Emitted Java 8 / Android SDK Code | Notes |
 | --- | --- | --- |
-| `import Toast from "android.widget.Toast"` | `import android.widget.Toast;` | Supports `android.*`, `androidx.*`, `java.*`, `kotlin.*`, `com.*`, `org.*`, `dev.*` |
-| `import Context, Intent from "android.content"` | `import android.content.Context;` + `import android.content.Intent;` | Named imports expand to explicit Java imports |
+| `import Toast from android.widget` / `import android.widget.Toast` | `import android.widget.Toast;` | Supports `android.*`, `androidx.*`, `java.*`, `kotlin.*`, `com.*`, `org.*`, `dev.*` |
+| `import Context, Intent from android.content` | `import android.content.Context;` + `import android.content.Intent;` | Named imports expand to explicit Java imports |
 | `class Foo : Activity` | `public class Foo extends Activity` | Single-class files emit directly as the top-level public Java class |
 | `func onCreate(saved: Bundle?) -> nil` | `@Override protected void onCreate(Bundle saved)` | Standard Android lifecycle methods receive `@Override` and `protected` visibility automatically |
 | `LinearLayout(this)` | `new LinearLayout(this)` | Uppercase class/SDK constructors emit `new ...(...)` automatically |
 | `(v) => { ... }` | `(v) -> { ... }` | Compatible with `View.OnClickListener`, `Runnable`, and functional SAM interfaces |
-| `` `Click #${n}` `` | `("Click #" + (n))` | String interpolation lowers to Java concatenation |
+| `` `Click #{n}` `` | `("Click #" + (n))` | String interpolation lowers to Java concatenation |
 | `a == b` (when `str`) | `Objects.equals(a, b)` | Prevents Java reference-equality bugs on `String` |
 | `up expr` / `down flow` | `CompletableFuture.supplyAsync(...)` / `.join()` | Maps structured concurrency to standard JDK `CompletableFuture` |
 | `func str.slug() -> str` | `public static String slug(String it)` | Receiver methods lower to static utility helpers |

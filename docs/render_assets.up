@@ -349,7 +349,7 @@ func main() {
         "    super.viewDidLoad()",
         "    taps = UserDefaults.standard",
         "      .integer(forKey = \"taps\")",
-        "    lbl.text = `Taps: ${taps}`",
+        "    lbl.text = `Taps: {taps}`",
         "  }",
         "  func next() -> int => taps.doubled()",
         "}"

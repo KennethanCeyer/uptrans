@@ -52,7 +52,7 @@ export abstract class Animal<T> extends BaseObj implements BaseI<T> {
     side func steps() -> int { down 1 }
 }
 
-export default func mainEntry<T>({ a, b: b2 = 1, ...rest }: { a: int; b?: int }, [h, , ...tail]: list<int>) -> int where T: Numeric {
+export default func mainEntry<T>({ a, b: b2 = 1, ...rest }: { a: int; b?: int }, [h, , ...tail]: List<int>) -> int where T: Numeric {
     arr = [1, ...[2, 3]]
     obj = { a, "str-k": 1, [a]: 3, ...rest }
     fn4 = x => x * 2
@@ -222,14 +222,14 @@ const badAny: any = 3
     assertTrue(usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///missing\"},\"position\":{\"line\":0,\"character\":0}}}", docs).contains("null"))
     assertEq(usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"method\":\"unknown/notif\"}", docs), "")
 
-    c3 = list<str>(); c3.push("uptrans"); c3.push("check"); c3.push(tmpB + "/src/bad_type.up")
+    c3 = List<str>(); c3.push("uptrans"); c3.push("check"); c3.push(tmpB + "/src/bad_type.up")
     assertEq(uptransRunCli(c3), 1)
-    c4 = list<str>(); c4.push("uptrans"); c4.push("check"); c4.push(tmpB + "/src/missing.up")
+    c4 = List<str>(); c4.push("uptrans"); c4.push("check"); c4.push(tmpB + "/src/missing.up")
     assertEq(uptransRunCli(c4), 1)
-    c7 = list<str>(); c7.push("uptrans"); c7.push("emit-js"); c7.push(tmpB + "/src/lib.up"); c7.push("--no-sourcemap"); c7.push("--no-check")
+    c7 = List<str>(); c7.push("uptrans"); c7.push("emit-js"); c7.push(tmpB + "/src/lib.up"); c7.push("--no-sourcemap"); c7.push("--no-check")
     assertEq(uptransRunCli(c7), 0)
-    c8 = list<str>(); c8.push("uptrans"); c8.push("emit-js"); c8.push(tmpB + "/src/bad_parse.up"); c8.push("-o"); c8.push(tmpB + "/fail.js")
+    c8 = List<str>(); c8.push("uptrans"); c8.push("emit-js"); c8.push(tmpB + "/src/bad_parse.up"); c8.push("-o"); c8.push(tmpB + "/fail.js")
     assertEq(uptransRunCli(c8), 1)
-    c10 = list<str>(); c10.push("uptrans"); c10.push("web"); c10.push("bundle"); c10.push(tmpB + "/src/bad_parse.up"); c10.push("--no-sourcemap"); c10.push("--no-check"); c10.push("--inline-limit"); c10.push("0"); c10.push("--html"); c10.push("x"); c10.push("--public-dir"); c10.push("y")
+    c10 = List<str>(); c10.push("uptrans"); c10.push("web"); c10.push("bundle"); c10.push(tmpB + "/src/bad_parse.up"); c10.push("--no-sourcemap"); c10.push("--no-check"); c10.push("--inline-limit"); c10.push("0"); c10.push("--html"); c10.push("x"); c10.push("--public-dir"); c10.push("y")
     assertEq(uptransRunCli(c10), 1)
 }

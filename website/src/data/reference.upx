@@ -107,7 +107,7 @@ export const UPTRANS_REF_MODULES = [
                 sig: "module graph resolver (CJS + ESM + .up/.upx + .css + binary assets)",
                 summary: "Resolves package.json exports/module/main fields, links both CommonJS and ESM npm packages without Node bundler plugins, rewrites CSS url(...) references, preserves multi-line template literals verbatim, and hashes or base64-inlines static assets.",
                 methods: [
-                    { sig: "--inline-limit <bytes>", desc: "Inline static assets at or below this byte threshold as base64 data URIs (default 4096)." },
+                    { sig: "--inline-limit <Bytes>", desc: "Inline static assets at or below this byte threshold as base64 data URIs (default 4096)." },
                     { sig: "--minify", desc: "Minifies bundled JS, CSS, and inline SVG while keeping inline HTML scripts intact." },
                     { sig: "--compress", desc: "Produces pre-compressed .gz companions for edge/CDN serving." }
                 ]
@@ -139,10 +139,10 @@ export const UPTRANS_REF_MODULES = [
                 sig: "uptrans emit-java --android",
                 summary: "Maps .up syntax directly onto Java 8 source compatible with android-34/android.jar, javac -source 8 -target 8, and d8 --release --min-api 24.",
                 methods: [
-                    { sig: "import Activity from \"android.app.Activity\"", desc: "Lowers to standard Java import android.app.Activity;." },
+                    { sig: "import Activity from android.app", desc: "Lowers to standard Java import android.app.Activity; (direct import android.app.Activity is also supported)." },
                     { sig: "class App : Activity", desc: "Lowers to public class App extends Activity with @Override lifecycle hooks." },
                     { sig: "(v) => { ... }", desc: "Lowers to Java 8 functional interface lambdas (e.g., View.OnClickListener)." },
-                    { sig: "`Saved clicks: ${this.clicks}`", desc: "Lowers to Java string concatenation with safe value conversion." },
+                    { sig: "`Saved clicks: {this.clicks}`", desc: "Lowers to Java string concatenation with safe value conversion." },
                     { sig: "List<T> / Map<K, V> / Set<T>", desc: "Lowers to ArrayList<T>, HashMap<K, V>, and HashSet<T>." }
                 ]
             },
@@ -173,10 +173,10 @@ export const UPTRANS_REF_MODULES = [
                 sig: "uptrans emit-swift",
                 summary: "Lowers .up classes, receiver extensions, template strings, and labeled arguments into clean Swift 5.9.",
                 methods: [
-                    { sig: "import UIKit from \"UIKit\"", desc: "Lowers to import UIKit (supports Foundation, SwiftUI, Combine, StoreKit)." },
+                    { sig: "import UIKit", desc: "Lowers to import UIKit (supports Foundation, SwiftUI, Combine, StoreKit)." },
                     { sig: "func int.doubled() -> int => it * 2", desc: "Lowers to public extension Int { public func doubled() -> Int ... }." },
                     { sig: "integer(forKey = \"up_taps\")", desc: "Preserves Swift argument labels: integer(forKey: \"up_taps\")." },
-                    { sig: "`iOS: ${this.tapCount}`", desc: "Lowers to native Swift string interpolation \"iOS: \\(self.tapCount)\"." }
+                    { sig: "`iOS: {this.tapCount}`", desc: "Lowers to native Swift string interpolation \"iOS: \\(self.tapCount)\"." }
                 ]
             },
             {

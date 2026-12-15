@@ -63,17 +63,17 @@ class SmSegment {
 
 class SourceMapBuilder {
     outFile: str
-    sources: list<str>
-    sourcesContent: list<str>
+    sources: List<str>
+    sourcesContent: List<str>
     srcMap: Map<str, int>
-    segs: list<SmSegment>
+    segs: List<SmSegment>
 
     func init(outFile: str) {
         this.outFile = outFile
-        this.sources = list<str>()
-        this.sourcesContent = list<str>()
+        this.sources = List<str>()
+        this.sourcesContent = List<str>()
         this.srcMap = Map<str, int>()
-        this.segs = list<SmSegment>()
+        this.segs = List<SmSegment>()
     }
 
     func addSource(srcPath: str, content: str) -> int {

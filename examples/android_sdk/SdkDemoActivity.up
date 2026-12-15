@@ -2,15 +2,10 @@
 # Demonstrates direct Android SDK interop: Activity, Bundle, LinearLayout, TextView, Button,
 # SharedPreferences, Toast, Build, and Java 8 lambda OnClickListener.
 
-import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import SharedPreferences from "android.content.SharedPreferences"
-import Build from "android.os.Build"
-import Bundle from "android.os.Bundle"
-import Button from "android.widget.Button"
-import LinearLayout from "android.widget.LinearLayout"
-import TextView from "android.widget.TextView"
-import Toast from "android.widget.Toast"
+import Activity from android.app
+import Context, SharedPreferences from android.content
+import Build, Bundle from android.os
+import Button, LinearLayout, TextView, Toast from android.widget
 
 class SdkDemoActivity : Activity {
     clicks: int = 0
@@ -31,13 +26,13 @@ class SdkDemoActivity : Activity {
         root.addView(title)
 
         info = TextView(this)
-        info.setText(`Device: ${Build.MANUFACTURER} ${Build.MODEL} (API ${Build.VERSION.SDK_INT})`)
+        info.setText(`Device: {Build.MANUFACTURER} {Build.MODEL} (API {Build.VERSION.SDK_INT})`)
         info.setTextSize(14)
         info.setPadding(0, 16, 0, 24)
         root.addView(info)
 
         counter = TextView(this)
-        counter.setText(`Saved clicks: ${this.clicks}`)
+        counter.setText(`Saved clicks: {this.clicks}`)
         counter.setTextSize(18)
         counter.setPadding(0, 0, 0, 24)
         root.addView(counter)
@@ -47,8 +42,8 @@ class SdkDemoActivity : Activity {
         btn.setOnClickListener((v) => {
             this.clicks += 1
             prefs.edit().putInt("clicks", this.clicks).apply()
-            counter.setText(`Saved clicks: ${this.clicks}`)
-            Toast.makeText(this, `Saved click #${this.clicks}`, Toast.LENGTH_SHORT).show()
+            counter.setText(`Saved clicks: {this.clicks}`)
+            Toast.makeText(this, `Saved click #{this.clicks}`, Toast.LENGTH_SHORT).show()
         })
         root.addView(btn)
 

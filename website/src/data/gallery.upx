@@ -29,14 +29,13 @@ export const GALLERY_ITEMS = [
         playgroundTarget: "java",
         codeLang: "up",
         codeTitle: "examples/android_todo/TodoActivity.up",
-        code: `import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import Color from "android.graphics.Color"
-import GradientDrawable from "android.graphics.drawable.GradientDrawable"
-import Bundle from "android.os.Bundle"
-import WindowInsetsController from "android.view.WindowInsetsController"
-import LinearLayout from "android.widget.LinearLayout"
-import TextView from "android.widget.TextView"
+        code: `import Activity from android.app
+import Context from android.content
+import Color from android.graphics
+import GradientDrawable from android.graphics.drawable
+import Bundle from android.os
+import WindowInsetsController from android.view
+import LinearLayout, TextView from android.widget
 
 class TodoActivity : Activity {
     isDark: bool = false
@@ -164,15 +163,10 @@ func main() {
         playgroundTarget: "java",
         codeLang: "up",
         codeTitle: "examples/android_sdk/SdkDemoActivity.up",
-        code: `import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import SharedPreferences from "android.content.SharedPreferences"
-import Build from "android.os.Build"
-import Bundle from "android.os.Bundle"
-import Button from "android.widget.Button"
-import LinearLayout from "android.widget.LinearLayout"
-import TextView from "android.widget.TextView"
-import Toast from "android.widget.Toast"
+        code: `import Activity from android.app
+import Context, SharedPreferences from android.content
+import Build, Bundle from android.os
+import Button, LinearLayout, TextView, Toast from android.widget
 
 class SdkDemoActivity : Activity {
     clicks: int = 0
@@ -188,7 +182,7 @@ class SdkDemoActivity : Activity {
         btn.setOnClickListener((v) => {
             this.clicks += 1
             prefs.edit().putInt("clicks", this.clicks).apply()
-            Toast.makeText(this, \`Saved click #\${this.clicks}\`, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, \`Saved click #{this.clicks}\`, Toast.LENGTH_SHORT).show()
         })
         root.addView(btn)
         this.setContentView(root)
@@ -230,8 +224,8 @@ public class TodoViewController: UIViewController {
         playgroundTarget: "swift",
         codeLang: "up",
         codeTitle: "examples/ios_todo/TodoViewController.up",
-        code: `import Foundation from "Foundation"
-import UIKit from "UIKit"
+        code: `import Foundation
+import UIKit
 
 class TodoItem {
     title: str
@@ -280,14 +274,14 @@ class TodoViewController : UIViewController {
         playgroundTarget: "swift",
         codeLang: "up",
         codeTitle: "examples/ios_focus/FocusSession.up",
-        code: `import Foundation from "Foundation"
+        code: `import Foundation
 
 func int.asClock() -> str {
     mins = it // 60
     secs = it % 60
-    mStr = mins < 10 ? \`0\${mins}\` : \`\${mins}\`
-    sStr = secs < 10 ? \`0\${secs}\` : \`\${secs}\`
-    return \`\${mStr}:\${sStr}\`
+    mStr = mins < 10 ? \`0{mins}\` : \`{mins}\`
+    sStr = secs < 10 ? \`0{secs}\` : \`{secs}\`
+    return \`{mStr}:{sStr}\`
 }
 
 class FocusSession {

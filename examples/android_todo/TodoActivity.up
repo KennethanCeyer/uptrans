@@ -3,24 +3,13 @@
 # rounded monochrome UI surfaces, segmented filters (All / Active / Done), progress hairline,
 # custom rounded checkboxes, SharedPreferences persistence, and zero drop shadows.
 
-import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import SharedPreferences from "android.content.SharedPreferences"
-import Color from "android.graphics.Color"
-import Paint from "android.graphics.Paint"
-import Typeface from "android.graphics.Typeface"
-import GradientDrawable from "android.graphics.drawable.GradientDrawable"
-import Build from "android.os.Build"
-import Bundle from "android.os.Bundle"
-import Gravity from "android.view.Gravity"
-import View from "android.view.View"
-import ViewGroup from "android.view.ViewGroup"
-import Window from "android.view.Window"
-import WindowInsetsController from "android.view.WindowInsetsController"
-import EditText from "android.widget.EditText"
-import LinearLayout from "android.widget.LinearLayout"
-import ScrollView from "android.widget.ScrollView"
-import TextView from "android.widget.TextView"
+import Activity from android.app
+import Context, SharedPreferences from android.content
+import Color, Paint, Typeface from android.graphics
+import GradientDrawable from android.graphics.drawable
+import Build, Bundle from android.os
+import Gravity, View, ViewGroup, Window, WindowInsetsController from android.view
+import EditText, LinearLayout, ScrollView, TextView from android.widget
 
 class TodoActivity : Activity {
     isDark: bool = false
@@ -327,7 +316,7 @@ class TodoActivity : Activity {
             if this.doneFlags[i] { doneCount += 1 }
         }
         remaining = total - doneCount
-        this.headerSub.setText(`${doneCount}/${total} done · ${remaining} remaining`)
+        this.headerSub.setText(`{doneCount}/{total} done · {remaining} remaining`)
 
         this.themeBtn.setText(this.isDark ? "Light" : "Dark")
         this.themeBtn.setTextColor(fg)

@@ -218,7 +218,7 @@ if root != null {
                         ["--sourcemap / --no-sourcemap", "enabled", "Emit merged VLQ Source Map v3 mapping back to .up/.upx."],
                         ["--minify", "disabled", "Minify emitted JavaScript, CSS, and inline SVG."],
                         ["--compress", "disabled", "Emit pre-compressed .gz artifacts alongside bundles."],
-                        ["--inline-limit <bytes>", "4096", "Inline assets at or below this size as base64 data URIs."],
+                        ["--inline-limit <Bytes>", "4096", "Inline assets at or below this size as base64 data URIs."],
                         ["--html <file>", "none", "Inject bundled script/CSS tags into an HTML template."],
                         ["--public-dir <dir>", "none", "Copy static files (robots.txt, favicon, SVGs) into output."],
                         ["--no-check", "disabled", "Bypass strict static type-checking during bundling."]
@@ -414,18 +414,14 @@ UP_EXTRA_IR=build/android-calc/CalcEngine_jni.ll \\
             {
                 id: "android-source",
                 heading: "Authoring an Android Activity in .up",
-                body: "Import Android SDK classes directly with quoted package paths. uptrans maps class inheritance, super.onCreate, template strings, SharedPreferences persistence, and Java 8 click lambdas cleanly.",
+                body: "Import Android SDK classes directly with standard unquoted up module paths. uptrans maps class inheritance, super.onCreate, template strings, SharedPreferences persistence, and Java 8 click lambdas cleanly.",
                 codeTitle: "examples/android_sdk/SdkDemoActivity.up",
                 codeLang: "up",
                 runnable: true,
-                code: `import Activity from "android.app.Activity"
-import Context from "android.content.Context"
-import Build from "android.os.Build"
-import Bundle from "android.os.Bundle"
-import Button from "android.widget.Button"
-import LinearLayout from "android.widget.LinearLayout"
-import TextView from "android.widget.TextView"
-import Toast from "android.widget.Toast"
+                code: `import Activity from android.app
+import Context, SharedPreferences from android.content
+import Build, Bundle from android.os
+import Button, LinearLayout, TextView, Toast from android.widget
 
 class SdkDemoActivity : Activity {
     clicks: int = 0
@@ -439,7 +435,7 @@ class SdkDemoActivity : Activity {
         root.setOrientation(LinearLayout.VERTICAL)
 
         counter = TextView(this)
-        counter.setText(\`Saved clicks: \${this.clicks}\`)
+        counter.setText(\`Saved clicks: {this.clicks}\`)
         root.addView(counter)
 
         btn = Button(this)
@@ -447,8 +443,8 @@ class SdkDemoActivity : Activity {
         btn.setOnClickListener((v) => {
             this.clicks += 1
             prefs.edit().putInt("clicks", this.clicks).apply()
-            counter.setText(\`Saved clicks: \${this.clicks}\`)
-            Toast.makeText(this, \`Saved click #\${this.clicks}\`, Toast.LENGTH_SHORT).show()
+            counter.setText(\`Saved clicks: {this.clicks}\`)
+            Toast.makeText(this, \`Saved click #{this.clicks}\`, Toast.LENGTH_SHORT).show()
         })
         root.addView(btn)
         this.setContentView(root)
@@ -536,7 +532,7 @@ llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                 table: {
                     headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],
                     rows: [
-                        ["import UIKit from \"UIKit\"", "import UIKit", "Supports Foundation, UIKit, SwiftUI, Combine, StoreKit"],
+                        ["import UIKit", "import UIKit", "Supports Foundation, UIKit, SwiftUI, Combine, StoreKit"],
                         ["func int.doubled() -> int => it * 2", "public extension Int { public func doubled() -> Int ... }", "Receiver methods lower to native Swift extensions"],
                         ["integer(forKey = \"up_taps\")", "integer(forKey: \"up_taps\")", "Named arguments map cleanly to Swift labels"],
                         ["uptrans ios bridge --spm", "UpBridge.h + module.modulemap + *_ios.ll + Package.swift", "strdup strings freed via defer { up_ios_free_str(ptr) }"]
@@ -574,8 +570,8 @@ func selRegister(name: str) -> Ptr
                 codeTitle: "examples/ios_sdk/ProfileViewController.up",
                 codeLang: "up",
                 runnable: true,
-                code: `import Foundation from "Foundation"
-import UIKit from "UIKit"
+                code: `import Foundation
+import UIKit
 
 func int.doubled() -> int => it * 2
 
@@ -586,7 +582,7 @@ class ProfileViewController : UIViewController {
         super.viewDidLoad()
         this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
         label = UILabel()
-        label.text = \`iOS Device: \${UIDevice.current.model} (taps: \${this.tapCount})\`
+        label.text = \`iOS Device: {UIDevice.current.model} (taps: {this.tapCount})\`
         this.view.addSubview(label)
     }
 

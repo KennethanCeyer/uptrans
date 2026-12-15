@@ -24,7 +24,7 @@
   <text x="42" y="228" class="cl" xml:space="preserve">    <tspan class="kw">super</tspan>.<tspan class="fn">viewDidLoad</tspan>()</text>
   <text x="42" y="250" class="cl" xml:space="preserve">    taps = <tspan class="ty">UserDefaults</tspan>.standard</text>
   <text x="42" y="272" class="cl" xml:space="preserve">      .<tspan class="fn">integer</tspan>(forKey = <tspan class="st">&quot;taps&quot;</tspan>)</text>
-  <text x="42" y="294" class="cl" xml:space="preserve">    lbl.text = <tspan class="st">`Taps: ${taps}`</tspan></text>
+  <text x="42" y="294" class="cl" xml:space="preserve">    lbl.text = <tspan class="st">`Taps: {taps}`</tspan></text>
   <text x="42" y="316" class="cl" xml:space="preserve">  }</text>
   <text x="42" y="338" class="cl" xml:space="preserve">  <tspan class="kw">func</tspan> <tspan class="fn">next</tspan>() -&gt; <tspan class="ty">int</tspan> =&gt; taps.<tspan class="fn">doubled</tspan>()</text>
   <text x="42" y="360" class="cl" xml:space="preserve">}</text>

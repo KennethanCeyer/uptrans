@@ -1,8 +1,8 @@
 # Minimalist Monochrome iOS TODO Controller authored in `up` and lowered to Swift 5.9 via `uptrans emit-swift`.
 # Supports adaptive Light/Dark UIUserInterfaceStyle, UserDefaults persistence, and segmented filtering.
 
-import Foundation from "Foundation"
-import UIKit from "UIKit"
+import Foundation
+import UIKit
 
 class TodoItem {
     title: str

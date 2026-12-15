@@ -12,7 +12,7 @@ func isDiscountEligible(total: int) -> bool {
 }
 
 func formatReceipt(item: str, total: int) -> str {
-    return `${item}: ${total} KRW`
+    return `{item}: {total} KRW`
 }
 
 func main() {

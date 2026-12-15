@@ -49,10 +49,10 @@ test "shared builtin_docs resolves hover signatures and Ctrl+Click reference doc
     assertFalse(rNone.found)
 }
 
-test "upx LSP handles initialize, diagnostics, hover, Ctrl+Click definition (user + builtin), and completion" {
+test "uptrans LSP handles initialize, diagnostics, hover, Ctrl+Click definition (user + builtin), and completion" {
     docs = Map<str, str>()
     initResp = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", docs)
-    assertTrue(initResp.contains("upx-lsp"))
+    assertTrue(initResp.contains("uptrans-lsp"))
     assertTrue(initResp.contains("\"hoverProvider\":true"))
     assertTrue(initResp.contains("\"definitionProvider\":true"))
 

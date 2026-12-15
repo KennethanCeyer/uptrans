@@ -27,7 +27,7 @@ func jsxCleanText(raw: str) -> str {
         return raw
     }
     lines = raw.split("\n")
-    out = list<str>()
+    out = List<str>()
     for i in range(len(lines)) {
         ln = lines[i]
         if i > 0 { ln = ln.trimStart() }

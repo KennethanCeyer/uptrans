@@ -37,7 +37,7 @@ func interopStripJsExt(spec: str) -> str {
 func interopNormalizePath(baseDir: str, rel: str) -> str {
     raw = baseDir + "/" + rel
     parts = raw.split("/")
-    stack = list<str>()
+    stack = List<str>()
     isAbs = raw.startsWith("/")
     for i in range(len(parts)) {
         seg = parts[i]

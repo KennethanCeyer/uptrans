@@ -39,9 +39,9 @@ class JsEmitter {
     genCol: int
     indent: int
     # Track declared variables per lexical scope so implicit `up` `x = 1` emits `let x = 1` once!
-    scopes: list<Map<str, int>>
+    scopes: List<Map<str, int>>
     # Receiver registry for this module: "methodName" -> list of "Type|__recv_Type__method"
-    recvMethods: Map<str, list<str>>
+    recvMethods: Map<str, List<str>>
     hasReceivers: bool
     usedConcurrency: bool
     usedHelpers: bool
@@ -59,8 +59,8 @@ class JsEmitter {
         this.genLine = 0
         this.genCol = 0
         this.indent = 0
-        this.scopes = list<Map<str, int>>()
-        this.recvMethods = Map<str, list<str>>()
+        this.scopes = List<Map<str, int>>()
+        this.recvMethods = Map<str, List<str>>()
         this.hasReceivers = false
         this.usedConcurrency = false
         this.usedHelpers = false
@@ -138,7 +138,7 @@ class JsEmitter {
                 rn = this.p.nodes[nd.b]
                 mname = rn.s2
                 if !this.recvMethods.has(mname) {
-                    this.recvMethods[mname] = list<str>()
+                    this.recvMethods[mname] = List<str>()
                 }
                 this.recvMethods[mname].push(rn.s1 + "|" + nd.s1)
             }
@@ -238,8 +238,8 @@ class JsEmitter {
                 return
             }
             # Filter out `type:` items from named imports
-            valNames = list<str>()
-            valLocs = list<str>()
+            valNames = List<str>()
+            valLocs = List<str>()
             for i in range(len(n.slist)) {
                 if !n.slist[i].startsWith("type:") {
                     valNames.push(n.slist[i])
@@ -306,8 +306,8 @@ class JsEmitter {
                 return
             }
             if n.s1 == "named" {
-                valLocs = list<str>()
-                valExps = list<str>()
+                valLocs = List<str>()
+                valExps = List<str>()
                 for i in range(len(n.slist)) {
                     if !n.slist[i].startsWith("type:") {
                         valLocs.push(n.slist[i])
@@ -730,7 +730,7 @@ class JsEmitter {
     func emitBlockBody(n: Node) -> nil {
         this.pushScope()
         # Check if block contains any `out` cleanup statements
-        outNodes = list<int>()
+        outNodes = List<int>()
         for i in range(len(n.kids)) {
             if this.p.nodes[n.kids[i]].kind == NodeKind.OutStmt {
                 outNodes.push(n.kids[i])
@@ -795,7 +795,7 @@ class JsEmitter {
             this.w(mn)
         }
         this.w("(")
-        pPropAssigns = list<str>()
+        pPropAssigns = List<str>()
         pIdx = 0
         if isRecv {
             this.w("it")
@@ -1096,7 +1096,7 @@ class JsEmitter {
             return
         }
         if k == NodeKind.NewGen {
-            if n.s1 == "List" || n.s1 == "list" { this.w("[]") }
+            if n.s1 == "List" { this.w("[]") }
             else { this.w("new " + n.s1 + "()") }
             return
         }
@@ -1435,7 +1435,7 @@ class JsEmitter {
     func emitJsx(n: Node) -> nil {
         this.mapNode(n)
         attrCnt = n.a
-        childNodes = list<int>()
+        childNodes = List<int>()
         ci = attrCnt
         while ci < len(n.kids) {
             cn = this.p.nodes[n.kids[ci]]

@@ -59,10 +59,10 @@ func alignRight(s: str, width: int) -> str {
 }
 
 ## Computes the median of a non-empty list of floats.
-func medianFloat(vals: list<float>) -> float {
+func medianFloat(vals: List<float>) -> float {
     n = len(vals)
     if n == 0 { return 0.0 }
-    arr = list<float>()
+    arr = List<float>()
     for i in range(n) { arr.push(vals[i]) }
     for i in range(1, n) {
         key = arr[i]
@@ -106,7 +106,7 @@ func measure(cmd: str, runs: int, warmup: int, cwd: str, tmpDir: str) -> Measure
     for _ in range(warmup) {
         out0 = runChecked(cmd, cwd, outFile, errFile)
     }
-    times = list<float>()
+    times = List<float>()
     for _ in range(runs) {
         t0 = time.nowNs()
         out = runChecked(cmd, cwd, outFile, errFile)
@@ -163,7 +163,7 @@ func main() {
     file.writeAll(usSrc + "/entry.up", "import './style.css'\nimport { calc" + last + " } from './m" + last + "'\nconsole.log(calc" + last + "(10))\n")
     file.writeAll(jsSrc + "/entry.js", "import { calc" + last + " } from './m" + last + ".js';\nconsole.log(calc" + last + "(10));\n")
 
-    entries = list<BundlerEntry>()
+    entries = List<BundlerEntry>()
     outFile = td + "/_node_out.txt"
     errFile = td + "/_node_err.txt"
 

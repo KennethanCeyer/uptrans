@@ -30,8 +30,8 @@
 Source: [`examples/ios_sdk/ProfileViewController.up`](../examples/ios_sdk/ProfileViewController.up)
 
 ```up
-import Foundation from "Foundation"
-import UIKit from "UIKit"
+import Foundation
+import UIKit
 
 func int.doubled() -> int => it * 2
 
@@ -42,7 +42,7 @@ class ProfileViewController : UIViewController {
         super.viewDidLoad()
         this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
         label = UILabel()
-        label.text = `iOS Device: ${UIDevice.current.model} (taps: ${this.tapCount})`
+        label.text = `iOS Device: {UIDevice.current.model} (taps: {this.tapCount})`
         this.view.addSubview(label)
     }
 
@@ -64,12 +64,12 @@ uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileVie
 
 | `up` Construct | Emitted Swift 5.9 Code | Notes |
 | --- | --- | --- |
-| `import UIKit from "UIKit"` | `import UIKit` | Supports `Foundation`, `UIKit`, `SwiftUI`, `Combine`, `CoreLocation`, `UserNotifications`, `StoreKit`, `WebKit`, `AVFoundation` |
+| `import UIKit` | `import UIKit` | Supports `Foundation`, `UIKit`, `SwiftUI`, `Combine`, `CoreLocation`, `UserNotifications`, `StoreKit`, `WebKit`, `AVFoundation` |
 | `func int.doubled() -> int => it * 2` | `public extension Int { public func doubled() -> Int { ... } }` | Receiver methods lower to native Swift `extension` blocks |
 | `class VC : UIViewController` | `public class VC: UIViewController` | UIKit lifecycle methods (`viewDidLoad`, `viewWillAppear`, etc.) automatically emit `override` |
 | `forKey = "up_taps"` in call args | `forKey: "up_taps"` | Named arguments map directly to Swift argument labels |
-| `` `Taps: ${n}` `` | `"Taps: \(n)"` | Native Swift string interpolation |
-| `list<T>` / `Map<K, V>` / `T?` | `[T]` / `[K: V]` / `T?` | Maps cleanly to Swift standard collections and optionals |
+| `` `Taps: {n}` `` | `"Taps: \(n)"` | Native Swift string interpolation |
+| `List<T>` / `Map<K, V>` / `T?` | `[T]` / `[K: V]` / `T?` | Maps cleanly to Swift standard collections and optionals |
 | `up expr` / `down flow` | `Task { expr }` / `await flow.value` | Maps structured concurrency to Swift Concurrency |
 
 ---

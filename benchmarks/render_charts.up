@@ -6,10 +6,10 @@ import json
 
 class ChartPanel {
     title: str
-    names: list<str>
-    vals: list<float>
+    names: List<str>
+    vals: List<float>
 
-    func init(title: str, names: list<str>, vals: list<float>) {
+    func init(title: str, names: List<str>, vals: List<float>) {
         this.title = title
         this.names = names
         this.vals = vals
@@ -30,7 +30,7 @@ func fmtMs(v: float) -> str {
 }
 
 ## Renders a standalone monochrome Light or Dark bundler SVG chart and writes it to `outPath`.
-func renderSvg(title: str, subtitle: str, panels: list<ChartPanel>, dark: bool, outPath: str) -> nil {
+func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, outPath: str) -> nil {
     bg = "#ffffff"
     fg = "#111827"
     muted = "#6b7280"
@@ -174,15 +174,15 @@ func main() {
 
     bd = data.get("bundler")
     ks = bd.keys()
-    names = list<str>()
-    vals = list<float>()
+    names = List<str>()
+    vals = List<float>()
     for i in range(len(ks)) {
         k = ks[i]
         names.push(k)
         vals.push(bd.get(k).get("time_ms").asFloat())
     }
 
-    panels = list<ChartPanel>()
+    panels = List<ChartPanel>()
     panels.push(ChartPanel("50 module bundle + CSS + SVG + Source Map v3 (lower is faster)", names, vals))
 
     renderSvg(

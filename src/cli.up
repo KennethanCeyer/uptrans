@@ -33,7 +33,7 @@ Usage:
   uptrans version                               Print version"""
 }
 
-func uptransPrintDiags(diags: list<Diag>, sources: Map<str, str>) -> nil {
+func uptransPrintDiags(diags: List<Diag>, sources: Map<str, str>) -> nil {
     for i in range(len(diags)) {
         io.eprintln(diagRender(diags[i], sources))
     }
@@ -66,7 +66,7 @@ func uptransCheckOneFile(fp: str, reg: TypeRegistry) -> int {
     return 0
 }
 
-func uptransCmdCheck(args: list<str>) -> int {
+func uptransCmdCheck(args: List<str>) -> int {
     if len(args) < 3 {
         io.eprintln("uptrans check: specify a .up/.upx file or directory")
         return 1
@@ -93,7 +93,7 @@ func uptransCmdCheck(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdEmitJs(args: list<str>) -> int {
+func uptransCmdEmitJs(args: List<str>) -> int {
     inPath = ""
     outPath = ""
     emitMap = true
@@ -133,7 +133,7 @@ func uptransCmdEmitJs(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdWebBundle(args: list<str>) -> int {
+func uptransCmdWebBundle(args: List<str>) -> int {
     entry = ""
     outPath = "dist"
     sourceMap = true
@@ -181,7 +181,7 @@ func uptransCmdWebBundle(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdEmitJava(args: list<str>) -> int {
+func uptransCmdEmitJava(args: List<str>) -> int {
     inPath = ""
     outPath = ""
     pkg = ""
@@ -223,7 +223,7 @@ func uptransCmdEmitJava(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdAndroidBridge(args: list<str>) -> int {
+func uptransCmdAndroidBridge(args: List<str>) -> int {
     inPath = ""
     outDir = "android-bridge"
     pkg = "dev.uplang.android"
@@ -261,7 +261,7 @@ func uptransCmdAndroidBridge(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdEmitSwift(args: list<str>) -> int {
+func uptransCmdEmitSwift(args: List<str>) -> int {
     inPath = ""
     outPath = ""
     modName = ""
@@ -299,7 +299,7 @@ func uptransCmdEmitSwift(args: list<str>) -> int {
     return 0
 }
 
-func uptransCmdIosBridge(args: list<str>) -> int {
+func uptransCmdIosBridge(args: List<str>) -> int {
     inPath = ""
     outDir = "ios-bridge"
     modName = ""
@@ -334,7 +334,7 @@ func uptransCmdIosBridge(args: list<str>) -> int {
     return 0
 }
 
-func uptransRunCli(args: list<str>) -> int {
+func uptransRunCli(args: List<str>) -> int {
     if len(args) < 2 {
         print(uptransUsage())
         return 0
