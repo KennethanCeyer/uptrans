@@ -273,6 +273,48 @@ uptrans lsp`
                 }
             }
         ]
+    },
+    {
+        slug: "android-interop",
+        group: "Mobile Targets",
+        title: "Android Java SDK & JNI Bridge",
+        description: "Transpile .up Android Activities to Java 8+ with emit-java and generate native public static native JNI bridges, LLVM 18 thunks, SDK adapters, and Gradle modules.",
+        sections: [
+            {
+                id: "android-commands",
+                heading: "emit-java & android bridge",
+                body: "Compile .up classes directly against android.jar with Java 8 lambdas and @Override lifecycle detection, or generate a native LLVM 18 .so JNI bridge with Gradle AAR and Kotlin/Compose wrappers.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Transpile an Android SDK Activity to Java 8
+uptrans emit-java examples/android_sdk/SdkDemoActivity.up \\
+  --package dev.uplang.sdkdemo --android -o build/SdkDemoActivity.java
+
+# Generate native JNI bridge, LLVM 18 _jni.ll thunks, SDK adapter & Gradle module
+uptrans android bridge examples/native_bridge/calc_engine.up \\
+  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc`
+            }
+        ]
+    },
+    {
+        slug: "ios-interop",
+        group: "Mobile Targets",
+        title: "iOS Swift & Mach-O C-ABI Bridge",
+        description: "Transpile .up UIKit/SwiftUI controllers and extensions to Swift 5.9+ and package zero-leak Mach-O arm64/simulator static libraries with Swift Package Manager.",
+        sections: [
+            {
+                id: "ios-commands",
+                heading: "emit-swift & ios bridge",
+                body: "Lower .up modules directly to Swift 5.9+ with Foundation, UIKit, and SwiftUI imports, and generate UpBridge.h, module.modulemap, LLVM 18 _ios.ll C-ABI thunks, and Package.swift.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Transpile a UIKit controller to Swift 5.9
+uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift
+
+# Generate C-ABI bridge, LLVM 18 _ios.ll thunks & Swift Package Manager layout
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc`
+            }
+        ]
     }
 ]
 

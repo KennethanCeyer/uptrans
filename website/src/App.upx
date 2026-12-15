@@ -72,8 +72,8 @@ export func getRouteMeta(route) {
         }
     }
     return {
-        title: "uptrans | ES2022 Transpiler and Native Web Bundler for up",
-        description: "ES2022 transpiler, .upx JSX compiler, VLQ Source Map v3 generator, and zero-dependency native web bundler for up."
+        title: "uptrans | Web, Android & iOS Transpiler and Native Bundler for up",
+        description: "Isomorphic ES2022/JSX web bundler, Android Java 8 SDK & native JNI bridge, and iOS Swift 5.9 & Mach-O C-ABI transpiler for up."
     }
 }
 

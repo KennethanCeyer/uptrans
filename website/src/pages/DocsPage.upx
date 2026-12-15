@@ -18,7 +18,7 @@ export func DocsPage({ slug, navigate, openPlaygroundWith }) {
         return false
     })
 
-    const groups = ["Compiler", "Bundler", "Tooling"]
+    const groups = ["Compiler", "Bundler", "Mobile Targets", "Tooling"]
     let curIdx = 0
     for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
         if DOC_CHAPTERS[i].slug === chapter.slug {

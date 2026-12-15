@@ -183,7 +183,7 @@ func main() {
     }
 
     panels = list<ChartPanel>()
-    panels.push(ChartPanel("50-module bundle + CSS + SVG + Source Map v3 (lower is faster)", names, vals))
+    panels.push(ChartPanel("50 module bundle + CSS + SVG + Source Map v3 (lower is faster)", names, vals))
 
     renderSvg(
         "uptrans Web Bundler vs Webpack & Vite",

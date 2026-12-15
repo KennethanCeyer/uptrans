@@ -12,7 +12,7 @@
   <text x="24" y="34" class="title">uptrans Web Bundler vs Webpack &amp; Vite</text>
   <text x="24" y="54" class="sub">Cold bundle time on 50 interconnected modules with CSS, SVG asset processing, and Source Map v3</text>
   <g transform="translate(24,76)">
-    <text x="0" y="14" class="panel">50-module bundle + CSS + SVG + Source Map v3 (lower is faster)</text>
+    <text x="0" y="14" class="panel">50 module bundle + CSS + SVG + Source Map v3 (lower is faster)</text>
     <line x1="323.5" y1="24" x2="323.5" y2="95" stroke="#e5e7eb" stroke-width="1"/>
     <line x1="495.0" y1="24" x2="495.0" y2="95" stroke="#e5e7eb" stroke-width="1"/>
     <line x1="666.5" y1="24" x2="666.5" y2="95" stroke="#e5e7eb" stroke-width="1"/>

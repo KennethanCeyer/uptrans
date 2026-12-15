@@ -54,7 +54,7 @@ const ADVANTAGES = [
         body: "uptrans compiles and bundles .up, .upx React 19 components, node_modules, CSS, fonts, and inline SVG assets in a single native binary with no esbuild, Webpack, Rollup, or Babel.",
         bullets: [
             "50.6x faster than Webpack 5 (864.5 ms) and 67.0x faster than Vite 6 (1,145.5 ms)",
-            "All 11 uplang.dev ecosystem sites are compiled and bundled by uptrans itself"
+            "All 11 up ecosystem sites are compiled and bundled by uptrans itself"
         ]
     },
     {
@@ -66,6 +66,17 @@ const ADVANTAGES = [
         bullets: [
             "Built-in Base64 VLQ Source Map v3 with embedded sourcesContent",
             "Pure .up Receiver UI DSL (ui_dsl) for escaped HTML without JSX"
+        ]
+    },
+    {
+        id: "mobile-interop",
+        icon: "ri-smartphone-line",
+        title: "Android Java SDK / JNI and iOS Swift / Mach-O bridges",
+        meta: "Android + iOS",
+        body: "Connect isomorphic .up modules directly to Android Studio and Xcode without abandoning platform SDKs. Emit Java 8 Android Activities or Swift 5.9 UIKit/SwiftUI controllers, and generate zero-leak LLVM 18 JNI (_jni.ll) and Mach-O C-ABI (_ios.ll) native bridges.",
+        bullets: [
+            "uptrans emit-java --android & uptrans android bridge --gradle (public static native JNI, SharedPreferences, Toast, Kotlin/Compose)",
+            "uptrans emit-swift & uptrans ios bridge --spm (UpBridge.h, module.modulemap, Mach-O arm64 & simulator .a, Package.swift)"
         ]
     },
     {
@@ -85,9 +96,16 @@ const FAQ_ITEMS = [
     {
         id: "uptrans-vs-upx",
         title: "How is `uptrans` different from `upx`?",
-        body: "`uptrans` compiles `.up` and `.upx` source files to ES2022 JavaScript and bundles web apps for browsers and Node.js SSR. [upx](https://upx.uplang.dev) is the native x86-64 JIT, Bytecode VM, and capability-sandboxed scripting engine.",
+        body: "`uptrans` compiles `.up` and `.upx` source files to ES2022/JSX web bundles, Android Java 8 SDK + native JNI bridges, and iOS Swift 5.9 + Mach-O C-ABI packages. [upx](https://upx.uplang.dev) is the native x86-64 JIT, Bytecode VM, and capability-sandboxed scripting engine.",
         docHref: "/docs/emit-js",
         docLabel: "Show more in Emit JS"
+    },
+    {
+        id: "uptrans-mobile",
+        title: "Can `uptrans` call Android SDK and iOS UIKit/SwiftUI APIs directly?",
+        body: "Yes. Use `uptrans emit-java --android` and `uptrans android bridge --gradle` for Android Java/Kotlin/Compose and native JNI `.so` libraries, or `uptrans emit-swift` and `uptrans ios bridge --spm` for Swift 5.9 and Mach-O `arm64` static libraries.",
+        docHref: "/docs/android-interop",
+        docLabel: "Show more in Android Interop"
     },
     {
         id: "uptrans-npm",
@@ -106,7 +124,7 @@ const FAQ_ITEMS = [
     {
         id: "uptrans-dogfood",
         title: "Is `uptrans` used to build production websites?",
-        body: "Yes. [uplang.dev](https://uplang.dev), [upx.uplang.dev](https://upx.uplang.dev), [uptrans.uplang.dev](https://uptrans.uplang.dev), and [upkg.uplang.dev](https://upkg.uplang.dev) are written in `.upx` and bundled directly by `uptrans`.",
+        body: "Yes. [up](https://uplang.dev), [upx](https://upx.uplang.dev), [uptrans](https://uptrans.uplang.dev), and [upkg](https://upkg.uplang.dev) are written in `.upx` and bundled directly by `uptrans`.",
         docHref: "/docs/upx-jsx",
         docLabel: "Show more in .upx JSX"
     }
@@ -168,9 +186,9 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
             <div className="container">
                 <div className="hero-grid">
                     <div>
-                        <h1 className="hero-title">Compile up to JS.<br />Bundle with zero deps.</h1>
+                        <h1 className="hero-title">One .up codebase.<br />Web, Android, and iOS.</h1>
                         <p className="hero-desc">
-                            Native ES2022 transpiler, .upx JSX compiler, and zero-dependency web bundler.
+                            Native ES2022/JSX web bundler, Android Java SDK & JNI bridge, and iOS Swift & Mach-O C-ABI transpiler.
                         </p>
                         <div className="btn-row">
                             <a href="/playground" className="btn-primary" onClick={(e) => go(e, "/playground")}>
@@ -227,7 +245,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                                 <span>Transpile & Run {activeHero.file}</span>
                             </span>
                             <span className="pg-run-bar-kbd tnum">
-                                {heroResult ? (heroResult.ok ? "ok · " + heroResult.elapsedMs + " ms" : "error") : "ES2022 live"}
+                                {heroResult ? (heroResult.ok ? "ok | " + heroResult.elapsedMs + " ms" : "error") : "ES2022 live"}
                             </span>
                         </button>
 
@@ -247,7 +265,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
 
         <section className="container">
             <div className="impact-head">
-                <span className="impact-caption">Measured cold 50-module web bundle impact</span>
+                <span className="impact-caption">Measured cold 50 module web bundle impact</span>
                 <button type="button" className="code-action-btn" onClick={replayMetrics} aria-label="Replay metric bars">
                     <i className="ri-restart-line" aria-hidden="true" />
                     <span>Replay</span>
