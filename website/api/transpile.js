@@ -11,9 +11,12 @@ const MAX_CODE_BYTES = 16384;
 const MAX_BODY_BYTES = 32768;
 const EXEC_TIMEOUT_MS = 2500;
 const EXEC_MAX_BUFFER = 256 * 1024;
-const TMP_BINARY_PATH = "/tmp/uptrans-0.1.0";
-const UPTRANS_RELEASE_URL =
-  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64";
+const TMP_BINARY_PATH = "/tmp/uptrans-0.1.0-r2";
+const UPTRANS_RELEASE_URLS = [
+  process.env.UPTRANS_DOWNLOAD_URL,
+  "https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64",
+  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64",
+].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
 
 let downloadPromise = null;
 
@@ -29,6 +32,20 @@ function isExecutable(filePath) {
   }
 }
 
+async function supportsAllTargets(filePath) {
+  if (!isExecutable(filePath)) return false;
+  try {
+    const { stdout, stderr } = await execFileAsync(filePath, ["--help"], {
+      timeout: 2000,
+      maxBuffer: 64 * 1024,
+    });
+    const out = `${stdout || ""}\n${stderr || ""}`;
+    return out.includes("emit-js") && out.includes("emit-java") && out.includes("emit-swift");
+  } catch {
+    return false;
+  }
+}
+
 async function resolveUptransBinary() {
   const candidates = [
     process.env.UPTRANS_BIN,
@@ -37,7 +54,7 @@ async function resolveUptransBinary() {
   ].filter(Boolean);
 
   for (const candidate of candidates) {
-    if (isExecutable(candidate)) {
+    if (await supportsAllTargets(candidate)) {
       return candidate;
     }
   }
@@ -49,15 +66,28 @@ async function resolveUptransBinary() {
   downloadPromise = (async () => {
     const partPath = `${TMP_BINARY_PATH}.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
     try {
-      const resp = await fetch(UPTRANS_RELEASE_URL, { redirect: "follow" });
-      if (!resp.ok) {
-        throw new Error(`Failed to fetch uptrans binary (HTTP ${resp.status})`);
+      let lastErr = null;
+      for (const url of UPTRANS_RELEASE_URLS) {
+        try {
+          const resp = await fetch(url, { redirect: "follow" });
+          if (!resp.ok) {
+            lastErr = new Error(`Failed to fetch uptrans binary (HTTP ${resp.status})`);
+            continue;
+          }
+          const buf = Buffer.from(await resp.arrayBuffer());
+          fs.writeFileSync(partPath, buf, { mode: 0o755 });
+          fs.chmodSync(partPath, 0o755);
+          if (!(await supportsAllTargets(partPath))) {
+            lastErr = new Error("Downloaded uptrans binary is missing emit-java / emit-swift");
+            continue;
+          }
+          fs.renameSync(partPath, TMP_BINARY_PATH);
+          return TMP_BINARY_PATH;
+        } catch (err) {
+          lastErr = err;
+        }
       }
-      const buf = Buffer.from(await resp.arrayBuffer());
-      fs.writeFileSync(partPath, buf, { mode: 0o755 });
-      fs.chmodSync(partPath, 0o755);
-      fs.renameSync(partPath, TMP_BINARY_PATH);
-      return TMP_BINARY_PATH;
+      throw lastErr || new Error("Failed to fetch uptrans binary");
     } catch (err) {
       try {
         fs.unlinkSync(partPath);

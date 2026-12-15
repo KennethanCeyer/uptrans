@@ -1,6 +1,6 @@
-##! Pure-up monochrome Light/Dark SVG visual generator for `uptrans` documentation.
-##! Uses Remix Icon SVG paths, flat monochrome Light/Dark surfaces, concise labels,
-##! and embedded Android/iOS app result previews with zero text overflow.
+##! Pure-up flat monochrome Light/Dark SVG generator for `uptrans` docs & website.
+##! Follows design-style minimalism: zero borders/dividers/nested boxes, large
+##! readable typography at web embed widths, authentic Remix Icons, zero fake mockups.
 
 import os
 import file
@@ -9,14 +9,7 @@ const RI_BRACES = "M4 18V14.3C4 13.4716 3.32843 12.8 2.5 12.8H2V11.2H2.5C3.32843
 const RI_GLOBAL = "M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM9.71002 19.6674C8.74743 17.6259 8.15732 15.3742 8.02731 13H4.06189C4.458 16.1765 6.71639 18.7747 9.71002 19.6674ZM10.0307 13C10.1811 15.4388 10.8778 17.7297 12 19.752C13.1222 17.7297 13.8189 15.4388 13.9693 13H10.0307ZM19.9381 13H15.9727C15.8427 15.3742 15.2526 17.6259 14.29 19.6674C17.2836 18.7747 19.542 16.1765 19.9381 13ZM4.06189 11H8.02731C8.15732 8.62577 8.74743 6.37407 9.71002 4.33256C6.71639 5.22533 4.458 7.8235 4.06189 11ZM10.0307 11H13.9693C13.8189 8.56122 13.1222 6.27025 12 4.24799C10.8778 6.27025 10.1811 8.56122 10.0307 11ZM14.29 4.33256C15.2526 6.37407 15.8427 8.62577 15.9727 11H19.9381C19.542 7.8235 17.2836 5.22533 14.29 4.33256Z"
 const RI_ANDROID = "M19 13H5V20H19V13ZM19 11C19 7.13401 15.866 4 12 4C8.13401 4 5 7.13401 5 11H19ZM6.38231 3.9681C7.92199 2.73647 9.87499 2 12 2C14.125 2 16.078 2.73647 17.6177 3.9681L19.0711 2.51472L20.4853 3.92893L19.0319 5.38231C20.2635 6.92199 21 8.87499 21 11V21C21 21.5523 20.5523 22 20 22H4C3.44772 22 3 21.5523 3 21V11C3 8.87499 3.73647 6.92199 4.9681 5.38231L3.51472 3.92893L4.92893 2.51472L6.38231 3.9681ZM9 9C8.44772 9 8 8.55228 8 8C8 7.44772 8.44772 7 9 7C9.55228 7 10 7.44772 10 8C10 8.55228 9.55228 9 9 9ZM15 9C14.4477 9 14 8.55228 14 8C14 7.44772 14.4477 7 15 7C15.5523 7 16 7.44772 16 8C16 8.55228 15.5523 9 15 9Z"
 const RI_APPLE = "M15.778 8.20793C15.3053 8.1711 14.7974 8.28434 14.0197 8.58067C14.085 8.55577 13.2775 8.87173 13.0511 8.95077C12.5494 9.12593 12.1364 9.22198 11.6734 9.22198C11.2151 9.22198 10.7925 9.13042 10.3078 8.96683C10.1524 8.91441 9.99616 8.8564 9.80283 8.7809C9.71993 8.74852 9.41997 8.62947 9.3544 8.60379C8.70626 8.34996 8.34154 8.25434 8.03885 8.26181C6.88626 8.2765 5.79557 8.9421 5.16246 10.0442C3.87037 12.2875 4.58583 16.3428 6.47459 19.075C7.4802 20.5189 8.03062 21.035 8.25199 21.0279C8.4743 21.0183 8.63777 20.9713 9.03567 20.8026C9.11485 20.7689 9.11485 20.7689 9.202 20.7317C10.2077 20.3032 10.9118 20.114 11.9734 20.114C12.9944 20.114 13.6763 20.2997 14.6416 20.7159C14.7302 20.7542 14.7302 20.7542 14.8097 20.7884C15.2074 20.9588 15.3509 20.9962 15.6016 20.9902C15.9591 20.9846 16.4003 20.5726 17.3791 19.1362C17.6471 18.7447 17.884 18.3333 18.0895 17.9168C17.9573 17.8077 17.826 17.6917 17.6975 17.5693C16.4086 16.3408 15.6114 14.6845 15.5895 12.6391C15.5756 11.0186 16.1057 9.61487 16.999 8.45797C16.6293 8.3142 16.2216 8.23805 15.778 8.20793ZM15.9334 6.21398C16.6414 6.26198 18.6694 6.47798 19.9894 8.40998C19.8814 8.46998 17.5654 9.81397 17.5894 12.622C17.6254 15.982 20.5294 17.098 20.5654 17.11C20.5414 17.194 20.0974 18.706 19.0294 20.266C18.1054 21.622 17.1454 22.966 15.6334 22.99C14.1454 23.026 13.6654 22.114 11.9734 22.114C10.2694 22.114 9.74138 22.966 8.33738 23.026C6.87338 23.074 5.76938 21.562 4.83338 20.218C2.92538 17.458 1.47338 12.442 3.42938 9.04597C4.40138 7.35397 6.12938 6.28598 8.01338 6.26198C9.44138 6.22598 10.7974 7.22198 11.6734 7.22198C12.5374 7.22198 14.0854 6.06998 15.9334 6.21398ZM14.7934 4.38998C14.0134 5.32598 12.7414 6.05798 11.5054 5.96198C11.3374 4.68998 11.9614 3.35798 12.6814 2.52998C13.4854 1.59398 14.8294 0.897976 15.9454 0.849976C16.0894 2.14598 15.5734 3.45398 14.7934 4.38998Z"
-const RI_FILE_CODE = "M15 4H5V20H19V8H15V4ZM3 2.9918C3 2.44405 3.44749 2 3.9985 2H16L20.9997 7L21 20.9925C21 21.5489 20.5551 22 20.0066 22H3.9934C3.44476 22 3 21.5447 3 21.0082V2.9918ZM17.6569 12L14.1213 15.5355L12.7071 14.1213L14.8284 12L12.7071 9.87868L14.1213 8.46447L17.6569 12ZM6.34315 12L9.87868 8.46447L11.2929 9.87868L9.17157 12L11.2929 14.1213L9.87868 15.5355L6.34315 12Z"
-const RI_SMARTPHONE = "M7 4V20H17V4H7ZM6 2H18C18.5523 2 19 2.44772 19 3V21C19 21.5523 18.5523 22 18 22H6C5.44772 22 5 21.5523 5 21V3C5 2.44772 5.44772 2 6 2ZM12 17C12.5523 17 13 17.4477 13 18C13 18.5523 12.5523 19 12 19C11.4477 19 11 18.5523 11 18C11 17.4477 11.4477 17 12 17Z"
-const RI_CPU = "M6 18H18V6H6V18ZM14 20H10V22H8V20H5C4.44772 20 4 19.5523 4 19V16H2V14H4V10H2V8H4V5C4 4.44772 4.44772 4 5 4H8V2H10V4H14V2H16V4H19C19.5523 4 20 4.44772 20 5V8H22V10H20V14H22V16H20V19C20 19.5523 19.5523 20 19 20H16V22H14V20ZM8 8H16V16H8V8Z"
 const RI_ARROW_RIGHT = "M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z"
-const RI_CHECK = "M4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12ZM12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2ZM17.4571 9.45711L16.0429 8.04289L11 13.0858L8.20711 10.2929L6.79289 11.7071L11 15.9142L17.4571 9.45711Z"
-const RI_APPS = "M7 11.5C4.51472 11.5 2.5 9.48528 2.5 7C2.5 4.51472 4.51472 2.5 7 2.5C9.48528 2.5 11.5 4.51472 11.5 7C11.5 9.48528 9.48528 11.5 7 11.5ZM7 21.5C4.51472 21.5 2.5 19.4853 2.5 17C2.5 14.5147 4.51472 12.5 7 12.5C9.48528 12.5 11.5 14.5147 11.5 17C11.5 19.4853 9.48528 21.5 7 21.5ZM17 11.5C14.5147 11.5 12.5 9.48528 12.5 7C12.5 4.51472 14.5147 2.5 17 2.5C19.4853 2.5 21.5 4.51472 21.5 7C21.5 9.48528 19.4853 11.5 17 11.5ZM17 21.5C14.5147 21.5 12.5 19.4853 12.5 17C12.5 14.5147 14.5147 12.5 17 12.5C19.4853 12.5 21.5 14.5147 21.5 17C21.5 19.4853 19.4853 21.5 17 21.5ZM7 9.5C8.38071 9.5 9.5 8.38071 9.5 7C9.5 5.61929 8.38071 4.5 7 4.5C5.61929 4.5 4.5 5.61929 4.5 7C4.5 8.38071 5.61929 9.5 7 9.5ZM7 19.5C8.38071 19.5 9.5 18.3807 9.5 17C9.5 15.6193 8.38071 14.5 7 14.5C5.61929 14.5 4.5 15.6193 4.5 17C4.5 18.3807 5.61929 19.5 7 19.5ZM17 9.5C18.3807 9.5 19.5 8.38071 19.5 7C19.5 5.61929 18.3807 4.5 17 4.5C15.6193 4.5 14.5 5.61929 14.5 7C14.5 8.38071 15.6193 9.5 17 9.5ZM17 19.5C18.3807 19.5 19.5 18.3807 19.5 17C19.5 15.6193 18.3807 14.5 17 14.5C15.6193 14.5 14.5 15.6193 14.5 17C14.5 18.3807 15.6193 19.5 17 19.5Z"
-const RI_BOX = "M22 20V7L20 3H4L2 7.00353V20C2 20.5523 2.44772 21 3 21H21C21.5523 21 22 20.5523 22 20ZM4 9H20V19H4V9ZM5.236 5H18.764L19.764 7H4.237L5.236 5ZM15 11H9V13H15V11Z"
-const RI_TERMINAL = "M3 3H21C21.5523 3 22 3.44772 22 4V20C22 20.5523 21.5523 21 21 21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3ZM4 5V19H20V5H4ZM12 15H18V17H12V15ZM8.66685 12L5.83842 9.17157L7.25264 7.75736L11.4953 12L7.25264 16.2426L5.83842 14.8284L8.66685 12Z"
 
 func esc(s: str) -> str {
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
@@ -27,325 +20,178 @@ func riIcon(pathD: str, x: int, y: int, size: int, fill: str) -> str {
     return "  <g transform=\"translate(" + str(x) + " " + str(y) + ") scale(" + sc + ")\"><path d=\"" + pathD + "\" fill=\"" + fill + "\"/></g>\n"
 }
 
+func cuteBugdroid(x: int, y: int, scale: float, fill: str, eyeBg: str) -> str {
+    # Cute flat monochrome Android Bugdroid vector mark (36x40 coordinate space)
+    g = StrBuf()
+    g.append("  <g transform=\"translate(" + str(x) + " " + str(y) + ") scale(" + str(scale) + ")\">\n")
+    # Antennae
+    g.append("    <line x1=\"12.5\" y1=\"6.5\" x2=\"9\" y2=\"1.5\" stroke=\"" + fill + "\" stroke-width=\"2.2\" stroke-linecap=\"round\"/>\n")
+    g.append("    <line x1=\"23.5\" y1=\"6.5\" x2=\"27\" y2=\"1.5\" stroke=\"" + fill + "\" stroke-width=\"2.2\" stroke-linecap=\"round\"/>\n")
+    # Rounded dome head
+    g.append("    <path d=\"M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z\" fill=\"" + fill + "\"/>\n")
+    # Friendly eyes
+    g.append("    <circle cx=\"14\" cy=\"10.8\" r=\"1.5\" fill=\"" + eyeBg + "\"/>\n")
+    g.append("    <circle cx=\"22\" cy=\"10.8\" r=\"1.5\" fill=\"" + eyeBg + "\"/>\n")
+    # Cute rounded torso
+    g.append("    <rect x=\"8\" y=\"16.2\" width=\"20\" height=\"15.2\" rx=\"3.2\" fill=\"" + fill + "\"/>\n")
+    # Stubby arms
+    g.append("    <rect x=\"2.8\" y=\"16.4\" width=\"3.8\" height=\"11.2\" rx=\"1.9\" fill=\"" + fill + "\"/>\n")
+    g.append("    <rect x=\"29.4\" y=\"16.4\" width=\"3.8\" height=\"11.2\" rx=\"1.9\" fill=\"" + fill + "\"/>\n")
+    # Stubby legs
+    g.append("    <rect x=\"12\" y=\"30.5\" width=\"4.2\" height=\"6.5\" rx=\"2.1\" fill=\"" + fill + "\"/>\n")
+    g.append("    <rect x=\"19.8\" y=\"30.5\" width=\"4.2\" height=\"6.5\" rx=\"2.1\" fill=\"" + fill + "\"/>\n")
+    g.append("  </g>\n")
+    return g.str()
+}
+
 func renderArchSvg(dark: bool, outPath: str) -> nil {
     bg = "#ffffff"
+    surface = "#f7f7f8"
     fg = "#101216"
     muted = "#52525b"
     subtle = "#a1a1aa"
-    cardBg = "#fafafa"
-    iconBg = "#f1f1f3"
     hiBg = "#101216"
     hiFg = "#ffffff"
-    hiSub = "#d4d4d8"
-    hiChip = "#23252a"
-    stroke = "#e4e4e7"
-    lineCol = "#a1a1aa"
+    hiSub = "#a1a1aa"
     if dark {
         bg = "#000000"
+        surface = "#111113"
         fg = "#ffffff"
         muted = "#a1a1aa"
-        subtle = "#71717a"
-        cardBg = "#0e0e10"
-        iconBg = "#1a1a1e"
+        subtle = "#52525b"
         hiBg = "#ffffff"
         hiFg = "#000000"
-        hiSub = "#3f3f46"
-        hiChip = "#ececef"
-        stroke = "#26262a"
-        lineCol = "#52525b"
+        hiSub = "#52525b"
     }
 
     sb = StrBuf()
-    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1000\" height=\"344\" viewBox=\"0 0 1000 344\">\n")
+    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"820\" height=\"284\" viewBox=\"0 0 820 284\">\n")
     sb.append("  <style>\n")
-    sb.append("    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
-    sb.append("    .sub { font: 400 12px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + muted + "; }\n")
-    sb.append("    .col { font: 600 10px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + subtle + "; letter-spacing: 0.08em; }\n")
-    sb.append("    .bh { font: 700 14px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
-    sb.append("    .bh-inv { font: 700 15px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + hiFg + "; }\n")
-    sb.append("    .tag { font: 500 10.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .bm { font: 400 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .bm-inv { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + hiFg + "; }\n")
-    sb.append("    .bs-inv { font: 400 11px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + hiSub + "; }\n")
+    sb.append("    .t { font: 700 20px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .h { font: 700 15px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .hi { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + hiFg + "; }\n")
+    sb.append("    .his { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + hiSub + "; }\n")
+    sb.append("    .m { font: 500 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
+    sb.append("    .o { font: 600 13.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
     sb.append("  </style>\n")
 
-    sb.append("  <rect width=\"1000\" height=\"344\" rx=\"12\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <rect width=\"820\" height=\"284\" rx=\"12\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <text x=\"28\" y=\"40\" class=\"t\">One .up codebase, three native targets</text>\n")
 
-    # Header
-    sb.append("  <text x=\"32\" y=\"36\" class=\"t\">uptrans Multi-Target Pipeline</text>\n")
-    sb.append("  <text x=\"32\" y=\"56\" class=\"sub\">One .up codebase compiled to Web, Android, and iOS</text>\n")
+    # Left source surface (no border, no nested chips)
+    sb.append("  <rect x=\"28\" y=\"68\" width=\"176\" height=\"188\" rx=\"12\" fill=\"" + hiBg + "\"/>\n")
+    sb.append(riIcon(RI_BRACES, 48, 92, 24, hiFg))
+    sb.append("  <text x=\"48\" y=\"150\" class=\"hi\">.up / .upx</text>\n")
+    sb.append("  <text x=\"48\" y=\"176\" class=\"his\">Shared AST</text>\n")
+    sb.append("  <text x=\"48\" y=\"198\" class=\"his\">up_ui Tree</text>\n")
 
-    # Column labels
-    sb.append("  <text x=\"32\" y=\"84\" class=\"col\">SOURCE</text>\n")
-    sb.append("  <text x=\"288\" y=\"84\" class=\"col\">EMITTERS</text>\n")
-    sb.append("  <text x=\"648\" y=\"84\" class=\"col\">ECOSYSTEM OUTPUTS</text>\n")
+    # Minimal flow arrows (whitespace separated, no grid lines)
+    sb.append(riIcon(RI_ARROW_RIGHT, 222, 86, 18, subtle))
+    sb.append(riIcon(RI_ARROW_RIGHT, 222, 153, 18, subtle))
+    sb.append(riIcon(RI_ARROW_RIGHT, 222, 220, 18, subtle))
 
-    # Left source card (x=32, w=204, y=96, h=218)
-    sb.append("  <rect x=\"32\" y=\"96\" width=\"204\" height=\"218\" rx=\"10\" fill=\"" + hiBg + "\"/>\n")
-    sb.append("  <rect x=\"50\" y=\"114\" width=\"34\" height=\"34\" rx=\"8\" fill=\"" + hiChip + "\"/>\n")
-    sb.append(riIcon(RI_BRACES, 58, 122, 18, hiFg))
-    sb.append("  <text x=\"50\" y=\"174\" class=\"bh-inv\">.up / .upx</text>\n")
-    sb.append("  <text x=\"50\" y=\"193\" class=\"bs-inv\">Isomorphic Source</text>\n")
+    # 3 flat borderless target rows (x=256, w=536, h=54, gap=13)
+    # Row 1: Web
+    sb.append("  <rect x=\"256\" y=\"68\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(riIcon(RI_GLOBAL, 276, 84, 22, fg))
+    sb.append("  <text x=\"312\" y=\"100\" class=\"h\">Web</text>\n")
+    sb.append("  <text x=\"406\" y=\"100\" class=\"m\">emit-js</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 514, 87, 16, subtle))
+    sb.append("  <text x=\"544\" y=\"100\" class=\"o\">bundle.js, React 19</text>\n")
 
-    sb.append("  <rect x=\"50\" y=\"212\" width=\"168\" height=\"24\" rx=\"6\" fill=\"" + hiChip + "\"/>\n")
-    sb.append("  <text x=\"62\" y=\"228\" class=\"bm-inv\">Shared Logic</text>\n")
-    sb.append("  <rect x=\"50\" y=\"242\" width=\"168\" height=\"24\" rx=\"6\" fill=\"" + hiChip + "\"/>\n")
-    sb.append("  <text x=\"62\" y=\"258\" class=\"bm-inv\">up_ui Tree</text>\n")
-    sb.append("  <rect x=\"50\" y=\"272\" width=\"168\" height=\"24\" rx=\"6\" fill=\"" + hiChip + "\"/>\n")
-    sb.append("  <text x=\"62\" y=\"288\" class=\"bm-inv\">Single AST</text>\n")
+    # Row 2: Android (with cute Bugdroid vector mark)
+    sb.append("  <rect x=\"256\" y=\"135\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(cuteBugdroid(274, 149, 0.72, fg, surface))
+    sb.append("  <text x=\"312\" y=\"167\" class=\"h\">Android</text>\n")
+    sb.append("  <text x=\"406\" y=\"167\" class=\"m\">emit-java</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 514, 154, 16, subtle))
+    sb.append("  <text x=\"544\" y=\"167\" class=\"o\">Java 8 SDK, JNI .so</text>\n")
 
-    # Orthogonal connectors: left -> middle (y centers: 128, 205, 282)
-    sb.append("  <path d=\"M236 205 L262 205 L262 128 L286 128\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.25\"/>\n")
-    sb.append("  <path d=\"M236 205 L286 205\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.25\"/>\n")
-    sb.append("  <path d=\"M236 205 L262 205 L262 282 L286 282\" fill=\"none\" stroke=\"" + lineCol + "\" stroke-width=\"1.25\"/>\n")
-
-    # Middle column cards (x=288, w=304, h=64, gap=13 -> y=96, 173, 250)
-    # 1. Web
-    sb.append("  <rect x=\"288\" y=\"96\" width=\"304\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"304\" y=\"112\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_GLOBAL, 311, 119, 18, fg))
-    sb.append("  <text x=\"348\" y=\"124\" class=\"bh\">Web</text>\n")
-    sb.append("  <text x=\"576\" y=\"124\" text-anchor=\"end\" class=\"tag\">emit-js</text>\n")
-    sb.append("  <text x=\"348\" y=\"144\" class=\"bm\">ES2022, React 19, Map v3</text>\n")
-
-    # 2. Android
-    sb.append("  <rect x=\"288\" y=\"173\" width=\"304\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"304\" y=\"189\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_ANDROID, 311, 196, 18, fg))
-    sb.append("  <text x=\"348\" y=\"201\" class=\"bh\">Android</text>\n")
-    sb.append("  <text x=\"576\" y=\"201\" text-anchor=\"end\" class=\"tag\">emit-java</text>\n")
-    sb.append("  <text x=\"348\" y=\"221\" class=\"bm\">Java 8 SDK, JNI, _jni.ll</text>\n")
-
-    # 3. iOS
-    sb.append("  <rect x=\"288\" y=\"250\" width=\"304\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"304\" y=\"266\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_APPLE, 311, 273, 18, fg))
-    sb.append("  <text x=\"348\" y=\"278\" class=\"bh\">iOS</text>\n")
-    sb.append("  <text x=\"576\" y=\"278\" text-anchor=\"end\" class=\"tag\">emit-swift</text>\n")
-    sb.append("  <text x=\"348\" y=\"298\" class=\"bm\">Swift 5.9, C-ABI, _ios.ll</text>\n")
-
-    # Connectors: middle -> right (clean Remix arrow centered between columns)
-    sb.append(riIcon(RI_ARROW_RIGHT, 612, 120, 16, lineCol))
-    sb.append(riIcon(RI_ARROW_RIGHT, 612, 197, 16, lineCol))
-    sb.append(riIcon(RI_ARROW_RIGHT, 612, 274, 16, lineCol))
-
-    # Right column cards (x=648, w=320, h=64)
-    # 1. Browser & SSR
-    sb.append("  <rect x=\"648\" y=\"96\" width=\"320\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"664\" y=\"112\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_APPS, 671, 119, 18, fg))
-    sb.append("  <text x=\"708\" y=\"124\" class=\"bh\">Browser &amp; SSR</text>\n")
-    sb.append("  <text x=\"952\" y=\"124\" text-anchor=\"end\" class=\"tag\">17.1 ms</text>\n")
-    sb.append("  <text x=\"708\" y=\"144\" class=\"bm\">dist/bundle.js, CSS, SVG</text>\n")
-
-    # 2. Android Studio / ART
-    sb.append("  <rect x=\"648\" y=\"173\" width=\"320\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"664\" y=\"189\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_SMARTPHONE, 671, 196, 18, fg))
-    sb.append("  <text x=\"708\" y=\"201\" class=\"bh\">Android APK / AAR</text>\n")
-    sb.append("  <text x=\"952\" y=\"201\" text-anchor=\"end\" class=\"tag\">API 34</text>\n")
-    sb.append("  <text x=\"708\" y=\"221\" class=\"bm\">libupapp.so, Gradle, Compose</text>\n")
-
-    # 3. Xcode / SwiftPM
-    sb.append("  <rect x=\"648\" y=\"250\" width=\"320\" height=\"64\" rx=\"10\" fill=\"" + cardBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <rect x=\"664\" y=\"266\" width=\"32\" height=\"32\" rx=\"8\" fill=\"" + iconBg + "\"/>\n")
-    sb.append(riIcon(RI_BOX, 671, 273, 18, fg))
-    sb.append("  <text x=\"708\" y=\"278\" class=\"bh\">iOS XCFramework</text>\n")
-    sb.append("  <text x=\"952\" y=\"278\" text-anchor=\"end\" class=\"tag\">SPM</text>\n")
-    sb.append("  <text x=\"708\" y=\"298\" class=\"bm\">Mach-O arm64, SwiftUI, UIKit</text>\n")
+    # Row 3: iOS (with crisp Apple logo mark)
+    sb.append("  <rect x=\"256\" y=\"202\" width=\"536\" height=\"54\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append(riIcon(RI_APPLE, 275, 217, 24, fg))
+    sb.append("  <text x=\"312\" y=\"234\" class=\"h\">iOS</text>\n")
+    sb.append("  <text x=\"406\" y=\"234\" class=\"m\">emit-swift</text>\n")
+    sb.append(riIcon(RI_ARROW_RIGHT, 514, 221, 16, subtle))
+    sb.append("  <text x=\"544\" y=\"234\" class=\"o\">Swift 5.9, Mach-O .a</text>\n")
 
     sb.append("</svg>\n")
     file.writeAll(outPath, sb.str())
 }
 
-func renderPreviewWithAppSvg(
+func renderCodeCompareSvg(
     isIos: bool,
     title: str,
-    badge: str,
-    leftHdr: str,
+    leftLabel: str,
     leftLines: list<str>,
-    rightHdr: str,
+    rightLabel: str,
     rightLines: list<str>,
-    footerLine: str,
+    footer: str,
     dark: bool,
     outPath: str
 ) -> nil {
     bg = "#ffffff"
+    surface = "#f7f7f8"
     fg = "#101216"
     muted = "#52525b"
-    subtle = "#71717a"
-    panelBg = "#fafafa"
-    hdrBg = "#f4f4f5"
-    stroke = "#e4e4e7"
-    phoneBg = "#ffffff"
-    phoneCard = "#f4f4f5"
-    phoneFrame = "#18181b"
-    btnBg = "#101216"
-    btnFg = "#ffffff"
-    toastBg = "#18181b"
-    toastFg = "#ffffff"
-    arrowCol = "#a1a1aa"
+    subtle = "#a1a1aa"
     if dark {
         bg = "#000000"
+        surface = "#111113"
         fg = "#ffffff"
         muted = "#a1a1aa"
-        subtle = "#71717a"
-        panelBg = "#0c0c0e"
-        hdrBg = "#141418"
-        stroke = "#26262a"
-        phoneBg = "#0a0a0c"
-        phoneCard = "#151519"
-        phoneFrame = "#3f3f46"
-        btnBg = "#ffffff"
-        btnFg = "#000000"
-        toastBg = "#27272a"
-        toastFg = "#ffffff"
-        arrowCol = "#52525b"
+        subtle = "#52525b"
     }
+
+    maxLines = len(leftLines)
+    if len(rightLines) > maxLines { maxLines = len(rightLines) }
+    lineH = 22
+    panelY = 66
+    panelH = 44 + maxLines * lineH + 18
+    totalH = panelY + panelH + 46
 
     sb = StrBuf()
-    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1040\" height=\"432\" viewBox=\"0 0 1040 432\">\n")
+    sb.append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"780\" height=\"" + str(totalH) + "\" viewBox=\"0 0 780 " + str(totalH) + "\">\n")
     sb.append("  <style>\n")
-    sb.append("    .t { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
-    sb.append("    .badge { font: 500 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .ch { font: 600 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
-    sb.append("    .cl { font: 400 10.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
-    sb.append("    .ft { font: 400 11px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .pt { font: 700 13px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
-    sb.append("    .ps { font: 400 10px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + muted + "; }\n")
-    sb.append("    .pm { font: 500 10px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
-    sb.append("    .pv { font: 700 12px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
-    sb.append("    .pb { font: 600 10px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + btnFg + "; }\n")
-    sb.append("    .ptoast { font: 500 9.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + toastFg + "; }\n")
-    sb.append("    .st { font: 600 9.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: " + fg + "; }\n")
+    sb.append("    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
+    sb.append("    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + fg + "; }\n")
+    sb.append("    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: " + muted + "; }\n")
     sb.append("  </style>\n")
 
-    sb.append("  <rect width=\"1040\" height=\"432\" rx=\"12\" fill=\"" + bg + "\"/>\n")
+    sb.append("  <rect width=\"780\" height=\"" + str(totalH) + "\" rx=\"12\" fill=\"" + bg + "\"/>\n")
 
-    # Header with Remix Icon + Title + concise status pill
+    # Clean header directly on canvas (no pills, no borders) with cute Bugdroid / Apple logo
     if isIos {
-        sb.append(riIcon(RI_APPLE, 28, 22, 20, fg))
+        sb.append(riIcon(RI_APPLE, 24, 19, 26, fg))
+        sb.append("  <text x=\"58\" y=\"39\" class=\"t\">" + esc(title) + "</text>\n")
     } else {
-        sb.append(riIcon(RI_ANDROID, 28, 22, 20, fg))
+        sb.append(cuteBugdroid(22, 16, 0.85, fg, bg))
+        sb.append("  <text x=\"60\" y=\"39\" class=\"t\">" + esc(title) + "</text>\n")
     }
-    sb.append("  <text x=\"56\" y=\"38\" class=\"t\">" + esc(title) + "</text>\n")
-    badgeW = 148
-    if isIos { badgeW = 132 }
-    badgeX = 1012 - badgeW
-    sb.append("  <rect x=\"" + str(badgeX) + "\" y=\"20\" width=\"" + str(badgeW) + "\" height=\"26\" rx=\"13\" fill=\"" + panelBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append(riIcon(RI_CHECK, badgeX + 11, 26, 14, muted))
-    sb.append("  <text x=\"" + str(badgeX + 30) + "\" y=\"37\" class=\"badge\">" + esc(badge) + "</text>\n")
 
-    # Left code panel (x=28, w=324, y=64, h=322)
-    sb.append("  <rect x=\"28\" y=\"64\" width=\"324\" height=\"322\" rx=\"10\" fill=\"" + panelBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <path d=\"M38 64 H342 Q352 64 352 74 V96 H28 V74 Q28 64 38 64 Z\" fill=\"" + hdrBg + "\"/>\n")
-    sb.append("  <line x1=\"28\" y1=\"96\" x2=\"352\" y2=\"96\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append(riIcon(RI_FILE_CODE, 40, 73, 14, muted))
-    sb.append("  <text x=\"60\" y=\"84\" class=\"ch\">" + esc(leftHdr) + "</text>\n")
+    # Left tonal code surface (no border, no header bar, no divider line)
+    sb.append("  <rect x=\"24\" y=\"" + str(panelY) + "\" width=\"348\" height=\"" + str(panelH) + "\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append("  <text x=\"42\" y=\"" + str(panelY + 26) + "\" class=\"lbl\">" + esc(leftLabel) + "</text>\n")
     for i in range(len(leftLines)) {
-        y = 116 + i * 18
+        y = panelY + 54 + i * lineH
         sb.append("  <text x=\"42\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + esc(leftLines[i]) + "</text>\n")
     }
 
-    # Arrow 1
-    sb.append(riIcon(RI_ARROW_RIGHT, 360, 217, 16, arrowCol))
+    # Subtle arrow in whitespace gutter
+    midY = panelY + panelH / 2 - 9
+    sb.append(riIcon(RI_ARROW_RIGHT, 381, midY, 18, subtle))
 
-    # Middle code panel (x=384, w=352, y=64, h=322)
-    sb.append("  <rect x=\"384\" y=\"64\" width=\"352\" height=\"322\" rx=\"10\" fill=\"" + panelBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <path d=\"M394 64 H726 Q736 64 736 74 V96 H384 V74 Q384 64 394 64 Z\" fill=\"" + hdrBg + "\"/>\n")
-    sb.append("  <line x1=\"384\" y1=\"96\" x2=\"736\" y2=\"96\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append(riIcon(RI_BRACES, 396, 73, 14, muted))
-    sb.append("  <text x=\"416\" y=\"84\" class=\"ch\">" + esc(rightHdr) + "</text>\n")
+    # Right tonal code surface (no border, no header bar, no divider line)
+    sb.append("  <rect x=\"408\" y=\"" + str(panelY) + "\" width=\"348\" height=\"" + str(panelH) + "\" rx=\"10\" fill=\"" + surface + "\"/>\n")
+    sb.append("  <text x=\"426\" y=\"" + str(panelY + 26) + "\" class=\"lbl\">" + esc(rightLabel) + "</text>\n")
     for i in range(len(rightLines)) {
-        y = 116 + i * 18
-        sb.append("  <text x=\"398\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + esc(rightLines[i]) + "</text>\n")
+        y = panelY + 54 + i * lineH
+        sb.append("  <text x=\"426\" y=\"" + str(y) + "\" class=\"cl\" xml:space=\"preserve\">" + esc(rightLines[i]) + "</text>\n")
     }
 
-    # Arrow 2
-    sb.append(riIcon(RI_ARROW_RIGHT, 744, 217, 16, arrowCol))
-
-    # Right panel: Rendered mobile app result preview (x=768, w=244, y=64, h=322)
-    sb.append("  <rect x=\"768\" y=\"64\" width=\"244\" height=\"322\" rx=\"10\" fill=\"" + panelBg + "\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append("  <path d=\"M778 64 H1002 Q1012 64 1012 74 V96 H768 V74 Q768 64 778 64 Z\" fill=\"" + hdrBg + "\"/>\n")
-    sb.append("  <line x1=\"768\" y1=\"96\" x2=\"1012\" y2=\"96\" stroke=\"" + stroke + "\" stroke-width=\"1\"/>\n")
-    sb.append(riIcon(RI_SMARTPHONE, 780, 73, 14, muted))
-    if isIos {
-        sb.append("  <text x=\"800\" y=\"84\" class=\"ch\">iOS App Output</text>\n")
-    } else {
-        sb.append("  <text x=\"800\" y=\"84\" class=\"ch\">Android App Output</text>\n")
-    }
-
-    # Phone bezel inside right panel (x=794, w=192, y=108, h=266)
-    sb.append("  <rect x=\"794\" y=\"108\" width=\"192\" height=\"266\" rx=\"22\" fill=\"" + phoneBg + "\" stroke=\"" + phoneFrame + "\" stroke-width=\"2\"/>\n")
-
-    if isIos {
-        # iOS status bar + Dynamic Island
-        sb.append("  <text x=\"810\" y=\"126\" class=\"st\">9:41</text>\n")
-        sb.append("  <rect x=\"868\" y=\"116\" width=\"44\" height=\"12\" rx=\"6\" fill=\"" + phoneFrame + "\"/>\n")
-        sb.append("  <rect x=\"952\" y=\"119\" width=\"16\" height=\"8\" rx=\"2\" fill=\"none\" stroke=\"" + fg + "\" stroke-width=\"1.2\"/>\n")
-        sb.append("  <rect x=\"954\" y=\"121\" width=\"10\" height=\"4\" rx=\"1\" fill=\"" + fg + "\"/>\n")
-
-        # Navigation title
-        sb.append("  <text x=\"810\" y=\"152\" class=\"pt\">Profile</text>\n")
-        sb.append("  <text x=\"810\" y=\"166\" class=\"ps\">iPhone arm64, UIKit</text>\n")
-
-        # UserDefaults grouped card
-        sb.append("  <rect x=\"810\" y=\"178\" width=\"160\" height=\"62\" rx=\"10\" fill=\"" + phoneCard + "\"/>\n")
-        sb.append("  <text x=\"820\" y=\"196\" class=\"pm\">UserDefaults</text>\n")
-        sb.append("  <text x=\"820\" y=\"214\" class=\"ps\">Taps</text>\n")
-        sb.append("  <text x=\"960\" y=\"214\" text-anchor=\"end\" class=\"pv\">4</text>\n")
-        sb.append("  <text x=\"820\" y=\"231\" class=\"ps\">Doubled (ext)</text>\n")
-        sb.append("  <text x=\"960\" y=\"231\" text-anchor=\"end\" class=\"pv\">8</text>\n")
-
-        # Native C-ABI bridge result card
-        sb.append("  <rect x=\"810\" y=\"248\" width=\"160\" height=\"44\" rx=\"10\" fill=\"" + phoneCard + "\"/>\n")
-        sb.append(riIcon(RI_CPU, 820, 256, 12, muted))
-        sb.append("  <text x=\"836\" y=\"266\" class=\"pm\">UpBridge.h</text>\n")
-        sb.append("  <text x=\"820\" y=\"282\" class=\"pv\">tax(1200) = 1320</text>\n")
-
-        # Primary iOS pill button
-        sb.append("  <rect x=\"810\" y=\"304\" width=\"160\" height=\"32\" rx=\"16\" fill=\"" + btnBg + "\"/>\n")
-        sb.append("  <text x=\"890\" y=\"324\" text-anchor=\"middle\" class=\"pb\">Increment &amp; Save</text>\n")
-
-        # Bottom iOS home indicator
-        sb.append("  <rect x=\"862\" y=\"362\" width=\"56\" height=\"3.5\" rx=\"2\" fill=\"" + subtle + "\"/>\n")
-    } else {
-        # Android 14 Pixel status bar + camera dot
-        sb.append("  <text x=\"810\" y=\"126\" class=\"st\">19:20</text>\n")
-        sb.append("  <circle cx=\"890\" cy=\"122\" r=\"3.5\" fill=\"" + phoneFrame + "\"/>\n")
-        sb.append("  <rect x=\"952\" y=\"119\" width=\"16\" height=\"8\" rx=\"2\" fill=\"none\" stroke=\"" + fg + "\" stroke-width=\"1.2\"/>\n")
-        sb.append("  <rect x=\"954\" y=\"121\" width=\"12\" height=\"4\" rx=\"1\" fill=\"" + fg + "\"/>\n")
-
-        # Android Activity header
-        sb.append("  <text x=\"810\" y=\"152\" class=\"pt\">up + Android SDK</text>\n")
-        sb.append("  <text x=\"810\" y=\"166\" class=\"ps\">Pixel 6, API 34</text>\n")
-
-        # SharedPreferences card
-        sb.append("  <rect x=\"810\" y=\"178\" width=\"160\" height=\"46\" rx=\"8\" fill=\"" + phoneCard + "\"/>\n")
-        sb.append("  <text x=\"820\" y=\"195\" class=\"pm\">SharedPreferences</text>\n")
-        sb.append("  <text x=\"820\" y=\"214\" class=\"pv\">Saved clicks: 2</text>\n")
-
-        # Primary flat button
-        sb.append("  <rect x=\"810\" y=\"234\" width=\"160\" height=\"30\" rx=\"6\" fill=\"" + btnBg + "\"/>\n")
-        sb.append("  <text x=\"890\" y=\"253\" text-anchor=\"middle\" class=\"pb\">INCREMENT &amp; SAVE</text>\n")
-
-        # Native JNI bridge result card
-        sb.append("  <rect x=\"810\" y=\"274\" width=\"160\" height=\"44\" rx=\"8\" fill=\"" + phoneCard + "\"/>\n")
-        sb.append(riIcon(RI_CPU, 820, 282, 12, muted))
-        sb.append("  <text x=\"836\" y=\"292\" class=\"pm\">libcalcengine.so</text>\n")
-        sb.append("  <text x=\"820\" y=\"308\" class=\"pv\">tax(1200) = 1320</text>\n")
-
-        # Android Toast pill
-        sb.append("  <rect x=\"824\" y=\"328\" width=\"132\" height=\"22\" rx=\"11\" fill=\"" + toastBg + "\"/>\n")
-        sb.append("  <text x=\"890\" y=\"342\" text-anchor=\"middle\" class=\"ptoast\">Click #2 saved</text>\n")
-
-        # Android gesture pill
-        sb.append("  <rect x=\"862\" y=\"362\" width=\"56\" height=\"3.5\" rx=\"2\" fill=\"" + subtle + "\"/>\n")
-    }
-
-    # Concise footer
-    sb.append(riIcon(RI_TERMINAL, 28, 400, 14, muted))
-    sb.append("  <text x=\"48\" y=\"411\" class=\"ft\">" + esc(footerLine) + "</text>\n")
+    # Concise footer directly on canvas
+    sb.append("  <text x=\"24\" y=\"" + str(panelY + panelH + 30) + "\" class=\"ft\">" + esc(footer) + "</text>\n")
     sb.append("</svg>\n")
     file.writeAll(outPath, sb.str())
 }
@@ -362,67 +208,57 @@ func main() {
     renderArchSvg(false, assetsDir + "/ecosystem_arch_light.svg")
 
     andLeft = [
-        "import Activity from \"android.app\"",
-        "import Button, Toast from \"android.widget\"",
-        "",
-        "class SdkDemoActivity : Activity {",
+        "class SdkDemo : Activity {",
         "  clicks: int = 0",
-        "  func onCreate(s: Bundle?) -> nil {",
+        "  func onCreate(s: Bundle?) {",
         "    super.onCreate(s)",
-        "    prefs = getSharedPreferences(\"up\", 0)",
         "    btn = Button(this)",
         "    btn.setOnClickListener((v) => {",
-        "      this.clicks += 1",
-        "      prefs.edit().putInt(\"c\", clicks)",
-        "      Toast.makeText(this, \"Saved\", 0)",
+        "      clicks += 1",
+        "      prefs.putInt(\"c\", clicks)",
+        "      Toast.makeText(this, \"OK\", 0)",
         "    })",
-        "  }"
+        "  }",
+        "}"
     ]
     andRight = [
-        "import android.app.Activity;",
-        "import android.widget.Button;",
-        "import android.widget.Toast;",
-        "",
-        "public class SdkDemoActivity extends Activity {",
+        "class SdkDemo extends Activity {",
         "  public int clicks = 0;",
-        "  @Override protected void onCreate(Bundle s) {",
+        "  @Override void onCreate(Bundle s) {",
         "    super.onCreate(s);",
-        "    SharedPreferences prefs =",
-        "      getSharedPreferences(\"up\", 0);",
         "    Button btn = new Button(this);",
         "    btn.setOnClickListener((v) -> {",
-        "      this.clicks += 1;",
-        "      prefs.edit().putInt(\"c\", clicks);",
-        "    });"
+        "      clicks += 1;",
+        "      prefs.putInt(\"c\", clicks);",
+        "      Toast.makeText(this, \"OK\", 0);",
+        "    });",
+        "  }",
+        "}"
     ]
-    renderPreviewWithAppSvg(
+    renderCodeCompareSvg(
         false,
-        "Android SDK & Native JNI",
-        "API 34 Verified",
-        "SdkDemoActivity.up",
+        "Android SDK (emit-java)",
+        "SdkDemo.up",
         andLeft,
-        "SdkDemoActivity.java",
+        "SdkDemo.java",
         andRight,
-        "javac -source 8 -> d8 --release -> 16 KB APK + libcalcengine.so (memLive = 0)",
+        "javac -source 8  ->  d8 --release  ->  16 KB APK (API 34)",
         true,
         assetsDir + "/android_java_preview_dark.svg"
     )
-    renderPreviewWithAppSvg(
+    renderCodeCompareSvg(
         false,
-        "Android SDK & Native JNI",
-        "API 34 Verified",
-        "SdkDemoActivity.up",
+        "Android SDK (emit-java)",
+        "SdkDemo.up",
         andLeft,
-        "SdkDemoActivity.java",
+        "SdkDemo.java",
         andRight,
-        "javac -source 8 -> d8 --release -> 16 KB APK + libcalcengine.so (memLive = 0)",
+        "javac -source 8  ->  d8 --release  ->  16 KB APK (API 34)",
         false,
         assetsDir + "/android_java_preview_light.svg"
     )
 
     iosLeft = [
-        "import Foundation, UIKit",
-        "",
         "func int.doubled() -> int => it * 2",
         "",
         "class ProfileVC : UIViewController {",
@@ -430,54 +266,48 @@ func main() {
         "  func viewDidLoad() -> nil {",
         "    super.viewDidLoad()",
         "    taps = UserDefaults.standard",
-        "      .integer(forKey = \"up_taps\")",
-        "    lbl = UILabel()",
+        "      .integer(forKey = \"taps\")",
         "    lbl.text = `Taps: ${taps}`",
         "  }",
         "  func next() -> int => taps.doubled()",
         "}"
     ]
     iosRight = [
-        "import Foundation",
-        "import UIKit",
-        "",
         "public extension Int {",
-        "  public func doubled() -> Int { self * 2 }",
+        "  func doubled() -> Int { self * 2 }",
         "}",
-        "public class ProfileVC: UIViewController {",
+        "class ProfileVC: UIViewController {",
         "  public var taps: Int = 0",
-        "  override public func viewDidLoad() {",
+        "  override func viewDidLoad() {",
         "    super.viewDidLoad()",
         "    taps = UserDefaults.standard",
-        "      .integer(forKey: \"up_taps\")",
+        "      .integer(forKey: \"taps\")",
         "    lbl.text = \"Taps: \\(taps)\"",
         "  }",
         "}"
     ]
-    renderPreviewWithAppSvg(
+    renderCodeCompareSvg(
         true,
-        "iOS Swift & Mach-O C-ABI",
-        "Mach-O arm64",
-        "ProfileViewController.up",
+        "iOS Swift (emit-swift)",
+        "ProfileVC.up",
         iosLeft,
-        "ProfileViewController.swift",
+        "ProfileVC.swift",
         iosRight,
-        "Mach-O arm64 (110 KB) + sim (110 KB) + UpBridge.h C-ABI (memLive = 0)",
+        "Swift 5.9 + Mach-O arm64 (110 KB) + UpBridge.h (memLive = 0)",
         true,
         assetsDir + "/ios_swift_preview_dark.svg"
     )
-    renderPreviewWithAppSvg(
+    renderCodeCompareSvg(
         true,
-        "iOS Swift & Mach-O C-ABI",
-        "Mach-O arm64",
-        "ProfileViewController.up",
+        "iOS Swift (emit-swift)",
+        "ProfileVC.up",
         iosLeft,
-        "ProfileViewController.swift",
+        "ProfileVC.swift",
         iosRight,
-        "Mach-O arm64 (110 KB) + sim (110 KB) + UpBridge.h C-ABI (memLive = 0)",
+        "Swift 5.9 + Mach-O arm64 (110 KB) + UpBridge.h (memLive = 0)",
         false,
         assetsDir + "/ios_swift_preview_light.svg"
     )
 
-    print("Rendered 6 redesigned monochrome Light/Dark SVGs to " + assetsDir)
+    print("Rendered 6 borderless high-legibility Light/Dark SVGs to " + assetsDir)
 }

@@ -284,12 +284,38 @@ func IosInteractivePreview({ theme }) {
     </div>
 }
 
+func findMatchingPreset(source) {
+    if !source { return null }
+    const norm = String(source).trim()
+    for (let i = 0; i < PLAYGROUND_PRESETS.length; i = i + 1) {
+        if String(PLAYGROUND_PRESETS[i].code || "").trim() === norm {
+            return PLAYGROUND_PRESETS[i]
+        }
+    }
+    return null
+}
+
+func presetIcon(p) {
+    if p.target === "java" { return "ri-android-line" }
+    if p.target === "swift" { return "ri-apple-line" }
+    if p.filename && p.filename.endsWith(".upx") { return "ri-reactjs-line" }
+    return "ri-code-s-slash-line"
+}
+
 export func PlaygroundPage({ initialCode, theme }) {
     const firstPreset = PLAYGROUND_PRESETS[0]
-    const startTarget = initialCode ? inferTarget(initialCode, "") : firstPreset.target
+    const matchedInit = findMatchingPreset(initialCode)
+    const startTarget = matchedInit
+        ? (matchedInit.target || "js")
+        : (initialCode ? inferTarget(initialCode, "") : firstPreset.target)
     const startCode = initialCode || firstPreset.code
-    const startFile = initialCode ? inferFilename(initialCode, "", startTarget) : firstPreset.filename
-    const [presetId, setPresetId] = useState(initialCode ? "custom" : firstPreset.id)
+    const startFile = matchedInit
+        ? matchedInit.filename
+        : (initialCode ? inferFilename(initialCode, "", startTarget) : firstPreset.filename)
+    const startPresetId = matchedInit
+        ? matchedInit.id
+        : (initialCode ? (startTarget === "java" ? "android-sdk" : (startTarget === "swift" ? "ios-swift" : "custom")) : firstPreset.id)
+    const [presetId, setPresetId] = useState(startPresetId)
     const [target, setTarget] = useState(startTarget)
     const [filename, setFilename] = useState(startFile)
     const [code, setCode] = useState(startCode)
@@ -486,14 +512,25 @@ export func PlaygroundPage({ initialCode, theme }) {
 
     useEffect(() => {
         if initialCode {
-            const nextT = inferTarget(initialCode, "")
-            const nextFile = inferFilename(initialCode, "", nextT)
-            setPresetId("custom")
+            const matched = findMatchingPreset(initialCode)
+            const nextT = matched ? (matched.target || "js") : inferTarget(initialCode, "")
+            const nextFile = matched ? matched.filename : inferFilename(initialCode, "", nextT)
+            const nextId = matched
+                ? matched.id
+                : (nextT === "java" ? "android-sdk" : (nextT === "swift" ? "ios-swift" : "custom"))
+            setPresetId(nextId)
             setTarget(nextT)
             setFilename(nextFile)
             setCode(initialCode)
-            runTranspile(initialCode, nextFile, nextT, "", "")
+            runTranspile(
+                initialCode,
+                nextFile,
+                nextT,
+                matched ? (matched.fallbackOutput || "") : "",
+                matched ? (matched.bridgeSummary || "") : ""
+            )
         } else {
+            setPresetId(firstPreset.id)
             runTranspile(firstPreset.code, firstPreset.filename, firstPreset.target, firstPreset.fallbackOutput, firstPreset.bridgeSummary)
         }
     }, [initialCode, runTranspile])
@@ -643,10 +680,7 @@ export func PlaygroundPage({ initialCode, theme }) {
 
     return <div className="section-tight">
         <div className="container">
-            <h1 className="section-title">uptrans Playground</h1>
-            <p className="section-lead" style={{ marginBottom: "20px" }}>
-                Edit .upx React JSX, pure .up UI DSL, Android Java 8 Activities, or iOS Swift 5.9 controllers and inspect emitted code and live rendered output.
-            </p>
+            <h1 className="section-title" style={{ marginBottom: "18px" }}>Playground</h1>
 
             <div className="pg-tabs-bar">
                 <div className="tab-strip" role="tablist" aria-label="Transpiler presets">
@@ -658,7 +692,8 @@ export func PlaygroundPage({ initialCode, theme }) {
                         className={presetId === p.id ? "tab-btn is-active" : "tab-btn"}
                         onClick={() => selectPreset(p)}
                     >
-                        {p.label}
+                        <i className={presetIcon(p)} aria-hidden="true" style={{ marginRight: "6px" }} />
+                        <span>{p.label}</span>
                     </button>)}
                 </div>
             </div>

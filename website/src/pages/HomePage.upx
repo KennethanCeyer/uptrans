@@ -390,7 +390,8 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                         className={mobileTargetTab === "android" ? "tab-btn is-active" : "tab-btn"}
                         onClick={() => setMobileTargetTab("android")}
                     >
-                        Android (Java 8 & JNI)
+                        <i className="ri-android-line" aria-hidden="true" style={{ marginRight: "6px" }} />
+                        <span>Android (Java 8 & JNI)</span>
                     </button>
                     <button
                         type="button"
@@ -399,7 +400,8 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                         className={mobileTargetTab === "ios" ? "tab-btn is-active" : "tab-btn"}
                         onClick={() => setMobileTargetTab("ios")}
                     >
-                        iOS (Swift 5.9 & Mach-O)
+                        <i className="ri-apple-line" aria-hidden="true" style={{ marginRight: "6px" }} />
+                        <span>iOS (Swift 5.9 & Mach-O)</span>
                     </button>
                     <button
                         type="button"
@@ -408,7 +410,8 @@ export func HomePage({ navigate, openPlaygroundWith, theme }) {
                         className={mobileTargetTab === "arch" ? "tab-btn is-active" : "tab-btn"}
                         onClick={() => setMobileTargetTab("arch")}
                     >
-                        Unified Architecture
+                        <i className="ri-stack-line" aria-hidden="true" style={{ marginRight: "6px" }} />
+                        <span>Architecture</span>
                     </button>
                 </div>
 
