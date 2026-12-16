@@ -15,7 +15,7 @@
   <sub>Live iPhone 16 Pro (iOS 18.5) Simulator recording of <code>ProfileViewController.up</code> transpiled via <code>uptrans emit-swift</code>, persisting taps in <code>UserDefaults</code> and invoking the Swift <code>Int.doubled()</code> extension lowered from <code>up</code>.</sub>
 </p>
 
-## Architecture & Two Interop Models
+## Architecture & 2 Interop Models
 
 | Model | Command | Output | Best Suited For |
 | --- | --- | --- | --- |

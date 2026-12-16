@@ -83,7 +83,7 @@ export func BenchmarksPage() {
             </div>
 
             <div id="android" style={{ marginTop: "56px" }}>
-                <p className="section-eyebrow">Mobile · Android 14 (API 34)</p>
+                <p className="section-eyebrow">Mobile | Android 14 (API 34)</p>
                 <h2 className="section-title" style={{ fontSize: "24px" }}>{ANDROID_MOBILE_BENCH.title}</h2>
                 <p className="section-lead" style={{ marginBottom: "18px" }}>
                     {ANDROID_MOBILE_BENCH.protocol}
@@ -152,7 +152,7 @@ export func BenchmarksPage() {
             </div>
 
             <div id="ios" style={{ marginTop: "56px" }}>
-                <p className="section-eyebrow">Mobile · iOS & Cross-Compile Pipeline</p>
+                <p className="section-eyebrow">Mobile | iOS & Cross-Compile Pipeline</p>
                 <h2 className="section-title" style={{ fontSize: "24px" }}>{IOS_MOBILE_BENCH.title}</h2>
                 <p className="section-lead" style={{ marginBottom: "18px" }}>
                     {IOS_MOBILE_BENCH.note}

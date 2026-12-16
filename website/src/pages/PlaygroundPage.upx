@@ -216,7 +216,7 @@ func AndroidInteractivePreview({ onZoomImage }) {
         <div className="pg-preview-meta">
             <span className="pg-preview-tag">
                 <i className="ri-android-line" aria-hidden="true" />
-                <span>SdkDemoActivity · Android 14 (API 34)</span>
+                <span>SdkDemoActivity | Android 14 (API 34)</span>
             </span>
         </div>
         <figure className="mobile-emu-figure">

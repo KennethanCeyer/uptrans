@@ -447,7 +447,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                                 className="zoomable-media-btn"
                                 onClick={() => {
                                     if onZoomImage {
-                                        onZoomImage("/assets/gallery_android_todo.webp", "Real Android 14 emulator capture of TodoActivity in Light and Dark themes", "Android 14 (API 34) real emulator capture · 17 KB APK")
+                                        onZoomImage("/assets/gallery_android_todo.webp", "Real Android 14 emulator capture of TodoActivity in Light and Dark themes", "Android 14 (API 34) real emulator capture (17 KB APK)")
                                     }
                                 }}
                                 aria-label="Zoom Android emulator capture"
