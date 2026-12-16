@@ -165,6 +165,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $env:UP_NO_SPLIT = "1"
           $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
           $UptransOut = Join-Path $env:LOCALAPPDATA "up\bin\uptrans.exe"
           & up.exe build -O3 --no-cache -o $UptransOut src/main.up
@@ -185,6 +186,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $env:UP_NO_SPLIT = "1"
           $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
           & up.exe test --coverage --min-coverage 95 --no-cache tests/
           if ($LASTEXITCODE -ne 0) { throw "uptrans test suite failed on Windows (exit $LASTEXITCODE)" }
