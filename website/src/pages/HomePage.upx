@@ -483,28 +483,50 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                 </div>}
 
                 {mobileTargetTab === "ios" && <div className="target-showcase-panel">
-                    <div className="target-showcase-diagram">
-                        <button
-                            type="button"
-                            className="zoomable-media-btn"
-                            onClick={() => {
-                                if onZoomImage {
-                                    onZoomImage(
-                                        theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4",
-                                        "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
-                                        "uptrans emit-swift lowering"
-                                    )
-                                }
-                            }}
-                            aria-label="Zoom iOS lowering diagram"
-                        >
-                            <img
-                                src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4"}
-                                alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
-                                className="target-showcase-svg"
-                                loading="lazy"
-                            />
-                        </button>
+                    <div className="target-showcase-split">
+                        <div className="target-showcase-diagram">
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage(
+                                            theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4",
+                                            "uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9",
+                                            "uptrans emit-swift lowering"
+                                        )
+                                    }
+                                }}
+                                aria-label="Zoom iOS lowering diagram"
+                            >
+                                <img
+                                    src={theme === "dark" ? "/assets/ios_swift_preview_dark.svg?v=4" : "/assets/ios_swift_preview_light.svg?v=4"}
+                                    alt="uptrans emit-swift lowering .up UIViewController and extensions to Swift 5.9"
+                                    className="target-showcase-svg"
+                                    loading="lazy"
+                                />
+                            </button>
+                        </div>
+                        <figure className="target-showcase-phone-card">
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage("/assets/gallery_ios_todo.webp", "Real iPhone 16 Pro iOS 18.5 Simulator capture of TodoViewController in Light and Dark themes", "iPhone 16 Pro (iOS 18.5) real Simulator capture, uptrans emit-swift")
+                                    }
+                                }}
+                                aria-label="Zoom iOS Simulator capture"
+                            >
+                                <img
+                                    src="/assets/gallery_ios_todo.webp"
+                                    alt="Real iPhone 16 Pro iOS 18.5 Simulator capture of TodoViewController in Light and Dark themes"
+                                    className="target-showcase-phone-img"
+                                    loading="lazy"
+                                />
+                            </button>
+                            <figcaption className="target-showcase-cap">iOS 18 real capture</figcaption>
+                        </figure>
                     </div>
                     <div className="btn-row" style={{ marginTop: "20px" }}>
                         <a href="/gallery" className="btn-primary" onClick={(e) => go(e, "/gallery")}>

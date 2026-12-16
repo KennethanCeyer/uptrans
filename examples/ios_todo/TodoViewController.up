@@ -29,6 +29,8 @@ class TodoViewController : UIViewController {
         this.items.push(TodoItem("Cross-compile ARM64 Mach-O archive", "LLVM", true))
         this.items.push(TodoItem("Generate UpBridge.h and Package.swift", "Bridge", true))
         this.items.push(TodoItem("Verify zero heap leaks via up_ios_mem_live", "Memory", false))
+        this.items.push(TodoItem("Capture iOS Simulator Light and Dark UI", "UIKit", false))
+        this.items.push(TodoItem("Package universal XCFramework in Xcode", "Xcode", false))
     }
 
     func toggleTheme() -> nil {

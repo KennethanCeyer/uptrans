@@ -230,30 +230,30 @@ func AndroidInteractivePreview({ onZoomImage }) {
 }
 
 func IosInteractivePreview({ theme, onZoomImage }) {
-    const imgSrc = theme === "dark" ? "/assets/ios_workflow_dark.webp" : "/assets/ios_workflow_light.webp"
-    const imgAlt = "Real Linux CI build recording of uptrans emit-swift, ios bridge --spm, Mach-O arm64 compilation, and llvm-nm verification"
+    const imgSrc = "/assets/ios_sdk_demo.webp"
+    const imgAlt = "Real iPhone 16 Pro iOS 18.5 Simulator capture of ProfileViewController"
 
     return <div className="pg-preview-stage">
         <div className="pg-preview-meta">
             <span className="pg-preview-tag">
                 <i className="ri-apple-line" aria-hidden="true" />
-                <span>ProfileViewController · Swift 5.9 & Mach-O ARM64</span>
+                <span>ProfileViewController (iOS 18, Swift 5.9)</span>
             </span>
         </div>
         <figure className="mobile-emu-figure">
             <button
                 type="button"
                 className="zoomable-media-btn"
-                onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Real emit-swift + Mach-O arm64 build & llvm-nm verification") } }}
-                aria-label="Zoom iOS Mach-O build verification"
+                onClick={() => { if onZoomImage { onZoomImage(imgSrc, imgAlt, "Real iPhone 16 Pro (iOS 18.5) Simulator capture") } }}
+                aria-label="Zoom iOS 18 Simulator capture"
             >
                 <img
                     src={imgSrc}
                     alt={imgAlt}
-                    className="mobile-emu-svg"
+                    className="mobile-emu-img"
                 />
             </button>
-            <figcaption className="mobile-emu-cap">Real emit-swift & Mach-O arm64 verification · UI Simulator requires macOS Xcode (click to zoom)</figcaption>
+            <figcaption className="mobile-emu-cap">Real iPhone 16 Pro (iOS 18.5) Simulator capture (click to zoom)</figcaption>
         </figure>
     </div>
 }

@@ -192,33 +192,18 @@ class SdkDemoActivity : Activity {
     {
         id: "ios-todo-uikit",
         category: "ios",
-        platform: "iOS 17 · Swift 5.9 UIKit",
+        platform: "iOS 18, Swift 5.9 UIKit",
         icon: "ri-apple-line",
-        title: "iOS Tasks Controller (UIKit + UserDefaults)",
-        summary: "UIKit TODO view controller authored in .up with adaptive UIUserInterfaceStyle Light/Dark toggling and UserDefaults persistence. Verified via uptrans emit-swift on Linux CI (interactive Simulator preview requires macOS Xcode).",
-        mediaType: "code",
-        emittedLang: "swift",
-        emittedTitle: "Emitted TodoViewController.swift",
-        emittedCode: `import Foundation
-import UIKit
-
-public class TodoViewController: UIViewController {
-    public var items: [TodoItem] = []
-    public var isDark: Bool = false
-
-    override public func viewDidLoad() {
-        super.viewDidLoad()
-        self.isDark = UserDefaults.standard.bool(forKey: "up_todo_dark")
-        self.overrideUserInterfaceStyle = (self.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light)
-        self.title = "Tasks"
-    }
-
-    public func toggleTheme() {
-        self.isDark = !self.isDark
-        UserDefaults.standard.set(self.isDark, forKey: "up_todo_dark")
-        self.overrideUserInterfaceStyle = (self.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light)
-    }
-}`,
+        title: "iOS Tasks Controller (Light & Dark UIKit)",
+        summary: "Monochrome UIKit TODO controller authored in .up and transpiled via uptrans emit-swift with adaptive Light (#FFFFFF) and OLED Dark (#000000) themes, progress hairline, segmented filters, and UserDefaults persistence.",
+        mediaType: "phone",
+        mediaSrc: "/assets/gallery_ios_todo.webp",
+        mediaAlt: "Real iPhone 16 Pro iOS 18.5 Simulator capture of TodoViewController switching between Light and Dark themes",
+        mediaCaption: "Real iPhone 16 Pro (iOS 18.5) Simulator capture, uptrans emit-swift",
+        altStills: [
+            { label: "Light", src: "/assets/gallery_ios_todo_light.webp" },
+            { label: "Dark", src: "/assets/gallery_ios_todo_dark.webp" }
+        ],
         command: "uptrans emit-swift examples/ios_todo/TodoViewController.up -o build/TodoViewController.swift",
         githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_todo/TodoViewController.up",
         playgroundTarget: "swift",
@@ -241,6 +226,7 @@ class TodoItem {
 
 class TodoViewController : UIViewController {
     items: List<TodoItem> = []
+    activeFilter: int = 0
     isDark: bool = false
 
     func viewDidLoad() -> nil {
@@ -248,6 +234,11 @@ class TodoViewController : UIViewController {
         this.isDark = UserDefaults.standard.bool(forKey = "up_todo_dark")
         this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
         this.title = "Tasks"
+        this.items.push(TodoItem("Cross-compile ARM64 Mach-O archive", "LLVM", true))
+        this.items.push(TodoItem("Generate UpBridge.h and Package.swift", "Bridge", true))
+        this.items.push(TodoItem("Verify zero heap leaks via up_ios_mem_live", "Memory", false))
+        this.items.push(TodoItem("Capture iOS Simulator Light and Dark UI", "UIKit", false))
+        this.items.push(TodoItem("Package universal XCFramework in Xcode", "Xcode", false))
     }
 
     func toggleTheme() -> nil {
@@ -255,20 +246,71 @@ class TodoViewController : UIViewController {
         UserDefaults.standard.set(this.isDark, forKey = "up_todo_dark")
         this.overrideUserInterfaceStyle = this.isDark ? UIUserInterfaceStyle.dark : UIUserInterfaceStyle.light
     }
+
+    func toggleTask(index: int) -> int {
+        this.items[index].done = !this.items[index].done
+        return this.completedCount()
+    }
+}`
+    },
+    {
+        id: "ios-sdk-interop",
+        category: "ios",
+        platform: "iOS 18, UserDefaults & Swift Extensions",
+        icon: "ri-apple-line",
+        title: "iOS SDK Persistence & Extension Demo",
+        summary: "Minimal UIViewController demonstrating direct iOS SDK interop from .up: UIDevice metadata, UserDefaults persistence with Swift named labels (forKey = ...), and func int.doubled() lowered to a native Swift Int extension.",
+        mediaType: "phone",
+        mediaSrc: "/assets/ios_sdk_demo.webp",
+        mediaAlt: "Real iPhone 16 Pro iOS 18.5 Simulator capture of ProfileViewController",
+        mediaCaption: "Real iPhone 16 Pro (iOS 18.5) Simulator capture, UserDefaults & Swift extension",
+        altStills: [
+            { label: "Still PNG", src: "/assets/ios_sdk_simulator.png" }
+        ],
+        command: "uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift",
+        githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_sdk/ProfileViewController.up",
+        playgroundTarget: "swift",
+        codeLang: "up",
+        codeTitle: "examples/ios_sdk/ProfileViewController.up",
+        code: `import Foundation
+import UIKit
+
+func int.doubled() -> int => it * 2
+
+class ProfileViewController : UIViewController {
+    tapCount: int = 0
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
+        label = UILabel()
+        label.text = \`iOS Device: {UIDevice.current.model} (taps: {this.tapCount})\`
+        this.view.addSubview(label)
+    }
+
+    func incrementAndSave() -> int {
+        this.tapCount += 1
+        UserDefaults.standard.set(this.tapCount, forKey = "up_taps")
+        return this.tapCount.doubled()
+    }
 }`
     },
     {
         id: "ios-focus-macho",
         category: "ios",
-        platform: "iOS 17 · Swift 5.9 + Mach-O ARM64",
+        platform: "iOS 18, Swift 5.9 + Mach-O ARM64",
         icon: "ri-apple-line",
         title: "iOS Focus Timer & Mach-O C-ABI Package",
-        summary: "Pomodoro session engine using receiver extensions (func int.asClock()) lowered to Swift 5.9 and cross-compiled to a 14.2 KB ARM64 Mach-O static archive with Swift Package Manager bindings.",
-        mediaType: "terminal",
-        mediaLight: "/assets/ios_workflow_light.webp",
-        mediaDark: "/assets/ios_workflow_dark.webp",
-        mediaAlt: "Real terminal capture of uptrans emit-swift, ios bridge --spm, Mach-O arm64 compilation, and llvm-nm verification",
-        mediaCaption: "Real Linux CI build recording · emit-swift + Mach-O arm64 + llvm-nm",
+        summary: "Pomodoro session engine using receiver extensions (func int.asClock()) lowered to Swift 5.9, running live on iPhone 16 Pro Simulator in Light and Dark themes and cross-compiled to an ARM64 Mach-O static archive with Swift Package Manager bindings.",
+        mediaType: "phone",
+        mediaSrc: "/assets/gallery_ios_focus.webp",
+        mediaAlt: "Real iPhone 16 Pro iOS 18.5 Simulator capture of FocusSession timer in Light and Dark themes",
+        mediaCaption: "Real iPhone 16 Pro (iOS 18.5) Simulator capture, emit-swift + Mach-O arm64",
+        altStills: [
+            { label: "Light", src: "/assets/gallery_ios_focus_light.webp" },
+            { label: "Dark", src: "/assets/gallery_ios_focus_dark.webp" },
+            { label: "Mach-O CLI", src: "/assets/ios_workflow_dark.webp" }
+        ],
         command: "uptrans emit-swift examples/ios_focus/FocusSession.up -o build/FocusSession.swift",
         githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_focus/FocusSession.up",
         playgroundTarget: "swift",

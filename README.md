@@ -30,12 +30,12 @@ For running `.up` scripts directly on a native x86-64 JIT and Bytecode VM, see [
 
 ## Showcase Gallery
 
-Browse verified apps authored in `.up` and `.upx` with real Android 14 emulator captures, React 19 and Next.js browser builds, and iOS Swift 5.9 + Mach-O outputs at **[uptrans.uplang.dev/gallery](https://uptrans.uplang.dev/gallery)**:
+Browse verified apps authored in `.up` and `.upx` with real Android 14 emulator captures, real iOS 18 iPhone 16 Pro Simulator captures, and React 19 / Next.js browser builds at **[uptrans.uplang.dev/gallery](https://uptrans.uplang.dev/gallery)**:
 
 - **Android Tasks (Light & Dark UI Kit)**: [`examples/android_todo/TodoActivity.up`](./examples/android_todo/TodoActivity.up) — 17 KB signed Android 14 APK (`uptrans emit-java --android`)
+- **iOS Tasks & Focus Timer (Light & Dark UIKit)**: [`examples/ios_todo/TodoViewController.up`](./examples/ios_todo/TodoViewController.up), [`examples/ios_focus/FocusSession.up`](./examples/ios_focus/FocusSession.up), and [`examples/ios_sdk/ProfileViewController.up`](./examples/ios_sdk/ProfileViewController.up) — live iOS 18 Simulator captures (`uptrans emit-swift`)
 - **React 19 Sprint Board**: [`examples/react_tasks/App.upx`](./examples/react_tasks/App.upx) — zero-dep monochrome board (`uptrans web bundle`)
 - **Next.js Edge Telemetry**: [`examples/nextjs_telemetry/page.upx`](./examples/nextjs_telemetry/page.upx) + [`metrics.up`](./examples/nextjs_telemetry/metrics.up) (`uptrans emit-js --sourcemap`)
-- **iOS Tasks & Focus Timer**: [`examples/ios_todo/TodoViewController.up`](./examples/ios_todo/TodoViewController.up) & [`examples/ios_focus/FocusSession.up`](./examples/ios_focus/FocusSession.up) (`uptrans emit-swift`)
 
 ## Target & Ecosystem Matrix
 
@@ -110,6 +110,14 @@ See the full [Android Ecosystem Interop Guide](./docs/android_interop.md) for SD
 <p align="center">
   <img src="./docs/assets/ios_swift_preview_dark.svg#gh-dark-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
   <img src="./docs/assets/ios_swift_preview_light.svg#gh-light-mode-only" width="880" alt="uptrans emit-swift iOS preview" />
+</p>
+
+<p align="center">
+  <img src="./docs/assets/gallery_ios_todo.webp" width="240" alt="Animated iPhone 16 Pro Simulator capture of TodoViewController in Light and Dark themes" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./docs/assets/ios_sdk_demo.webp" width="240" alt="Animated iPhone 16 Pro Simulator capture of ProfileViewController with UserDefaults persistence" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./docs/assets/gallery_ios_focus.webp" width="240" alt="Animated iPhone 16 Pro Simulator capture of FocusSession timer" />
 </p>
 
 ```bash

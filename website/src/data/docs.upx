@@ -524,10 +524,12 @@ UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll \\
 # Step 4: Verify Mach-O arm64 symbols
 llvm-nm -g build/ios-calc/libcalcengine_arm64.a | grep -E '_up_(ios|native)_'`,
                 preview: {
-                    light: "/assets/ios_workflow_light.webp",
-                    dark: "/assets/ios_workflow_dark.webp",
-                    alt: "Real Linux CI recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and llvm-nm symbol verification",
-                    caption: "Real build verification recording: emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and llvm-nm symbol checks (click to zoom)."
+                    light: "/assets/ios_swift_preview_light.svg?v=4",
+                    dark: "/assets/ios_swift_preview_dark.svg?v=4",
+                    alt: "uptrans emit-swift lowering .up UIViewController to Swift 5.9 UIKit",
+                    phoneImage: "/assets/ios_sdk_demo.webp",
+                    phoneAlt: "Animated iPhone 16 Pro iOS 18.5 Simulator capture of ProfileViewController saving taps to UserDefaults and calling int.doubled()",
+                    caption: "Left: ProfileViewController.up lowered to Swift 5.9 UIKit. Right: Real iPhone 16 Pro (iOS 18.5) Simulator animated recording of UserDefaults persistence and int.doubled() receiver extension."
                 },
                 table: {
                     headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],
@@ -561,7 +563,13 @@ func objcGetClass(name: str) -> Ptr
 func selRegister(name: str) -> Ptr
 
 # Compile directly to iPhone ARM64 Mach-O archive (no Swift compiler involved):
-# up build -O2 --target aarch64-apple-ios -o libapp_ios.a direct_uikit_objc.up`
+# up build -O2 --target aarch64-apple-ios -o libapp_ios.a direct_uikit_objc.up`,
+                preview: {
+                    light: "/assets/ios_workflow_light.webp",
+                    dark: "/assets/ios_workflow_dark.webp",
+                    alt: "Real build recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and llvm-nm symbol verification",
+                    caption: "Real Mach-O build verification recording: emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and llvm-nm symbol checks (click to zoom)."
+                }
             },
             {
                 id: "ios-source",

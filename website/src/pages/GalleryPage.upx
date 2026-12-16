@@ -13,7 +13,7 @@ export func GalleryPage({ theme, openPlaygroundWith, onZoomImage }) {
             <p className="section-eyebrow">Verified Showcase</p>
             <h1 className="section-title">Gallery</h1>
             <p className="section-lead">
-                Real Android 14 emulator captures, React 19 and Next.js browser builds, and verified iOS Swift 5.9 + Mach-O outputs authored in <code>.up</code> and <code>.upx</code>.
+                Real Android 14 emulator and iOS 18 Simulator captures alongside React 19 and Next.js browser builds authored in <code>.up</code> and <code>.upx</code>.
             </p>
 
             <div className="gallery-filter-bar">
@@ -78,7 +78,7 @@ export func GalleryPage({ theme, openPlaygroundWith, onZoomImage }) {
                                                     className="code-action-btn"
                                                     onClick={() => {
                                                         if onZoomImage {
-                                                            onZoomImage(st.src, item.title + " (" + st.label + ")", item.title + " · " + st.label + " theme (Android 14)")
+                                                            onZoomImage(st.src, item.title + " (" + st.label + ")", item.title + " (" + st.label + ", " + item.platform + ")")
                                                         }
                                                     }}
                                                 >

@@ -8,12 +8,11 @@
 </p>
 
 <p align="center">
-  <img src="./assets/ios_workflow_dark.webp#gh-dark-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
-  <img src="./assets/ios_workflow_light.webp#gh-light-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+  <img src="./assets/ios_sdk_demo.webp" width="300" alt="Animated recording of ProfileViewController running live on iPhone 16 Pro iOS 18.5 Simulator with UserDefaults persistence and int.doubled() receiver extension" />
 </p>
 
 <p align="center">
-  <sub>Live animated recording of <code>uptrans emit-swift</code>, <code>uptrans ios bridge --spm</code>, <code>up build --target aarch64-apple-ios</code>, and exported Mach-O symbol verification.</sub>
+  <sub>Live iPhone 16 Pro (iOS 18.5) Simulator recording of <code>ProfileViewController.up</code> transpiled via <code>uptrans emit-swift</code>, persisting taps in <code>UserDefaults</code> and invoking the Swift <code>Int.doubled()</code> extension lowered from <code>up</code>.</sub>
 </p>
 
 ## Architecture & Two Interop Models
@@ -76,6 +75,15 @@ uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileVie
 
 ## Model B: Native Mach-O Static Libraries & Zero-Leak C-ABI Bridge (`uptrans ios bridge`)
 
+<p align="center">
+  <img src="./assets/ios_workflow_dark.webp#gh-dark-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+  <img src="./assets/ios_workflow_light.webp#gh-light-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+</p>
+
+<p align="center">
+  <sub>Build verification recording of <code>uptrans emit-swift</code>, <code>uptrans ios bridge --spm</code>, <code>up build --target aarch64-apple-ios</code>, and exported Mach-O symbol checks.</sub>
+</p>
+
 Generate the C bridging header, module map, LLVM 18 C-ABI thunks (`*_ios.ll`), Swift `ObservableObject` bridge, and Swift Package Manager manifest:
 
 ```bash
@@ -124,12 +132,24 @@ On macOS with Xcode command-line tools installed, run the provided helper script
 
 Then drag `UpApp.xcframework` into your Xcode target (or reference it via `Package.swift`) and embed either `UpSwiftUIHost()` (SwiftUI) or `UpUIKitViewController` (UIKit).
 
+### iOS Showcase Captures (iPhone 16 Pro Simulator)
+
+<p align="center">
+  <img src="./assets/gallery_ios_todo.webp" width="260" alt="Animated iPhone 16 Pro Simulator capture of TodoViewController in Light and Dark themes" />
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="./assets/gallery_ios_focus.webp" width="260" alt="Animated iPhone 16 Pro Simulator capture of FocusSession timer in Light and Dark themes" />
+</p>
+
+<p align="center">
+  <sub>Left: <code>TodoViewController.up</code> with adaptive Light and Dark UIKit themes and <code>UserDefaults</code> persistence. Right: <code>FocusSession.up</code> Pomodoro timer using <code>func int.asClock()</code> lowered to a Swift 5.9 <code>Int</code> extension.</sub>
+</p>
+
 ### Verification Matrix (Linux vs macOS)
 
-| Verification Step | Linux x86-64 Host (Verified Here) | macOS + Xcode Host |
+| Verification Step | Linux x86-64 Host | macOS + Xcode Host |
 | --- | --- | --- |
 | Native `.up` logic & JSON UI tree parity (`up run`) | Verified (`IOS_SHOWCASE_OK`) | Verified |
 | Mach-O `arm64` device `.o` / `.a` compilation (`zig cc` + `zig ar`) | Verified (`Mach-O 64-bit arm64`, 110 KB) | Verified |
 | Mach-O `arm64-sim` & `x86_64-sim` compilation | Verified (`110 KB` / `87 KB`) | Verified |
 | Exported `_up_ios_*` & `_up_native_*` Mach-O symbols | Verified via binary symbol inspection | Verified via `nm` / `otool` |
-| `lipo` + `xcodebuild -create-xcframework` + iOS Simulator UI launch | Requires macOS Xcode SDK | Run `./examples/ios/build_ios_lib.sh` + Xcode |
+| `swiftc` + iOS 18 iPhone 16 Pro Simulator UI launch & capture | Requires macOS Xcode SDK | Verified (`ProfileViewController`, `TodoViewController`, `FocusSession`) |
