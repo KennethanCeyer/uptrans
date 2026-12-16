@@ -1,4 +1,5 @@
 // Reference documentation chapters for uptrans.uplang.dev.
+import { UPTRANS_IOS_WORKFLOW_CAST } from './casts.upx'
 
 export const DOC_CHAPTERS = [
     {
@@ -565,10 +566,10 @@ func selRegister(name: str) -> Ptr
 # Compile directly to iPhone ARM64 Mach-O archive (no Swift compiler involved):
 # up build -O2 --target aarch64-apple-ios -o libapp_ios.a direct_uikit_objc.up`,
                 preview: {
-                    light: "/assets/ios_workflow_light.webp",
-                    dark: "/assets/ios_workflow_dark.webp",
-                    alt: "Real build recording of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and llvm-nm symbol verification",
-                    caption: "Real Mach-O build verification recording: emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and llvm-nm symbol checks (click to zoom)."
+                    cast: UPTRANS_IOS_WORKFLOW_CAST,
+                    castTitle: "up + uptrans iOS Mach-O & Swift",
+                    alt: "Interactive termrec playback of uptrans emit-swift, SwiftPM bridge generation, Mach-O arm64 compilation, and llvm-nm symbol verification",
+                    caption: "Interactive termrec playback: emit-swift, ios bridge --spm, Mach-O arm64 static library compilation, and llvm-nm symbol checks."
                 }
             },
             {

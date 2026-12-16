@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { DOC_CHAPTERS, findDocChapter } from '../data/docs.upx'
 import { CodeBlock } from '../components/CodeBlock.upx'
+import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 
 export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage }) {
     const [query, setQuery] = useState("")
@@ -131,7 +132,16 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
                     onRun={openPlaygroundWith}
                 />}
                 {sec.preview && <figure className="docs-figure">
-                    <div className={(sec.preview.phoneImage || sec.preview.phoneDark) ? "docs-figure-split" : "docs-figure-frame"}>
+                    {sec.preview.cast
+                        ? <div className="docs-figure-frame">
+                            <TermrecCastPlayer
+                                cast={sec.preview.cast}
+                                title={sec.preview.castTitle || "terminal"}
+                                autoplay={true}
+                                loop={true}
+                            />
+                        </div>
+                        : <div className={(sec.preview.phoneImage || sec.preview.phoneDark) ? "docs-figure-split" : "docs-figure-frame"}>
                         <button
                             type="button"
                             className="zoomable-media-btn"
@@ -173,7 +183,7 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
                                 loading="lazy"
                             />
                         </button>}
-                    </div>
+                    </div>}
                     {sec.preview.caption && <figcaption className="docs-figure-cap">{sec.preview.caption}</figcaption>}
                 </figure>}
                 {sec.table && <div style={{ overflowX: "auto" }}>

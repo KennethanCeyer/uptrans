@@ -76,8 +76,8 @@ uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileVie
 ## Model B: Native Mach-O Static Libraries & Zero-Leak C-ABI Bridge (`uptrans ios bridge`)
 
 <p align="center">
-  <img src="./assets/ios_workflow_dark.webp#gh-dark-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
-  <img src="./assets/ios_workflow_light.webp#gh-light-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+  <img src="./assets/ios_workflow_dark.svg#gh-dark-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
+  <img src="./assets/ios_workflow_light.svg#gh-light-mode-only" width="780" alt="Animated recording of uptrans emit-swift, ios bridge, and Mach-O arm64 compilation" />
 </p>
 
 <p align="center">

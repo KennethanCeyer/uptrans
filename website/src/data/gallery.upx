@@ -309,7 +309,7 @@ class ProfileViewController : UIViewController {
         altStills: [
             { label: "Light", src: "/assets/gallery_ios_focus_light.webp" },
             { label: "Dark", src: "/assets/gallery_ios_focus_dark.webp" },
-            { label: "Mach-O CLI", src: "/assets/ios_workflow_dark.webp" }
+            { label: "Mach-O CLI", src: "/assets/ios_workflow_dark.svg" }
         ],
         command: "uptrans emit-swift examples/ios_focus/FocusSession.up -o build/FocusSession.swift",
         githubUrl: "https://github.com/KennethanCeyer/uptrans/blob/main/examples/ios_focus/FocusSession.up",
