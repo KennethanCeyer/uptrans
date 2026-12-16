@@ -171,20 +171,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to build uptrans.exe (exit $LASTEXITCODE)" }
           & uptrans.exe version
 
-      - name: Run full uptrans test suite (Unix)
+      - name: Run full uptrans test suite with >=95% coverage gate (Unix)
         if: runner.os != 'Windows'
         working-directory: up/uptrans
         shell: bash
         run: |
           UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
-            up test --no-cache tests/
+            up test --coverage --min-coverage 95 --no-cache tests/
 
-      - name: Run full uptrans test suite (Windows)
+      - name: Run full uptrans test suite with >=95% coverage gate (Windows)
         if: runner.os == 'Windows'
         working-directory: up/uptrans
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
-          & up.exe test --no-cache tests/
+          & up.exe test --coverage --min-coverage 95 --no-cache tests/
           if ($LASTEXITCODE -ne 0) { throw "uptrans test suite failed on Windows (exit $LASTEXITCODE)" }
