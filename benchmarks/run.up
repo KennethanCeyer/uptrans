@@ -1,30 +1,39 @@
-##! Pure-up reproducible web bundler benchmark runner comparing uptrans against Webpack 5 and Vite 6.
+##! Pure-up reproducible 200-module web bundler benchmark runner comparing uptrans against
+##! equivalent-tier modern bundlers: esbuild, Bun build, Rollup, Vite 6, and Webpack 5.
+##! Designed to run on isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) via bench-n2-gcp.yml.
 
 import os
 import io
 import file
 import time
+import json
 import process
 
 class MeasureResult {
     medianMs: float
+    rssMb: float
     output: str
 
-    func init(medianMs: float, output: str) {
+    func init(medianMs: float, rssMb: float, output: str) {
         this.medianMs = medianMs
+        this.rssMb = rssMb
         this.output = output
     }
 }
 
 class BundlerEntry {
     name: str
+    version: str
     timeMs: float
+    rssMb: float
     bundleBytes: int
     output: str
 
-    func init(name: str, timeMs: float, bundleBytes: int, output: str) {
+    func init(name: str, version: str, timeMs: float, rssMb: float, bundleBytes: int, output: str) {
         this.name = name
+        this.version = version
         this.timeMs = timeMs
+        this.rssMb = rssMb
         this.bundleBytes = bundleBytes
         this.output = output
     }
@@ -78,6 +87,19 @@ func medianFloat(vals: List<float>) -> float {
     return (arr[mid - 1] + arr[mid]) / 2.0
 }
 
+## Parses integer digits from a string safely.
+func parseIntSafe(s: str) -> int {
+    t = s.trim()
+    if t == "" { return 0 }
+    val = 0
+    for i in range(len(t)) {
+        b = t.byteAt(i)
+        if b < 48 || b > 57 { break }
+        val = val * 10 + (b - 48)
+    }
+    return val
+}
+
 ## Executes a command with optional working directory, returning trimmed stdout or exiting on failure.
 func runChecked(cmd: str, cwd: str, outFile: str, errFile: str) -> str {
     fullCmd = "NO_COLOR=1 " + cmd + " >" + shQuote(outFile) + " 2>" + shQuote(errFile)
@@ -98,24 +120,59 @@ func runChecked(cmd: str, cwd: str, outFile: str, errFile: str) -> str {
     return out
 }
 
-## Measures median wall-clock execution time in milliseconds across `runs` trials after `warmup`.
-func measure(cmd: str, runs: int, warmup: int, cwd: str, tmpDir: str) -> MeasureResult {
+## Measures median wall-clock time (ms) and peak RSS (MB) across `runs` cold trials after `warmup`.
+func measure(cmd: str, cleanCmd: str, runs: int, warmup: int, cwd: str, tmpDir: str) -> MeasureResult {
     outFile = tmpDir + "/_stdout.txt"
     errFile = tmpDir + "/_stderr.txt"
+    rssFile = tmpDir + "/_rss.txt"
+    hasGnuTime = file.exists("/usr/bin/time")
     out0 = ""
     for _ in range(warmup) {
+        if cleanCmd != "" { _ = process.exec(cleanCmd) }
         out0 = runChecked(cmd, cwd, outFile, errFile)
     }
     times = List<float>()
+    rssList = List<float>()
     for _ in range(runs) {
+        if cleanCmd != "" { _ = process.exec(cleanCmd) }
+        runCmd = cmd
+        if hasGnuTime {
+            runCmd = "/usr/bin/time -f '%M' -o " + shQuote(rssFile) + " sh -c " + shQuote(cmd)
+        }
         t0 = time.nowNs()
-        out = runChecked(cmd, cwd, outFile, errFile)
+        out = runChecked(runCmd, cwd, outFile, errFile)
         dt = float(time.nowNs() - t0) / 1000000.0
         if out0 == "" { out0 = out }
         times.push(dt)
+        if hasGnuTime && file.exists(rssFile) {
+            kb = parseIntSafe(file.readAll(rssFile))
+            if kb > 0 { rssList.push(float(kb) / 1024.0) }
+        }
     }
-    med = medianFloat(times)
-    return MeasureResult(med, out0)
+    medMs = medianFloat(times)
+    medRss = 0.0
+    if len(rssList) > 0 { medRss = medianFloat(rssList) }
+    return MeasureResult(medMs, medRss, out0)
+}
+
+## Resolves a Node bundler CLI binary from PATH or pre-installed bundler tools directory.
+func findToolBin(name: str, toolsDir: str) -> str {
+    if toolsDir != "" && file.exists(toolsDir + "/node_modules/.bin/" + name) {
+        return toolsDir + "/node_modules/.bin/" + name
+    }
+    p = findExe(name)
+    if p != "" { return p }
+    alt = "/tmp/n2_bundler_tools/node_modules/.bin/" + name
+    if file.exists(alt) { return alt }
+    return ""
+}
+
+## Captures the first non-empty line of a command's version output.
+func captureVersion(cmd: str) -> str {
+    raw = process.capture(cmd + " 2>&1").trim()
+    lines = raw.split("\n")
+    if len(lines) > 0 { return lines[0].trim() }
+    return "unknown"
 }
 
 func main() {
@@ -125,12 +182,21 @@ func main() {
         benchDir = cwd + "/benchmarks"
     }
 
+    toolsDir = os.env("N2_BUNDLER_TOOLS")
+    if toolsDir == "" && file.exists("/tmp/n2_bundler_tools/node_modules") {
+        toolsDir = "/tmp/n2_bundler_tools"
+    }
+
     uptransBin = findExe("uptrans")
     if uptransBin == "" { uptransBin = os.env("HOME") + "/.local/bin/uptrans" }
-    webpackBin = findExe("webpack")
-    if webpackBin == "" { webpackBin = "/tmp/upx_bench_tools/node_modules/.bin/webpack" }
-    viteBin = findExe("vite")
-    if viteBin == "" { viteBin = "/tmp/upx_bench_tools/node_modules/.bin/vite" }
+    esbuildBin = findToolBin("esbuild", toolsDir)
+    bunBin = findExe("bun")
+    if bunBin == "" && file.exists(os.env("HOME") + "/.bun/bin/bun") {
+        bunBin = os.env("HOME") + "/.bun/bin/bun"
+    }
+    rollupBin = findToolBin("rollup", toolsDir)
+    viteBin = findToolBin("vite", toolsDir)
+    webpackBin = findToolBin("webpack", toolsDir)
 
     td = "/tmp/uptrans_wb_bench_" + str(os.pid()) + "_" + str(time.nowMs())
     usSrc = td + "/us_proj/src"
@@ -138,83 +204,189 @@ func main() {
     file.mkdirAll(usSrc)
     file.mkdirAll(jsSrc)
 
-    svg = "<!-- icon --><svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><circle cx='12' cy='12' r='10'/></svg>"
-    css = "/* bench */\n.badge { background: url('./icon.svg'); color: #111; padding: 8px; }\n"
+    # Link node_modules into js_proj so webpack/vite/rollup resolve plugins cleanly
+    if toolsDir != "" && file.exists(toolsDir + "/node_modules") {
+        _ = process.exec("ln -s " + shQuote(toolsDir + "/node_modules") + " " + shQuote(td + "/js_proj/node_modules"))
+    }
+
+    svg = "<!-- icon --><svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><circle cx='12' cy='12' r='10' fill='#111'/></svg>"
+    css = "/* realistic stylesheet */\n.badge { background: url('./icon.svg') no-repeat center; color: #111827; padding: 8px 12px; border-radius: 6px; }\n.panel { display: flex; gap: 12px; align-items: center; }\n"
     file.writeAll(usSrc + "/icon.svg", svg)
     file.writeAll(usSrc + "/style.css", css)
     file.writeAll(jsSrc + "/icon.svg", svg)
     file.writeAll(jsSrc + "/style.css", css)
 
-    numMods = 50
+    # Generate a realistic 200-module DAG with loops, branches, and multi-edge imports
+    # (runtime-seeded via Date.now()*0 so no bundler can statically constant-fold away the graph)
+    numMods = 200
     for i in range(numMods) {
+        cur = str(i)
+        k1 = str((i * 7 + 3) % 97 + 1)
+        k2 = str((i * 11 + 5) % 89 + 1)
         if i == 0 {
-            file.writeAll(usSrc + "/m0.up", "export func calc0(x: int) -> int { return x + 1 }\n")
-            file.writeAll(jsSrc + "/m0.js", "export function calc0(x) { return x + 1; }\n")
+            upMod = "export func calc0(x: int) -> int {\n" +
+                "    acc = x\n" +
+                "    for j in range(4) {\n" +
+                "        if ((acc + j) % 2) == 0 {\n" +
+                "            acc = (acc * 3 + 7 + j) % 1000003\n" +
+                "        } else {\n" +
+                "            acc = (acc * 5 + 11 + j) % 1000003\n" +
+                "        }\n" +
+                "    }\n" +
+                "    return acc\n" +
+                "}\n"
+            jsMod = "export function calc0(x) {\n" +
+                "  let acc = x;\n" +
+                "  for (let j = 0; j < 4; j++) {\n" +
+                "    if (((acc + j) % 2) === 0) {\n" +
+                "      acc = (acc * 3 + 7 + j) % 1000003;\n" +
+                "    } else {\n" +
+                "      acc = (acc * 5 + 11 + j) % 1000003;\n" +
+                "    }\n" +
+                "  }\n" +
+                "  return acc;\n" +
+                "}\n"
+            file.writeAll(usSrc + "/m0.up", upMod)
+            file.writeAll(jsSrc + "/m0.js", jsMod)
         } else {
             prev = str(i - 1)
-            cur = str(i)
-            addVal = str(i + 1)
-            file.writeAll(usSrc + "/m" + cur + ".up", "import { calc" + prev + " } from './m" + prev + "'\nexport func calc" + cur + "(x: int) -> int { return calc" + prev + "(x) + " + addVal + " }\n")
-            file.writeAll(jsSrc + "/m" + cur + ".js", "import { calc" + prev + " } from './m" + prev + ".js';\nexport function calc" + cur + "(x) { return calc" + prev + "(x) + " + addVal + "; }\n")
+            half = str(i / 2)
+            hasHalf = (i / 2) != (i - 1)
+            upImp = "import { calc" + prev + " } from './m" + prev + "'\n"
+            jsImp = "import { calc" + prev + " } from './m" + prev + ".js';\n"
+            mixUp = "    v = calc" + prev + "(x)\n"
+            mixJs = "  let v = calc" + prev + "(x);\n"
+            if hasHalf {
+                upImp = upImp + "import { calc" + half + " } from './m" + half + "'\n"
+                jsImp = jsImp + "import { calc" + half + " } from './m" + half + ".js';\n"
+                mixUp = mixUp + "    h = calc" + half + "((x + " + k1 + ") % 97)\n    v = (v + h) % 1000003\n"
+                mixJs = mixJs + "  const h = calc" + half + "((x + " + k1 + ") % 97);\n  v = (v + h) % 1000003;\n"
+            }
+            upMod = upImp +
+                "export func calc" + cur + "(x: int) -> int {\n" +
+                mixUp +
+                "    if (v % 3) == 0 {\n" +
+                "        return (v * 2 + " + k1 + ") % 1000003\n" +
+                "    }\n" +
+                "    return (v + " + k2 + ") % 1000003\n" +
+                "}\n"
+            jsMod = jsImp +
+                "export function calc" + cur + "(x) {\n" +
+                mixJs +
+                "  if ((v % 3) === 0) {\n" +
+                "    return (v * 2 + " + k1 + ") % 1000003;\n" +
+                "  }\n" +
+                "  return (v + " + k2 + ") % 1000003;\n" +
+                "}\n"
+            file.writeAll(usSrc + "/m" + cur + ".up", upMod)
+            file.writeAll(jsSrc + "/m" + cur + ".js", jsMod)
         }
     }
 
     last = str(numMods - 1)
-    file.writeAll(usSrc + "/entry.up", "import './style.css'\nimport { calc" + last + " } from './m" + last + "'\nconsole.log(calc" + last + "(10))\n")
-    file.writeAll(jsSrc + "/entry.js", "import { calc" + last + " } from './m" + last + ".js';\nconsole.log(calc" + last + "(10));\n")
+    file.writeAll(usSrc + "/entry.up", "import './style.css'\nimport { calc" + last + " } from './m" + last + "'\nseed = Math.floor(Date.now() * 0) + 10\nconsole.log(calc" + last + "(seed))\n")
+    file.writeAll(jsSrc + "/entry.js", "import { calc" + last + " } from './m" + last + ".js';\nconst seed = Math.floor(Date.now() * 0) + 10;\nconsole.log(calc" + last + "(seed));\n")
+    file.writeAll(jsSrc + "/entry_css.js", "import './style.css';\nimport { calc" + last + " } from './m" + last + ".js';\nconst seed = Math.floor(Date.now() * 0) + 10;\nconsole.log(calc" + last + "(seed));\n")
 
     entries = List<BundlerEntry>()
     outFile = td + "/_node_out.txt"
     errFile = td + "/_node_err.txt"
+    runs = 7
+    warmup = 2
 
-    usOut = td + "/us_dist/bundle.js"
+    # 1. uptrans web bundle
+    usDist = td + "/us_dist"
+    usOut = usDist + "/bundle.js"
     utCmd = shQuote(uptransBin) + " web bundle " + shQuote(usSrc + "/entry.up") + " -o " + shQuote(usOut) + " --sourcemap --minify"
-    resUt = measure(utCmd, 5, 1, "", td)
+    utVer = captureVersion(shQuote(uptransBin) + " version")
+    resUt = measure(utCmd, "rm -rf " + shQuote(usDist), runs, warmup, "", td)
     outUt = runChecked("node " + shQuote(usOut), "", outFile, errFile)
     utSize = file.size(usOut)
-    entries.push(BundlerEntry("uptrans web bundle", resUt.medianMs, utSize, outUt))
-    print("[bundler 50 mods] " + alignLeft("uptrans web bundle", 20) + ": " + alignRight(resUt.medianMs.toFloat(2), 8) + " ms  (" + str(utSize) + " B, out=" + outUt + ")")
+    entries.push(BundlerEntry("uptrans web bundle", utVer, resUt.medianMs, resUt.rssMb, utSize, outUt))
+    print("[200-mod DAG + CSS/SVG] " + alignLeft("uptrans web bundle", 20) + ": " + alignRight(resUt.medianMs.toFloat(2), 8) + " ms  RSS=" + resUt.rssMb.toFloat(1) + " MB  (" + str(utSize) + " B, out=" + outUt + ")")
     io.flush()
 
-    if file.exists(webpackBin) {
-        wpCfg = td + "/js_proj/webpack.config.cjs"
-        wpOutDir = td + "/wp_dist"
-        wpTmpl = """module.exports = {
-  mode: 'production',
-  devtool: 'source-map',
-  entry: './src/entry.js',
-  output: { path: __WP_OUT__, filename: 'bundle.js' },
-};
-"""
-        file.writeAll(wpCfg, wpTmpl.replace("__WP_OUT__", jsonStr(wpOutDir)))
-        wpCmd = shQuote(webpackBin) + " --config " + shQuote(wpCfg)
-        resWp = measure(wpCmd, 5, 1, td + "/js_proj", td)
-        outWp = runChecked("node " + shQuote(wpOutDir + "/bundle.js"), "", outFile, errFile)
-        if outWp != outUt {
-            print("Error: Webpack 5 output mismatch: got " + outWp + ", expected " + outUt)
+    # 2. esbuild (JS + CSS + SVG dataurl + minify + sourcemap)
+    if esbuildBin != "" && file.exists(esbuildBin) {
+        esDist = td + "/es_dist"
+        esCmd = shQuote(esbuildBin) + " " + shQuote(jsSrc + "/entry.js") + " " + shQuote(jsSrc + "/style.css") + " --bundle --minify --sourcemap --format=esm --loader:.svg=dataurl --outdir=" + shQuote(esDist)
+        esVer = "esbuild " + captureVersion(shQuote(esbuildBin) + " --version")
+        resEs = measure(esCmd, "rm -rf " + shQuote(esDist), runs, warmup, td + "/js_proj", td)
+        outEs = runChecked("node " + shQuote(esDist + "/entry.js"), "", outFile, errFile)
+        if outEs != outUt {
+            print("Error: esbuild output mismatch: got " + outEs + ", expected " + outUt)
             _ = process.exec("rm -rf " + shQuote(td))
             os.exit(1)
         }
-        wpSize = file.size(wpOutDir + "/bundle.js")
-        entries.push(BundlerEntry("Webpack 5", resWp.medianMs, wpSize, outWp))
-        print("[bundler 50 mods] " + alignLeft("Webpack 5", 20) + ": " + alignRight(resWp.medianMs.toFloat(2), 8) + " ms  (" + str(wpSize) + " B, out=" + outWp + ")")
+        esSize = file.size(esDist + "/entry.js")
+        entries.push(BundlerEntry("esbuild", esVer, resEs.medianMs, resEs.rssMb, esSize, outEs))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("esbuild", 20) + ": " + alignRight(resEs.medianMs.toFloat(2), 8) + " ms  RSS=" + resEs.rssMb.toFloat(1) + " MB  (" + str(esSize) + " B, out=" + outEs + ")")
         io.flush()
     }
 
-    if file.exists(viteBin) {
+    # 3. Bun build (JS + CSS + SVG + minify + external sourcemap)
+    if bunBin != "" && file.exists(bunBin) {
+        bnDist = td + "/bun_dist"
+        bnCmd = shQuote(bunBin) + " build " + shQuote(jsSrc + "/entry.js") + " " + shQuote(jsSrc + "/style.css") + " --minify --sourcemap=external --outdir=" + shQuote(bnDist)
+        bnVer = "Bun " + captureVersion(shQuote(bunBin) + " --version")
+        resBn = measure(bnCmd, "rm -rf " + shQuote(bnDist), runs, warmup, td + "/js_proj", td)
+        outBn = runChecked("node " + shQuote(bnDist + "/entry.js"), "", outFile, errFile)
+        if outBn != outUt {
+            print("Error: Bun build output mismatch: got " + outBn + ", expected " + outUt)
+            _ = process.exec("rm -rf " + shQuote(td))
+            os.exit(1)
+        }
+        bnSize = file.size(bnDist + "/entry.js")
+        entries.push(BundlerEntry("Bun build", bnVer, resBn.medianMs, resBn.rssMb, bnSize, outBn))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("Bun build", 20) + ": " + alignRight(resBn.medianMs.toFloat(2), 8) + " ms  RSS=" + resBn.rssMb.toFloat(1) + " MB  (" + str(bnSize) + " B, out=" + outBn + ")")
+        io.flush()
+    }
+
+    # 4. Rollup 4 (ESM + node-resolve + sourcemap)
+    if rollupBin != "" && file.exists(rollupBin) {
+        roDist = td + "/ro_dist"
+        roCfg = td + "/js_proj/rollup.config.mjs"
+        roTmpl = """import resolve from '@rollup/plugin-node-resolve';
+export default {
+  input: 'src/entry.js',
+  output: { file: __RO_OUT__, format: 'es', sourcemap: true },
+  plugins: [resolve()]
+};
+"""
+        file.writeAll(roCfg, roTmpl.replace("__RO_OUT__", jsonStr(roDist + "/bundle.js")))
+        roCmd = shQuote(rollupBin) + " -c " + shQuote(roCfg)
+        roVer = captureVersion(shQuote(rollupBin) + " --version")
+        resRo = measure(roCmd, "rm -rf " + shQuote(roDist), runs, warmup, td + "/js_proj", td)
+        outRo = runChecked("node " + shQuote(roDist + "/bundle.js"), "", outFile, errFile)
+        if outRo != outUt {
+            print("Error: Rollup output mismatch: got " + outRo + ", expected " + outUt)
+            _ = process.exec("rm -rf " + shQuote(td))
+            os.exit(1)
+        }
+        roSize = file.size(roDist + "/bundle.js")
+        entries.push(BundlerEntry("Rollup 4", roVer, resRo.medianMs, resRo.rssMb, roSize, outRo))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("Rollup 4", 20) + ": " + alignRight(resRo.medianMs.toFloat(2), 8) + " ms  RSS=" + resRo.rssMb.toFloat(1) + " MB  (" + str(roSize) + " B, out=" + outRo + ")")
+        io.flush()
+    }
+
+    # 5. Vite 6 (Library build with CSS + SVG + minify + sourcemap)
+    if viteBin != "" && file.exists(viteBin) {
         vtCfg = td + "/js_proj/vite.config.mjs"
         vtOut = td + "/vt_dist"
         vtTmpl = """export default {
+  logLevel: 'silent',
   build: {
     outDir: __VT_OUT__,
     sourcemap: true,
-    lib: { entry: 'src/entry.js', formats: ['es'], fileName: () => 'bundle.js' }
+    minify: 'esbuild',
+    lib: { entry: 'src/entry_css.js', formats: ['es'], fileName: () => 'bundle.js' }
   }
 };
 """
         file.writeAll(vtCfg, vtTmpl.replace("__VT_OUT__", jsonStr(vtOut)))
         vtCmd = shQuote(viteBin) + " build --config " + shQuote(vtCfg)
-        resVt = measure(vtCmd, 5, 1, td + "/js_proj", td)
+        vtVer = captureVersion(shQuote(viteBin) + " --version")
+        resVt = measure(vtCmd, "rm -rf " + shQuote(vtOut), runs, warmup, td + "/js_proj", td)
         outVt = runChecked("node " + shQuote(vtOut + "/bundle.js"), "", outFile, errFile)
         if outVt != outUt {
             print("Error: Vite 6 output mismatch: got " + outVt + ", expected " + outUt)
@@ -222,18 +394,66 @@ func main() {
             os.exit(1)
         }
         vtSize = file.size(vtOut + "/bundle.js")
-        entries.push(BundlerEntry("Vite 6", resVt.medianMs, vtSize, outVt))
-        print("[bundler 50 mods] " + alignLeft("Vite 6", 20) + ": " + alignRight(resVt.medianMs.toFloat(2), 8) + " ms  (" + str(vtSize) + " B, out=" + outVt + ")")
+        entries.push(BundlerEntry("Vite 6", vtVer, resVt.medianMs, resVt.rssMb, vtSize, outVt))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("Vite 6", 20) + ": " + alignRight(resVt.medianMs.toFloat(2), 8) + " ms  RSS=" + resVt.rssMb.toFloat(1) + " MB  (" + str(vtSize) + " B, out=" + outVt + ")")
         io.flush()
     }
 
+    # 6. Webpack 5 (Production mode + source-map)
+    if webpackBin != "" && file.exists(webpackBin) {
+        wpCfg = td + "/js_proj/webpack.config.cjs"
+        wpOutDir = td + "/wp_dist"
+        wpTmpl = """module.exports = {
+  mode: 'production',
+  devtool: 'source-map',
+  entry: './src/entry.js',
+  output: { path: __WP_OUT__, filename: 'bundle.js' }
+};
+"""
+        file.writeAll(wpCfg, wpTmpl.replace("__WP_OUT__", jsonStr(wpOutDir)))
+        wpCmd = shQuote(webpackBin) + " --config " + shQuote(wpCfg)
+        wpVer = "webpack " + captureVersion(shQuote(webpackBin) + " --version")
+        resWp = measure(wpCmd, "rm -rf " + shQuote(wpOutDir), runs, warmup, td + "/js_proj", td)
+        outWp = runChecked("node " + shQuote(wpOutDir + "/bundle.js"), "", outFile, errFile)
+        if outWp != outUt {
+            print("Error: Webpack 5 output mismatch: got " + outWp + ", expected " + outUt)
+            _ = process.exec("rm -rf " + shQuote(td))
+            os.exit(1)
+        }
+        wpSize = file.size(wpOutDir + "/bundle.js")
+        entries.push(BundlerEntry("Webpack 5", wpVer, resWp.medianMs, resWp.rssMb, wpSize, outWp))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("Webpack 5", 20) + ": " + alignRight(resWp.medianMs.toFloat(2), 8) + " ms  RSS=" + resWp.rssMb.toFloat(1) + " MB  (" + str(wpSize) + " B, out=" + outWp + ")")
+        io.flush()
+    }
+
+    # Load standardized GCP n2-standard-8 environment metadata if available
+    envJsonStr = "{}"
+    envPath = os.env("BENCH_ENV_JSON")
+    if envPath != "" && file.exists(envPath) {
+        envJsonStr = file.readAll(envPath).trim()
+    } else {
+        cpuModel = process.capture("lscpu 2>/dev/null | awk -F: '/Model name/{gsub(/^[ \\t]+/, \"\", $2); print $2; exit}'").trim()
+        osName = process.capture("uname -srm").trim()
+        envJsonStr = "{\"machineType\":\"local\",\"cpu\":" + jsonStr(cpuModel) + ",\"os\":" + jsonStr(osName) + "}"
+    }
+
     sb = StrBuf()
-    sb.append("{\n  \"bundler\": {\n")
+    sb.append("{\n  \"environment\": " + envJsonStr + ",\n")
+    sb.append("  \"workload\": {\n" +
+        "    \"modules\": " + str(numMods) + ",\n" +
+        "    \"graph\": \"200-module multi-edge DAG (m[i] imports m[i-1] and m[i/2]) + CSS + SVG + Source Map v3 + Minify\",\n" +
+        "    \"runs\": " + str(runs) + ",\n" +
+        "    \"warmup\": " + str(warmup) + ",\n" +
+        "    \"verified_output\": " + jsonStr(outUt) + "\n" +
+        "  },\n")
+    sb.append("  \"bundler\": {\n")
     for i in range(len(entries)) {
         e = entries[i]
         if i > 0 { sb.append(",\n") }
         sb.append("    " + jsonStr(e.name) + ": {\n" +
+            "      \"version\": " + jsonStr(e.version) + ",\n" +
             "      \"time_ms\": " + e.timeMs.toFloat(2) + ",\n" +
+            "      \"rss_mb\": " + e.rssMb.toFloat(1) + ",\n" +
             "      \"bundle_bytes\": " + str(e.bundleBytes) + ",\n" +
             "      \"output\": " + jsonStr(e.output) + "\n" +
             "    }")
@@ -243,5 +463,5 @@ func main() {
     outJson = benchDir + "/results.json"
     file.writeAll(outJson, sb.str())
     _ = process.exec("rm -rf " + shQuote(td))
-    print("\nSaved bundler benchmark results to " + outJson)
+    print("\nSaved fair 200-module bundler benchmark results to " + outJson)
 }

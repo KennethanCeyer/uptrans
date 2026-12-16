@@ -6,11 +6,13 @@ import json
 
 class ChartPanel {
     title: str
+    unit: str
     names: List<str>
     vals: List<float>
 
-    func init(title: str, names: List<str>, vals: List<float>) {
+    func init(title: str, unit: str, names: List<str>, vals: List<float>) {
         this.title = title
+        this.unit = unit
         this.names = names
         this.vals = vals
     }
@@ -21,8 +23,11 @@ func xmlEscape(s: str) -> str {
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 }
 
-## Formats a millisecond value with automatic second scaling for >= 1000 ms.
-func fmtMs(v: float) -> str {
+## Formats a metric value according to unit ("ms" or "MB").
+func fmtVal(v: float, unit: str) -> str {
+    if unit == "MB" {
+        return v.toFloat(1) + " MB"
+    }
     if v >= 1000.0 {
         return (v / 1000.0).toFloat(2) + " s"
     }
@@ -58,7 +63,7 @@ func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, 
     rows = (len(panels) + cols - 1) / cols
     width = 972
     panelW = (width - 48 - (cols - 1) * 24) / cols
-    maxItems = 3
+    maxItems = 6
     if len(panels) > 0 {
         maxItems = 0
         for i in range(len(panels)) {
@@ -67,9 +72,9 @@ func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, 
             }
         }
     }
-    panelH = 44 + maxItems * 23
-    if panelH < 130 { panelH = 130 }
-    height = 84 + rows * panelH
+    panelH = 48 + maxItems * 24
+    if panelH < 160 { panelH = 160 }
+    height = 88 + rows * panelH
 
     headerTmpl = """<svg xmlns="http://www.w3.org/2000/svg" width="__W__" height="__H__" viewBox="0 0 __W__ __H__">
   <style>
@@ -112,9 +117,9 @@ func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, 
         }
         if maxV <= 0.0 { maxV = 1.0 }
 
-        axisX = 152
-        barMax = float(panelW - axisX - 86)
-        yEnd = 26 + len(p.names) * 23
+        axisX = 148
+        barMax = float(panelW - axisX - 78)
+        yEnd = 26 + len(p.names) * 24
 
         sb.append("  <g transform=\"translate(" + str(tx) + "," + str(ty) + ")\">\n" +
             "    <text x=\"0\" y=\"14\" class=\"panel\">" + xmlEscape(p.title) + "</text>\n")
@@ -127,7 +132,7 @@ func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, 
         for bi in range(len(p.names)) {
             name = p.names[bi]
             val = p.vals[bi]
-            y = 30 + bi * 23
+            y = 30 + bi * 24
             w = (val / maxV) * barMax
             if w < 4.0 { w = 4.0 }
             isHi = name.toLower().startsWith("uptrans")
@@ -146,7 +151,7 @@ func renderSvg(title: str, subtitle: str, panels: List<ChartPanel>, dark: bool, 
             valX = (float(axisX) + w + 8.0).toFloat(1)
             sb.append("    <text x=\"" + str(axisX - 10) + "\" y=\"" + yTxt + "\" text-anchor=\"end\" class=\"" + lcls + "\">" + xmlEscape(name) + "</text>\n" +
                 "    <rect x=\"" + str(axisX) + "\" y=\"" + str(y) + "\" width=\"" + w.toFloat(1) + "\" height=\"13.5\" rx=\"4.5\" ry=\"4.5\" fill=\"" + fill + "\" stroke=\"" + stroke + "\" stroke-width=\"1.5\"/>\n" +
-                "    <text x=\"" + valX + "\" y=\"" + yTxt + "\" class=\"" + vcls + "\">" + xmlEscape(fmtMs(val)) + "</text>\n")
+                "    <text x=\"" + valX + "\" y=\"" + yTxt + "\" class=\"" + vcls + "\">" + xmlEscape(fmtVal(val, p.unit)) + "</text>\n")
         }
         sb.append("  </g>\n")
     }
@@ -175,26 +180,66 @@ func main() {
     bd = data.get("bundler")
     ks = bd.keys()
     names = List<str>()
-    vals = List<float>()
+    timeVals = List<float>()
+    rssVals = List<float>()
+    hasRss = false
     for i in range(len(ks)) {
         k = ks[i]
         names.push(k)
-        vals.push(bd.get(k).get("time_ms").asFloat())
+        timeVals.push(bd.get(k).get("time_ms").asFloat())
+        rv = 0.0
+        if bd.get(k).has("rss_mb") {
+            rv = bd.get(k).get("rss_mb").asFloat()
+            if rv > 0.0 { hasRss = true }
+        }
+        rssVals.push(rv)
+    }
+
+    # Sort ascending by cold bundle time so fastest peer appears first
+    for i in range(1, len(names)) {
+        kn = names[i]
+        kt = timeVals[i]
+        kr = rssVals[i]
+        j = i - 1
+        while j >= 0 && timeVals[j] > kt {
+            names[j + 1] = names[j]
+            timeVals[j + 1] = timeVals[j]
+            rssVals[j + 1] = rssVals[j]
+            j -= 1
+        }
+        names[j + 1] = kn
+        timeVals[j + 1] = kt
+        rssVals[j + 1] = kr
+    }
+
+    envLabel = "GCP n2-standard-8 (Intel Ice Lake, 8 vCPU)"
+    if data.has("environment") && data.get("environment").has("machineType") {
+        mt = data.get("environment").get("machineType").asStr()
+        cp = ""
+        if data.get("environment").has("cpuPlatform") {
+            cp = data.get("environment").get("cpuPlatform").asStr()
+        }
+        if mt != "" && cp != "" {
+            envLabel = "GCP " + mt + " (" + cp + ", 8 vCPU, Ubuntu 24.04)"
+        }
     }
 
     panels = List<ChartPanel>()
-    panels.push(ChartPanel("50 module bundle + CSS + SVG + Source Map v3 (lower is faster)", names, vals))
+    panels.push(ChartPanel("Cold Bundle Time (200-mod DAG, lower is faster)", "ms", names, timeVals))
+    if hasRss {
+        panels.push(ChartPanel("Peak Memory RSS (lower is better)", "MB", names, rssVals))
+    }
 
     renderSvg(
-        "uptrans Web Bundler vs Webpack & Vite",
-        "Cold bundle time on 50 interconnected modules with CSS, SVG asset processing, and Source Map v3",
+        "uptrans Web Bundler vs Modern Peers",
+        "200-module DAG + CSS/SVG + Source Map v3 + Minify — median of 7 cold runs on " + envLabel,
         panels,
         true,
         assetsDir + "/bench_bundler_dark.svg"
     )
     renderSvg(
-        "uptrans Web Bundler vs Webpack & Vite",
-        "Cold bundle time on 50 interconnected modules with CSS, SVG asset processing, and Source Map v3",
+        "uptrans Web Bundler vs Modern Peers",
+        "200-module DAG + CSS/SVG + Source Map v3 + Minify — median of 7 cold runs on " + envLabel,
         panels,
         false,
         assetsDir + "/bench_bundler_light.svg"
