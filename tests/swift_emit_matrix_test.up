@@ -122,6 +122,8 @@ const TOP_SWIFT_CONST = 7
     assert res.moduleName == "SwiftMatrix"
     assert res.swift.contains("case Light = \"light\"")
     assert res.swift.contains("let it = self")
+    assert res.swift.contains("    func bumped(")
+    assert !res.swift.contains("    public func bumped(")
     assert res.swift.contains("init(_ start: Int = 0)")
     assert res.swift.contains("public func getVal() -> Int")
     assert res.swift.contains("public func declOnly(_ a: Int) {}")
@@ -192,4 +194,18 @@ func skipComplex(xs: List<int>) -> int { return 0 }
     assert ir.contains("icmp ne i8")
     assert ir.contains("call void @u_toggleFlag(")
     assert ir.contains("ret void")
+
+    sw = file.readAll(rFull.swiftBridgePath)
+    assert sw.contains("import Combine")
+    assert sw.contains("#if canImport(UIKit)")
+    assert sw.contains("#endif")
+
+    rSpm = uptransGenerateIosBridge(base + "/ios_full.up", base + "/out_spm", "IosFull", true)
+    assert rSpm.ok
+    pkg = file.readAll(rSpm.packageSwiftPath)
+    assert pkg.contains("platforms: [.iOS(.v15), .macOS(.v13)]")
+
+    # 4. Public class with all default-initialized fields gets synthesized public init() {}
+    defRes = uptransEmitSwift("class DefaultModel {\n    count: int = 0\n    label: str = \"ok\"\n}\n", "DefaultModel.up", "")
+    assert defRes.swift.contains("public init() {}")
 }

@@ -264,3 +264,36 @@ console.log(SNIP)
         _ = process.exec("rm -rf '" + base + "'")
     }
 }
+
+test "bundleWeb emits portable relative module IDs with zero host path leakage" {
+    tdDet = file.tempDir().replace("\\", "/")
+    if tdDet.endsWith("/") && len(tdDet) > 1 { tdDet = tdDet.slice(0, len(tdDet) - 1) }
+    base = tdDet + "/uptrans_portable_modid_test"
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src")
+    file.writeAll(base + "/upkg.toml", "name = \"portable_demo\"\n")
+    file.writeAll(base + "/src/util.up", "export func doubleVal(n: int) -> int { return n * 2 }\n")
+    file.writeAll(base + "/src/app.up", "import { doubleVal } from './util'\nprint(doubleVal(21))\n")
+
+    opts = BundleOptions(base + "/src/app.up", base + "/dist")
+    opts.sourceMap = false
+    opts.strictTypes = false
+    res = bundleWeb(opts)
+    assertTrue(res.ok)
+    js = file.readAll(res.outJsPath)
+    assertTrue(js.contains("__upxModules[\"src/util\"]"))
+    assertTrue(js.contains("__upxModules[\"src/app\"]"))
+    assertTrue(js.contains("__req(\"src/util\")"))
+    assertTrue(js.contains("__upxReq(\"src/app\")"))
+    assertFalse(js.contains(base))
+
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+}

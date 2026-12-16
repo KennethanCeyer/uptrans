@@ -602,6 +602,7 @@ func npmCopyDir(srcDir: str, dstDir: str) -> nil {
     if !file.isDir(srcDir) { return }
     file.mkdirAll(dstDir)
     entries = file.listDir(srcDir)
+    entries.sort()
     for i in range(len(entries)) {
         e = entries[i]
         if e == "." || e == ".." { continue }

@@ -306,7 +306,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         maxSrcLine = smCountLines(src) - 1
         em = usEmitJs(p, src, mp, assetBaseName(outJs))
         segCur = SmLineCursor()
-        modId = interopStripJsExt(mp)
+        modId = interopStripJsExt(relMp)
         sb.append("__upxModules[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
         genLine += 1
         # Transform top-level ESM import/export lines into lightweight module-table bindings
@@ -332,7 +332,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
                 if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
                 if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
-                resolvedMod = interopStripJsExt(interopNormalizePath(loaderDirOf(mp), rawSpec))
+                resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
                 lhs = tln.readN(7, fromIdx - 7).toStr().trim()
                 if lhs.startsWith("{") {
                     binding = lhs.replace(" as ", ": ")
@@ -418,7 +418,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         sb.append("};\n")
         genLine += 1
     }
-    entryId = interopStripJsExt(opts.entry)
+    entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
     sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n")
 
     jsOut = sb.str()

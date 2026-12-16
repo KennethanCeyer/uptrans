@@ -243,10 +243,13 @@ class SwiftEmitter {
         this.wLn(" {")
         this.indent += 1
 
+        hasInit = false
+        allFieldsInit = true
         for i in range(len(n.kids)) {
             m = this.p.nodes[n.kids[i]]
             if m.kind == UsNode.ClassField {
                 this.markDeclared(m.s1)
+                if m.a < 0 { allFieldsInit = false }
                 this.wIndent()
                 if (m.i1 & usFlagPrivate()) != 0 { this.w("private ") } else { this.w("public ") }
                 if (m.i1 & usFlagStatic()) != 0 { this.w("static ") }
@@ -259,10 +262,16 @@ class SwiftEmitter {
                 }
                 this.wLn("")
             } else if m.kind == UsNode.ClassMethod {
+                if m.s1 == "init" || m.s1 == "constructor" { hasInit = true }
                 if m.a < 0 { continue }
                 this.wLn("")
                 this.emitFuncDecl(m, true)
             }
+        }
+        if !hasInit && allFieldsInit && n.s2 == "" {
+            this.wLn("")
+            this.wIndent()
+            this.wLn("public init() {}")
         }
 
         this.indent -= 1
@@ -296,7 +305,7 @@ class SwiftEmitter {
         if isMethod && !isExt && !isCtor && this.curClassHasSuper && swiftIsUIKitOverride(fname) {
             this.w("override ")
         }
-        if isMethod && (n.i1 & usFlagPrivate()) != 0 { this.w("private ") } else { this.w("public ") }
+        if isMethod && (n.i1 & usFlagPrivate()) != 0 { this.w("private ") } else if !isExt { this.w("public ") }
         if isMethod && !isExt && (n.i1 & usFlagStatic()) != 0 { this.w("static ") }
 
         if isCtor {
