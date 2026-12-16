@@ -688,7 +688,9 @@ class SwiftEmitter {
             else if m == "startsWith" { sm = "hasPrefix" }
             else if m == "endsWith" { sm = "hasSuffix" }
             this.emitExpr(n.a)
-            if sm != "" { this.w("." + sm) }
+            if sm != "" {
+                if n.i1 == 1 { this.w("?." + sm) } else { this.w("." + sm) }
+            }
             this.w("(")
             for i in range(len(n.kids)) {
                 if i > 0 { this.w(", ") }

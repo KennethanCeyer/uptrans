@@ -1360,7 +1360,11 @@ class JsEmitter {
             # Translate up-only method aliases cleanly to native JS methods
             mn = n.s1
             if mn == "lock" && len(n.kids) == 0 {
-                this.w("((__r) => (typeof WeakRef !== \"undefined\" && __r instanceof WeakRef ? __r.deref() : __r.lock()))(")
+                if n.i1 == 1 {
+                    this.w("((__r) => (__r == null ? undefined : (typeof WeakRef !== \"undefined\" && __r instanceof WeakRef ? __r.deref() : __r.lock())))(")
+                } else {
+                    this.w("((__r) => (typeof WeakRef !== \"undefined\" && __r instanceof WeakRef ? __r.deref() : __r.lock()))(")
+                }
                 this.emitExpr(n.a)
                 this.w(")")
                 return
@@ -1374,7 +1378,11 @@ class JsEmitter {
             else if mn == "for_each" && len(n.kids) == 1 { mn = "forEach" }
             else if mn == "fold" { mn = "reduce" }
             this.emitExpr(n.a)
-            this.w("." + mn + "(")
+            if n.i1 == 1 {
+                this.w("?." + mn + "(")
+            } else {
+                this.w("." + mn + "(")
+            }
             # Handle up `.reduce(init) { acc, x => ... }` argument order flip to JS `.reduce(fn, init)`
             if mn == "reduce" && len(n.kids) == 2 && this.p.nodes[n.kids[1]].kind == UsNode.ArrowFunc && this.p.nodes[n.kids[0]].kind != UsNode.ArrowFunc {
                 this.emitExpr(n.kids[1])

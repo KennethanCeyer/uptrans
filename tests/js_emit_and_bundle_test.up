@@ -265,6 +265,22 @@ console.log(SNIP)
     }
 }
 
+test "js_emit preserves optional chaining on method calls and lock()" {
+    src = """
+export func safeOps(buf, sig, ref) {
+    buf?.fill(0)
+    sig?.removeEventListener("abort", onAbort)
+    return ref?.lock()
+}
+"""
+    p = usParseSource(src, "opt_method.up")
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "opt_method.up", "opt_method.js")
+    assertTrue(em.js.contains("buf?.fill(0)"))
+    assertTrue(em.js.contains("sig?.removeEventListener(\"abort\", onAbort)"))
+    assertTrue(em.js.contains("__r == null ? undefined"))
+}
+
 test "bundleWeb emits portable relative module IDs with zero host path leakage" {
     tdDet = file.tempDir().replace("\\", "/")
     if tdDet.endsWith("/") && len(tdDet) > 1 { tdDet = tdDet.slice(0, len(tdDet) - 1) }

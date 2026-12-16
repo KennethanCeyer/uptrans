@@ -208,4 +208,8 @@ func skipComplex(xs: List<int>) -> int { return 0 }
     # 4. Public class with all default-initialized fields gets synthesized public init() {}
     defRes = uptransEmitSwift("class DefaultModel {\n    count: int = 0\n    label: str = \"ok\"\n}\n", "DefaultModel.up", "")
     assert defRes.swift.contains("public init() {}")
+
+    # 5. Optional method chaining preserves ?. in Swift emission
+    optRes = uptransEmitSwift("func safeClear(buf: Any) {\n    buf?.fill(0)\n}\n", "OptMethod.up", "")
+    assert optRes.swift.contains("buf?.fill(0)")
 }
