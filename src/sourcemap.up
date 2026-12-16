@@ -151,3 +151,256 @@ class SourceMapBuilder {
         return sb.str()
     }
 }
+
+# Normalize source paths for Source Map v3 so local machine absolute paths never leak into bundles.
+func smNormalizeSourcePath(mp: str, projectRoot: str, prefix: str) -> str {
+    normMp = mp.replace("\\", "/")
+    normRoot = projectRoot.replace("\\", "/")
+    while len(normRoot) > 1 && normRoot.endsWith("/") {
+        normRoot = normRoot.readN(0, len(normRoot) - 1).toStr()
+    }
+    if normRoot != "" && normMp.startsWith(normRoot + "/") {
+        return prefix + normMp.readN(len(normRoot) + 1, len(normMp) - len(normRoot) - 1).toStr()
+    }
+    nmIdx = normMp.lastIndexOf("/node_modules/")
+    if nmIdx >= 0 {
+        return prefix + normMp.readN(nmIdx + 1, len(normMp) - nmIdx - 1).toStr()
+    }
+    if normMp.startsWith("node_modules/") {
+        return prefix + normMp
+    }
+    if normMp.startsWith("/") || (len(normMp) >= 2 && normMp.byteAt(1) == 58) {
+        sl = normMp.lastIndexOf("/")
+        if sl >= 0 && sl + 1 < len(normMp) {
+            return prefix + normMp.readN(sl + 1, len(normMp) - sl - 1).toStr()
+        }
+    }
+    return normMp
+}
+
+func smCountLines(s: str) -> int {
+    cnt = 1
+    for i in range(len(s)) {
+        if s.byteAt(i) == 10 { cnt += 1 }
+    }
+    return cnt
+}
+
+class SmLineCursor {
+    pos: int
+
+    func init() {
+        this.pos = 0
+    }
+}
+
+# Re-emit exact AST line/column segments for `emittedLine` at bundle `genLine` in O(1) amortized time.
+func smEmitLineMappings(sm: SourceMapBuilder, modSegs: List<SmSegment>, cur: SmLineCursor, emittedLine: int, genLine: int, colDelta: int, srcIdx: int, fallbackSrcLine: int, maxSrcLine: int) -> nil {
+    nSegs = len(modSegs)
+    while cur.pos < nSegs && modSegs[cur.pos].genLine < emittedLine {
+        cur.pos += 1
+    }
+    matched = false
+    while cur.pos < nSegs && modSegs[cur.pos].genLine == emittedLine {
+        seg = modSegs[cur.pos]
+        cur.pos += 1
+        gc = seg.genCol + colDelta
+        if gc < 0 { gc = 0 }
+        sl = seg.srcLine
+        if sl < 0 { sl = 0 }
+        if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        sc = seg.srcCol
+        if sc < 0 { sc = 0 }
+        sm.addMapping(genLine, gc, srcIdx, sl, sc)
+        matched = true
+    }
+    if !matched {
+        sl = fallbackSrcLine
+        if sl < 0 { sl = 0 }
+        if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        sm.addMapping(genLine, 0, srcIdx, sl, 0)
+    }
+}
+
+# Spec-aware JS lexical state tracker for ESM-to-CJS line rewriting.
+# Properly handles regex literals (including backticks and slashes inside `[...]` classes),
+# single/double-quoted strings, line/block comments, and multi-line template literals with `${...}` nesting.
+class JsLexState {
+    inTpl: bool
+    inBlockComment: bool
+    tplBraces: List<int>
+
+    func init() {
+        this.inTpl = false
+        this.inBlockComment = false
+        this.tplBraces = List<int>()
+    }
+
+    func isInsideMultiline() -> bool {
+        return this.inTpl || this.inBlockComment
+    }
+}
+
+func jsIsIdentStart(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36
+}
+
+func jsIsIdentPart(b: int) -> bool {
+    return jsIsIdentStart(b) || (b >= 48 && b <= 57)
+}
+
+func jsCanStartRegex(prevNonWs: int, prevIdent: str) -> bool {
+    if prevNonWs == 0 { return true }
+    if prevIdent != "" {
+        return prevIdent == "return" || prevIdent == "case" || prevIdent == "throw" || prevIdent == "typeof" || prevIdent == "void" || prevIdent == "delete" || prevIdent == "in" || prevIdent == "instanceof" || prevIdent == "new" || prevIdent == "of" || prevIdent == "yield" || prevIdent == "await" || prevIdent == "else" || prevIdent == "do"
+    }
+    # After expression-ending delimiters/literals, `/` is division rather than a regex literal
+    if prevNonWs == 41 || prevNonWs == 93 || prevNonWs == 34 || prevNonWs == 39 || (prevNonWs >= 48 && prevNonWs <= 57) {
+        return false
+    }
+    return true
+}
+
+func jsUpdateLexState(line: str, state: JsLexState) -> nil {
+    n = len(line)
+    i = 0
+    prevNonWs = 0
+    prevIdent = ""
+
+    while i < n {
+        if state.inBlockComment {
+            if line.byteAt(i) == 42 && i + 1 < n && line.byteAt(i + 1) == 47 {
+                state.inBlockComment = false
+                i += 2
+            } else {
+                i += 1
+            }
+            continue
+        }
+
+        if state.inTpl {
+            b = line.byteAt(i)
+            if b == 92 {
+                i += 2
+                continue
+            }
+            if b == 36 && i + 1 < n && line.byteAt(i + 1) == 123 {
+                state.tplBraces.push(0)
+                state.inTpl = false
+                prevNonWs = 123
+                prevIdent = ""
+                i += 2
+                continue
+            }
+            if b == 96 {
+                state.inTpl = false
+                prevNonWs = 34
+                prevIdent = ""
+                i += 1
+                continue
+            }
+            i += 1
+            continue
+        }
+
+        b = line.byteAt(i)
+        if b == 32 || b == 9 || b == 13 || b == 10 {
+            i += 1
+            continue
+        }
+
+        # Line comment `//`
+        if b == 47 && i + 1 < n && line.byteAt(i + 1) == 47 {
+            break
+        }
+        # Block comment `/*`
+        if b == 47 && i + 1 < n && line.byteAt(i + 1) == 42 {
+            state.inBlockComment = true
+            i += 2
+            continue
+        }
+        # Single or double quoted string
+        if b == 39 || b == 34 {
+            quote = b
+            i += 1
+            while i < n {
+                sb = line.byteAt(i)
+                if sb == 92 { i += 2; continue }
+                if sb == quote { i += 1; break }
+                i += 1
+            }
+            prevNonWs = 34
+            prevIdent = ""
+            continue
+        }
+        # Template literal start `` ` ``
+        if b == 96 {
+            state.inTpl = true
+            i += 1
+            continue
+        }
+        # Regex literal `/pattern/flags` vs division `/`
+        if b == 47 && jsCanStartRegex(prevNonWs, prevIdent) {
+            i += 1
+            inCharClass = false
+            while i < n {
+                rb = line.byteAt(i)
+                if rb == 92 { i += 2; continue }
+                if rb == 91 { inCharClass = true; i += 1; continue }
+                if rb == 93 { inCharClass = false; i += 1; continue }
+                if !inCharClass && rb == 47 {
+                    i += 1
+                    while i < n && jsIsIdentStart(line.byteAt(i)) { i += 1 }
+                    break
+                }
+                i += 1
+            }
+            prevNonWs = 41
+            prevIdent = ""
+            continue
+        }
+        # Track `{` and `}` inside `${ ... }` template expressions
+        if b == 123 && len(state.tplBraces) > 0 {
+            topIdx = len(state.tplBraces) - 1
+            state.tplBraces[topIdx] = state.tplBraces[topIdx] + 1
+            prevNonWs = 123
+            prevIdent = ""
+            i += 1
+            continue
+        }
+        if b == 125 && len(state.tplBraces) > 0 {
+            topIdx = len(state.tplBraces) - 1
+            if state.tplBraces[topIdx] == 0 {
+                state.tplBraces.pop()
+                state.inTpl = true
+            } else {
+                state.tplBraces[topIdx] = state.tplBraces[topIdx] - 1
+                prevNonWs = 125
+                prevIdent = ""
+            }
+            i += 1
+            continue
+        }
+        # Identifier / keyword token
+        if jsIsIdentStart(b) {
+            start = i
+            i += 1
+            while i < n && jsIsIdentPart(line.byteAt(i)) { i += 1 }
+            prevIdent = line.readN(start, i - start).toStr()
+            prevNonWs = b
+            continue
+        }
+        # Numeric literal
+        if b >= 48 && b <= 57 {
+            i += 1
+            while i < n && (jsIsIdentPart(line.byteAt(i)) || line.byteAt(i) == 46) { i += 1 }
+            prevNonWs = 48
+            prevIdent = ""
+            continue
+        }
+
+        prevNonWs = b
+        prevIdent = ""
+        i += 1
+    }
+}

@@ -7,20 +7,22 @@ import upCanonBuiltin from types
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagPrivate, usFlagReadonly, usFlagExport, usFlagSide, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import SourceMapBuilder from sourcemap
+import SourceMapBuilder, SmSegment from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
 import jsxUsesJsx, jsxCleanText, jsxIsIntrinsicTag, jsxEscapeStr from jsx_plugin
 
 class JsEmitResult {
     js: str
     sourceMapJson: str
+    smSegs: List<SmSegment>
     usedConcurrency: bool
     usedHelpers: bool
     usedJsx: bool
 
-    func init(js: str, sm: str, uc: bool, uh: bool, uj: bool) {
+    func init(js: str, sm: str, segs: List<SmSegment>, uc: bool, uh: bool, uj: bool) {
         this.js = js
         this.sourceMapJson = sm
+        this.smSegs = segs
         this.usedConcurrency = uc
         this.usedHelpers = uh
         this.usedJsx = uj
@@ -185,7 +187,7 @@ class JsEmitter {
         if this.srcFile.endsWith(".up") && hasMainDecl && !hasTopExecOrExport {
             this.wLn("main();")
         }
-        return JsEmitResult(this.sb.str(), this.sm.toJson(), this.usedConcurrency, this.usedHelpers, this.usedJsx)
+        return JsEmitResult(this.sb.str(), this.sm.toJson(), this.sm.segs, this.usedConcurrency, this.usedHelpers, this.usedJsx)
     }
 
     func preDeclare(nid: int) -> nil {

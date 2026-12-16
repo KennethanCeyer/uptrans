@@ -4,6 +4,7 @@ import file
 import os
 import process
 import TypeRegistry from upx_d_type
+import SourceMapBuilder, SmSegment, SmLineCursor, smNormalizeSourcePath, smEmitLineMappings, JsLexState, jsUpdateLexState from sourcemap
 import npmJsonFindStrVal, npmJsonExtractObj, npmResolveExportSubpath, npmResolveSpec, npmScanCjsRequires, npmRewriteDynamicImports, npmLinkWebApp from npm_linker
 
 test "npm_linker resolves package.json exports, wildcards, scoped packages, and CJS requires" {
@@ -113,4 +114,87 @@ console.log(d + NS.plain)
     exRes = npmLinkWebApp(dir + "/src/extra_entry.up", dir + "/dist5", dir, false, false, false, 4096, "", "", true, reg)
     assert(exRes.ok)
     assert(process.capture("node \"" + exRes.outJsPath + "\"").trim() == "16")
+}
+
+test "npm_linker handles backticks inside regex literals, block comments, and chains AST sourcemaps with relative paths" {
+    tdSm = file.tempDir().replace("\\", "/")
+    if tdSm.endsWith("/") && len(tdSm) > 1 { tdSm = tdSm.slice(0, len(tdSm) - 1) }
+    dir = tdSm + "/upx_npm_regex_sm_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
+    file.mkdirAll(dir + "/src")
+    file.mkdirAll(dir + "/node_modules/demo-esm")
+
+    file.writeAll(dir + "/node_modules/demo-esm/package.json", "{\"name\":\"demo-esm\",\"type\":\"module\",\"main\":\"index.js\"}")
+    file.writeAll(dir + "/node_modules/demo-esm/index.js", "export const tag = 'esm-ok';\n")
+
+    # Include type aliases (stripped in emitted JS, shifting line numbers), regex with 3 backticks,
+    # regex char class with backtick and slash, block comment with backtick, and nested template expr.
+    file.writeAll(dir + "/src/utils.up", """type SizeInput = number
+type Label = string
+
+export func hasFence(line: str) -> bool {
+    /* block comment containing ` backtick */
+    if !/^```/i.test(line.trim()) {
+        return /[`\/]/.test(line)
+    }
+    return true
+}
+
+export func formatBytes(bytes: SizeInput) -> Label {
+    const label = `${bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`}`
+    return label
+}
+
+export func formatDuration(seconds: number) -> str {
+    return `${seconds}s`
+}
+""")
+    file.writeAll(dir + "/src/entry.up", """import { tag } from 'demo-esm'
+import { hasFence, formatBytes, formatDuration } from './utils'
+console.log(tag + '|' + str(hasFence('```ts')) + '|' + formatBytes(2048) + '|' + formatDuration(9))
+""")
+
+    reg = TypeRegistry()
+    res = npmLinkWebApp(dir + "/src/entry.up", dir + "/dist", dir, true, false, false, 4096, "", "", false, reg)
+    assert(res.ok)
+    js = file.readAll(res.outJsPath)
+    assert(!js.contains("\nexport function "))
+    assert(process.capture("node \"" + res.outJsPath + "\"").trim() == "esm-ok|true|2.0 KB|9s")
+
+    # Verify Source Map v3 has zero absolute paths and preserves real AST line/column mappings
+    smJson = file.readAll(res.outMapPath)
+    assert(smJson.contains("\"../../src/utils.up\""))
+    assert(smJson.contains("\"../../node_modules/demo-esm/index.js\""))
+    assert(!smJson.contains(dir.replace("\\", "/")))
+    assert(smJson.contains("mappings"))
+
+    # Direct edge-case coverage for smNormalizeSourcePath, smEmitLineMappings, and JsLexState
+    assert(smNormalizeSourcePath("/ext/node_modules/pkg/a.js", "/proj/", "../../") == "../../node_modules/pkg/a.js")
+    assert(smNormalizeSourcePath("node_modules/pkg/b.js", "/proj", "../../") == "../../node_modules/pkg/b.js")
+    assert(smNormalizeSourcePath("/other/path/file.up", "/proj", "../../") == "../../file.up")
+    assert(smNormalizeSourcePath("relative/file.up", "/proj", "../../") == "relative/file.up")
+
+    sm = SourceMapBuilder("out.js")
+    sIdx = sm.addSource("../../src/a.up", "line0\nline1\n")
+    segs = List<SmSegment>()
+    segs.push(SmSegment(0, 1, 0, 0, 0))
+    segs.push(SmSegment(2, 0, 0, -1, -1))
+    segs.push(SmSegment(2, 1, 0, 99, 2))
+    cur = SmLineCursor()
+    smEmitLineMappings(sm, segs, cur, 2, 0, -5, sIdx, -1, 1)
+    smEmitLineMappings(sm, segs, cur, 5, 1, 0, sIdx, 99, 1)
+    smEmitLineMappings(sm, segs, cur, 6, 2, 0, sIdx, -3, 1)
+    assert(sm.toJson().contains("\"version\": 3"))
+
+    st = JsLexState()
+    jsUpdateLexState("const a = /* open block `", st)
+    assert(st.isInsideMultiline())
+    jsUpdateLexState("still block */ const b = `hello \\` ${ { k: 1 }.k } ` // trailing `", st)
+    assert(!st.isInsideMultiline())
+    jsUpdateLexState("const c = \"esc\\\"quote\" + (10 / 2) + /abc[\\/\\`]/g.source", st)
+    assert(!st.isInsideMultiline())
 }

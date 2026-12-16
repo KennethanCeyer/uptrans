@@ -16,7 +16,7 @@ import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import JsEmitResult, usEmitJs from js_emit
-import SourceMapBuilder from sourcemap
+import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import interopNormalizePath, interopStripJsExt, interopLoadTypes from js_interop
 import assetProcessCss, assetBaseName from asset_pipeline
@@ -376,6 +376,7 @@ class NpmGraph {
     modIsEsm: List<int>
     modOrigSrc: List<str>
     modJs: List<str>
+    modSegs: List<List<SmSegment>>
     modDeps: List<Map<str, int>>
     cssFiles: List<str>
     cssSeen: Map<str, int>
@@ -396,6 +397,7 @@ class NpmGraph {
         this.modIsEsm = List<int>()
         this.modOrigSrc = List<str>()
         this.modJs = List<str>()
+        this.modSegs = List<List<SmSegment>>()
         this.modDeps = List<Map<str, int>>()
         this.cssFiles = List<str>()
         this.cssSeen = Map<str, int>()
@@ -421,6 +423,7 @@ class NpmGraph {
         this.modIsEsm.push(0)
         this.modOrigSrc.push("")
         this.modJs.push("")
+        this.modSegs.push(List<SmSegment>())
         this.modDeps.push(Map<str, int>())
 
         src = file.readAll(filePath)
@@ -454,6 +457,7 @@ class NpmGraph {
             }
             em = usEmitJs(p, src, filePath, assetBaseName(filePath))
             this.modJs[id] = em.js
+            this.modSegs[id] = em.smSegs
             # Ensure react/jsx-runtime is linked if JSX was emitted
             if em.usedJsx {
                 jrPath = npmResolveSpec(filePath, "react/jsx-runtime", this.nmDirs)
@@ -677,12 +681,12 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
             continue
         }
 
-        # `.up`/`.upx` ESM module with Source Map v3 line tracking + CJS interop!
-        relSrc = mp
-        if mp.startsWith(projectRoot + "/") {
-            relSrc = "../../" + mp.readN(len(projectRoot) + 1, len(mp) - len(projectRoot) - 1).toStr()
-        }
+        # `.up`/`.upx` ESM module with AST Source Map v3 line/column chaining + CJS interop!
+        relSrc = smNormalizeSourcePath(mp, projectRoot, "../../")
         srcIdx = sm.addSource(relSrc, g.modOrigSrc[mid])
+        maxSrcLine = smCountLines(g.modOrigSrc[mid]) - 1
+        modSegs = g.modSegs[mid]
+        segCur = SmLineCursor()
         sb.append("Object.defineProperty(exports, '__esModule', { value: true });\n")
         genLine += 1
         dm = g.modDeps[mid]
@@ -690,22 +694,15 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
         lines = rewritten.split("\n")
         modExports = List<str>()
         impCounter = 0
-        inTpl = false
+        lexState = JsLexState()
         for li in range(len(lines)) {
             ln = lines[li]
             tln = ln.trim()
-            if inTpl {
+            if lexState.isInsideMultiline() {
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
                 sb.append(ln + "\n")
                 genLine += 1
-                # Track unescaped backticks to detect template literal close
-                ti = 0
-                tn = len(ln)
-                while ti < tn {
-                    tb = ln.byteAt(ti)
-                    if tb == 92 { ti += 2; continue }
-                    if tb == 96 { inTpl = !inTpl }
-                    ti += 1
-                }
+                jsUpdateLexState(ln, lexState)
                 continue
             }
             if tln.startsWith("import \"") || tln.startsWith("import '") {
@@ -804,10 +801,11 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 afterFn = rest.readN(9, len(rest) - 9).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
                 sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
+                jsUpdateLexState(rest, lexState)
                 continue
             }
             if tln.startsWith("export async function ") {
@@ -815,10 +813,11 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 afterFn = rest.readN(15, len(rest) - 15).toStr()
                 par = afterFn.indexOf("(")
                 fnName = afterFn.readN(0, par).toStr().trim()
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
                 sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(fnName)
+                jsUpdateLexState(rest, lexState)
                 continue
             }
             if tln.startsWith("export class ") {
@@ -827,10 +826,11 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 sp = afterCls.indexOf(" ")
                 cn = afterCls
                 if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
                 sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(cn)
+                jsUpdateLexState(rest, lexState)
                 continue
             }
             if tln.startsWith("export const ") || tln.startsWith("export let ") {
@@ -839,63 +839,27 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
                 declPart = rest.readN(0, eq).toStr().trim()
                 sp = declPart.indexOf(" ")
                 vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
                 sb.append(rest + "\n")
                 genLine += 1
                 modExports.push(vn)
-                # Update template literal state if this declaration opens a multi-line template literal
-                ti = 0
-                tn = len(rest)
-                inSq = false
-                inDq = false
-                while ti < tn {
-                    tb = rest.byteAt(ti)
-                    if tb == 92 { ti += 2; continue }
-                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
-                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
-                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
-                    ti += 1
-                }
+                jsUpdateLexState(rest, lexState)
                 continue
             }
             if tln.startsWith("export default ") {
                 rest = tln.readN(15, len(tln) - 15).toStr()
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 3, srcIdx, li, maxSrcLine)
                 sb.append("exports.default = " + rest + "\n")
                 genLine += 1
-                ti = 0
-                tn = len(rest)
-                inSq = false
-                inDq = false
-                while ti < tn {
-                    tb = rest.byteAt(ti)
-                    if tb == 92 { ti += 2; continue }
-                    if !inTpl && !inDq && tb == 39 { inSq = !inSq }
-                    else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
-                    else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
-                    ti += 1
-                }
+                jsUpdateLexState(rest, lexState)
                 continue
             }
             if tln != "" {
-                sm.addMapping(genLine, 0, srcIdx, li, 0)
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
             }
             sb.append(ln + "\n")
             genLine += 1
-            # Update template literal state across regular lines
-            ti = 0
-            tn = len(ln)
-            inSq = false
-            inDq = false
-            while ti < tn {
-                tb = ln.byteAt(ti)
-                if tb == 92 { ti += 2; continue }
-                if !inTpl && !inSq && !inDq && tb == 47 && ti + 1 < tn && ln.byteAt(ti + 1) == 47 { break }
-                if !inTpl && !inDq && tb == 39 { inSq = !inSq }
-                else if !inTpl && !inSq && tb == 34 { inDq = !inDq }
-                else if !inSq && !inDq && tb == 96 { inTpl = !inTpl }
-                ti += 1
-            }
+            jsUpdateLexState(ln, lexState)
         }
         for ei in range(len(modExports)) {
             me = modExports[ei]
