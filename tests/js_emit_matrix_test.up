@@ -1,0 +1,304 @@
+# Comprehensive ES2022 emitter coverage tests for statements, control flow, operators, patterns, and runtime execution.
+
+import file
+import os
+import process
+import jsxParse from jsx_plugin
+import usEmitJs from js_emit
+
+test "js_emit: statements, loops, match, switch, try/catch/finally, with, out/defer, and labels" {
+    src = """
+import { type PureOnly } from 'type-only-pkg'
+
+type LocalAlias = int
+interface Shape { area(): int }
+noerr
+pass
+debugger
+
+export default class Greeter {
+    msg: str = "hi"
+    func say() -> str { return this.msg }
+}
+
+export let exA = 1, exB = 2
+let localA = 3, localB = 4
+
+func int.addScaled(a: int, b: int) -> int => it + a * b
+
+func emptyReturn(flag: bool) -> nil {
+    if !flag { return }
+    {
+        x = 1
+        drop x
+    }
+    return
+}
+
+func runControlFlow(items: List<int>) -> int {
+    arr = [10, 20, 30]
+    arr[0] = 5
+    arr[1] += 2
+    arr[2] -= 1
+    arr[2] *= 2
+    arr[2] /= 2
+    arr[2] %= 10
+    arr[2] &= 7
+    arr[2] |= 2
+    arr[2] ^= 1
+    arr[2] <<= 1
+    arr[2] >>= 1
+    arr[2] >>>= 0
+    arr[2] **= 2
+    arr[2] ??= 1
+    arr[2] &&= 9
+    arr[2] ||= 3
+
+    p1, p2 = [11, 22]
+    p1, _ = [33, 44]
+
+    assert arr[0] == 5
+    assert p1 == 33, "p1 must be 33"
+
+    sum = 0
+    w = 0
+    outer: while w < 5 {
+        w += 1
+        if w == 2 { continue outer }
+        if w == 4 { break outer }
+        sum += w
+    }
+
+    dw = 0
+    do {
+        dw += 1
+    } while (dw < 2)
+    do dw += 1 while (dw < 3)
+
+    for v in items {
+        if v == 0 { continue }
+        if v > 100 { break }
+        sum += v
+    }
+
+    for idx, val in items {
+        sum += idx + val
+    }
+
+    for (const x of items) {
+        sum += x
+    }
+
+    obj = { a: 1, b: 2 }
+    for (const k in obj) {
+        if k == "a" { sum += 1 }
+    }
+
+    for (let i = 0; i < 3; i++) {
+        sum += i
+    }
+    let j = 0
+    for (j = 0; j < 2; j++) sum += j
+
+    match p2 {
+        1..10 => sum += 1
+        22 if p1 > 10 => {
+            sum += 5
+        }
+        _ => sum += 0
+    }
+
+    switch (dw) {
+        case 1:
+            sum += 10
+            break
+        case 3:
+            sum += 30
+            break
+        default:
+            sum += 0
+    }
+
+    try {
+        sum += 1
+    } catch (err) {
+        sum += 0
+    } finally {
+        sum += 2
+    }
+
+    try {
+        sum += 1
+    } catch {
+        sum += 0
+    }
+
+    with { close() {} } as res {
+        sum += 1
+    }
+
+    out sum += 0
+    out {
+        sum += 0
+    }
+
+    if dw == 1 {
+        sum += 1
+    } else if dw == 2 {
+        sum += 2
+    } else {
+        sum += 3
+    }
+
+    if dw == 3 sum += 1
+    else sum += 0
+
+    return sum + 5.addScaled(2, 3) + p1 + p2
+}
+
+async func runForAwait(xs: List<int>) -> int {
+    tot = 0
+    for await (const v of xs) {
+        tot += v
+    }
+    return tot
+}
+"""
+    p = jsxParse(src, "ctrl.upx")
+    if len(p.errs) > 0 { throw "parse err: " + p.errs[0] }
+    em = usEmitJs(p, src, "ctrl.upx", "ctrl.js")
+    assert !em.js.contains("type-only-pkg")
+    assert em.js.contains("debugger;")
+    assert em.js.contains("export default class Greeter")
+    assert em.js.contains("export let exA = 1;")
+    assert em.js.contains("export let exB = 2;")
+    assert em.js.contains("let [p1, p2] = [11, 22];")
+    assert em.js.contains("[p1, ] = [33, 44];")
+    assert em.js.contains("if (!((arr[0] == 5))) throw new Error(")
+    assert em.js.contains("if (!((p1 == 33))) throw new Error(\"p1 must be 33\");")
+    assert em.js.contains("outer:")
+    assert em.js.contains("continue outer;")
+    assert em.js.contains("break outer;")
+    assert em.js.contains("do {")
+    assert em.js.contains("} while ((dw < 2));")
+    assert em.js.contains("for (const v of items)")
+    assert em.js.contains("for (const [idx, val] of (items).entries())")
+    assert em.js.contains("for (const x of items)")
+    assert em.js.contains("for await (const v of xs)")
+    assert em.js.contains("for (const k in obj)")
+    assert em.js.contains("for (let i = 0; (i < 3); (i++))")
+    assert em.js.contains("(__m >= 1 && __m <= 10)")
+    assert em.js.contains("&& ((p1 > 10))")
+    assert em.js.contains("switch (dw)")
+    assert em.js.contains("default:")
+    assert em.js.contains("catch (err)")
+    assert em.js.contains("finally {")
+    assert em.js.contains("res?.close?.();")
+    assert em.js.contains(">>>=")
+    assert em.js.contains("**=")
+    assert em.js.contains("??=")
+    assert em.js.contains("&&=")
+    assert em.js.contains("||=")
+    assert em.js.contains("__upxRecv(5, __recv_int__addScaled, 2, 3)")
+}
+
+test "js_emit: expressions, literals, operators, closures, optional chains, and Node V8 execution" {
+    src = """
+func runExprs(n: int) -> int {
+    const u1 = undefined
+    const n1 = null
+    const c1 = (n as int)
+    const c2 = (n satisfies int)
+    const c3 = n!
+    const fr = freeze({ k: n })
+    const tStr = `val=${n + 1}`
+    const emptyList = List<int>()
+    const emptyMap = Map<str, int>()
+    const newMap = new Map<str, int>()
+    const dynKey = "m2"
+    const obj = {
+        m1(x: int) { return x + 1 },
+        [dynKey](x: int) { return x + 2 }
+    }
+    const mkObj = (x: int) => ({ v: x })
+    const fnExpr = function(x: int) { return x * 3 }
+    const DynCls = class {
+        base: int = 4
+        func getBase() -> int { return this.base }
+    }
+    const tp = typeof n
+    const vd = void 0
+    const delObj = { tmp: 1 }
+    const delRes = delete delObj.tmp
+    const neg = -n
+    const bnot = ~n
+    const notf = !false
+    let cnt = n
+    const post1 = cnt++
+    const post2 = cnt--
+    const tern = n > 0 ? 10 : 20
+    let acc = 0
+    const asgn = (acc = 5)
+    acc += 1, acc += 2
+    const arr = [10, 20, 30]
+    const oi = arr?.[1]
+    const oc = fnExpr?.(2)
+    const red = [1, 2, 3, 4].reduce(0) { a, x => a + x }
+    const task = up (n + 1)
+    const sideVal = side n
+    if u1 == undefined && n1 == null && tp == "number" && vd == undefined && delRes && notf && fr.k == n && tStr == "val=4" && len(emptyList) == 0 && emptyMap.size == 0 && newMap.size == 0 && task != null && sideVal == n {
+        return c1 + c2 + c3 + obj.m1(1) + obj.m2(1) + mkObj(2).v + fnExpr(1) + new DynCls().getBase() + neg + bnot + post1 + post2 + tern + asgn + acc + oi + oc + red
+    }
+    return -1
+}
+
+console.log(runExprs(3))
+"""
+    p = jsxParse(src, "exprs.upx")
+    if len(p.errs) > 0 { throw "parse err: " + p.errs[0] }
+    em = usEmitJs(p, src, "exprs.upx", "exprs.js")
+    assert em.js.contains("undefined")
+    assert em.js.contains("null")
+    assert em.js.contains("Object.freeze(")
+    assert em.js.contains("`val=${(n + 1)}`")
+    assert em.js.contains("[]")
+    assert em.js.contains("new Map()")
+    assert em.js.contains("[dynKey](")
+    assert em.js.contains("=> ({v: x})")
+    assert em.js.contains("function(")
+    assert em.js.contains("class {")
+    assert em.js.contains("(typeof n)")
+    assert em.js.contains("(void 0)")
+    assert em.js.contains("(delete delObj.tmp)")
+    assert em.js.contains("(cnt++)")
+    assert em.js.contains("(cnt--)")
+    assert em.js.contains("((n > 0) ? 10 : 20)")
+    assert em.js.contains("(acc = 5)")
+    assert em.js.contains("((acc += 1), (acc += 2));")
+    assert em.js.contains("arr?.[1]")
+    assert em.js.contains("fnExpr?.(2)")
+    assert em.js.contains(".reduce((a, x) => (a + x), 0)")
+    assert em.js.contains("__upxUp(() => ((n + 1)))")
+
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    outJs = td + "/uptrans_js_emit_exprs.mjs"
+    file.writeAll(outJs, em.js)
+    out = process.capture("node \"" + outJs + "\" 2>&1").trim()
+    assert out == "82"
+}
+
+test "js_emit: non-destruct pattern and abstract/empty body functions" {
+    src = """
+const holder = { cur: 0 }
+for (holder.cur of [1, 2, 3]) {
+    const y = holder.cur
+}
+export function declOnly(a: int): void;
+"""
+    p = jsxParse(src, "pat_decl.upx")
+    if len(p.errs) > 0 { throw "parse err: " + p.errs[0] }
+    em = usEmitJs(p, src, "pat_decl.upx", "pat_decl.js")
+    assert em.js.contains("for (holder.cur of [1, 2, 3])")
+    assert em.js.contains("export function declOnly(a) {}")
+}

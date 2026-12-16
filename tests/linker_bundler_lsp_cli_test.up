@@ -1,0 +1,294 @@
+# Coverage tests for npm_linker, bundler, uptrans_lsp, cli, and plugins (dts, js_interop, web_assets).
+
+import file
+import os
+import process
+import TypeRegistry from upx_d_type
+import assetHexNibble, assetFindCloseParen, assetProcessCss from asset_pipeline
+import dtsLoadSource, dtsFindByte, dtsResolvePackage from dts_provider
+import interopNormalizePath, interopFindDeclForJs, interopResolveImport from js_interop
+import ModuleGraph, BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
+import npmPickExportCond, npmResolveExportSubpath, npmTryFile, npmResolveSpec, npmLookupDepId, npmRewriteDynamicImports, npmLinkWebApp from npm_linker
+import usLspFindDeclInFile, usLspFindDtsDeclLine, usLspResolveSymbol, usLspFormatDiags, usLspHandleMessage from uptrans_lsp
+import uptransRunCli from cli
+
+test "plugins: web_assets, dts_provider, and js_interop uncovered edge paths" {
+    # web_assets
+    assert assetHexNibble(122) == 0
+    assert assetFindCloseParen("no_close_paren", 0) == -1
+
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    base = td + "/uptrans_plugins_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/node_modules/@types/acme__kit")
+    file.writeAll(base + "/node_modules/@types/acme__kit/index.d.ts", """import { Base } from './base'
+declare namespace AcmeKit {
+    export function helper(x: number): string;
+}
+;;;
+""")
+    file.writeAll(base + "/plain.js", "export const x = 1;\n")
+    file.writeAll(base + "/mod_mjs.mjs", "export const m = 2;\n")
+    file.writeAll(base + "/entry.up", "const a = 1\n")
+
+    # dts_provider
+    reg = TypeRegistry()
+    dtsPath = dtsResolvePackage(base, "@acme/kit")
+    assert dtsPath.endsWith("@types/acme__kit/index.d.ts")
+    cnt = dtsLoadSource(reg, file.readAll(dtsPath), dtsPath, "@acme/kit")
+    assert cnt >= 1
+    assert dtsFindByte("abc", 34, 0) == -1
+
+    # js_interop
+    assert interopNormalizePath("/a/b", "/abs/path") == "/abs/path"
+    assert interopFindDeclForJs(base + "/plain.js") == ""
+    assert interopResolveImport(base + "/entry.up", "./missing.css", base).kind == "css"
+    assert interopResolveImport(base + "/entry.up", "./missing.json", base).kind == "json"
+    tMjs = interopResolveImport(base + "/entry.up", "./mod_mjs", base)
+    assert tMjs.kind == "js" && tMjs.resolvedPath.endsWith("mod_mjs.mjs")
+}
+
+test "bundler: imports, subdirs, dynamic import, multiline template, relative entry, and .js outPath" {
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    base = td + "/uptrans_bundler_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src/nested")
+    file.writeAll(base + "/src/nested/sub.up", "export const SUB_V: int = 7\n")
+    file.writeAll(base + "/src/lazy.up", "export const LAZY_V: int = 11\n")
+    file.writeAll(base + "/src/dep.up", "export func inc(x: int) -> int { return x + 1 }\n")
+    file.writeAll(base + "/src/app.up", """import { inc } from './dep'
+const tpl = `line1
+  escaped \\` tick
+line3`
+const p = import('./lazy')
+console.log(inc(2), tpl.length)
+""")
+
+    # 1. bundleEmitSingleFile with UsImportDecl
+    reg = TypeRegistry()
+    rSingle = bundleEmitSingleFile(base + "/src/app.up", base + "/out_single/app.js", false, false, reg)
+    assert rSingle.ok
+
+    # 2. bundleEmitDir with nested subdir
+    rDir = bundleEmitDir(base + "/src", base + "/out_dir", false, false)
+    assert rDir.ok
+    assert file.exists(base + "/out_dir/nested/sub.js")
+
+    # 3. bundleWeb (non-npm path) with dynamic import, multiline template, and .js outPath
+    opts = BundleOptions(base + "/src/app.up", base + "/out_web/custom.js")
+    opts.sourceMap = true
+    opts.strictTypes = false
+    rWeb = bundleWeb(opts)
+    assert rWeb.ok
+    assert file.exists(rWeb.outJsPath)
+    jsTxt = file.readAll(rWeb.outJsPath)
+    assert jsTxt.contains("LAZY_V")
+    assert jsTxt.contains("line3")
+
+    # 4. bundleWeb with relative entry path
+    relOpts = BundleOptions("examples/native_bridge/calc_engine.up", base + "/out_rel")
+    relOpts.strictTypes = false
+    rRel = bundleWeb(relOpts)
+    assert rRel.ok
+
+    # 5. ModuleGraph walk on missing file and package CSS external
+    mg = ModuleGraph()
+    mg.walk(base + "/src/does_not_exist.up", base)
+    assert mg.errMsg.contains("module not found")
+
+    file.writeAll(base + "/src/pkg_css.up", "import 'pkg-ui/theme.css'\nconst k = 1\n")
+    mg2 = ModuleGraph()
+    mg2.walk(base + "/src/pkg_css.up", base)
+    assert len(mg2.externalPkgs) == 1 && mg2.externalPkgs[0] == "pkg-ui/theme.css"
+}
+
+test "npm_linker: export conditions, fallbacks, ESM node_modules, nested public dir, and HTML fallback" {
+    # Unit-test export condition selection & fallback helpers
+    assert npmPickExportCond("{\"default\":\"./d.js\"}") == "./d.js"
+    assert npmPickExportCond("{\"browser\":\"./b.js\"}") == "./b.js"
+    assert npmPickExportCond("{\"import\":\"./i.js\"}") == "./i.js"
+    assert npmPickExportCond("{}") == ""
+    assert npmResolveExportSubpath("{\"require\":\"./dist/index.cjs\"}", "") == "./dist/index.cjs"
+    assert npmResolveExportSubpath("{\"./a\":\"./a.js\"}", "missing") == ""
+
+    depMap = Map<str, int>()
+    depMap["./foo"] = 3
+    assert npmLookupDepId(depMap, "./foo.js") == 3
+    assert npmLookupDepId(depMap, "./missing.js") == -1
+    rw = npmRewriteDynamicImports("import('./foo.js')", depMap)
+    assert rw.contains("__upxReq(3)")
+
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    dir = td + "/uptrans_npm_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
+    file.mkdirAll(dir + "/node_modules/main-pkg/lib")
+    file.mkdirAll(dir + "/node_modules/raw-pkg/sub")
+    file.mkdirAll(dir + "/node_modules/esm-pkg")
+    file.mkdirAll(dir + "/src/dirmod")
+    file.mkdirAll(dir + "/public/nested/assets")
+
+    # 1. package with only "main"
+    file.writeAll(dir + "/node_modules/main-pkg/package.json", "{\"name\":\"main-pkg\",\"main\":\"./lib/entry.js\"}")
+    file.writeAll(dir + "/node_modules/main-pkg/lib/entry.js", "exports.val = 10;\n")
+
+    # 2. package with NO package.json (root index.js + subpath)
+    file.writeAll(dir + "/node_modules/raw-pkg/index.js", "exports.rootV = 20;\n")
+    file.writeAll(dir + "/node_modules/raw-pkg/sub/item.js", "exports.subV = 30;\n")
+
+    # 3. ESM package with `import ... from` and `export ...`
+    file.writeAll(dir + "/node_modules/esm-pkg/package.json", "{\"name\":\"esm-pkg\",\"main\":\"./index.js\"}")
+    file.writeAll(dir + "/node_modules/esm-pkg/helper.js", "export const H = 5;\n")
+    file.writeAll(dir + "/node_modules/esm-pkg/index.js", "import { H } from './helper.js';\nexport const E = H + 1;\n")
+
+    # 4. directory module with /index.js + relative .js pointing to .up
+    file.writeAll(dir + "/src/dirmod/index.js", "exports.dv = 4;\n")
+    file.writeAll(dir + "/src/util.up", "export const UV = 7\n")
+    file.writeAll(dir + "/public/nested/assets/info.txt", "hello-nested\n")
+
+    # HTML template WITHOUT </body> tag
+    file.writeAll(dir + "/index_no_body.html", "<!doctype html><html><head><title>T</title></head><div id=\"root\"></div>")
+
+    file.writeAll(dir + "/src/entry.up", """import { val } from 'main-pkg'
+import { rootV } from 'raw-pkg'
+import { subV } from 'raw-pkg/sub/item'
+import { E } from 'esm-pkg'
+import { UV } from './util.js'
+import { dv } from './dirmod'
+console.log(val + rootV + subV + E + UV + dv)
+""")
+
+    nmDirs = List<str>()
+    nmDirs.push(dir + "/node_modules")
+    assert npmTryFile(dir + "/src/dirmod").endsWith("/dirmod/index.js")
+    assert npmTryFile(dir + "/src/no_such_target") == ""
+    assert npmResolveSpec(dir + "/src/entry.up", "./util.js", nmDirs).endsWith("/util.up")
+    assert npmResolveSpec(dir + "/src/entry.up", "./missing_rel.js", nmDirs) == ""
+    assert npmResolveSpec(dir + "/src/entry.up", "main-pkg", nmDirs).endsWith("/lib/entry.js")
+    assert npmResolveSpec(dir + "/src/entry.up", "raw-pkg", nmDirs).endsWith("/raw-pkg/index.js")
+    assert npmResolveSpec(dir + "/src/entry.up", "raw-pkg/sub/item", nmDirs).endsWith("/raw-pkg/sub/item.js")
+
+    reg = TypeRegistry()
+    res = npmLinkWebApp(dir + "/src/entry.up", dir + "/dist", dir, false, false, false, 4096, dir + "/index_no_body.html", dir + "/public", false, reg)
+    assert res.ok
+    assert file.exists(dir + "/dist/nested/assets/info.txt")
+    htmlOut = file.readAll(dir + "/dist/index.html")
+    assert htmlOut.contains("<script")
+    outN = process.capture("node \"" + res.outJsPath + "\" 2>&1").trim()
+    assert outN == "77"
+}
+
+test "uptrans_lsp: VarAssign, default/type imports, namespace .d.ts fallback, parse diags, and null def" {
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    base = td + "/uptrans_lsp_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/node_modules/ns-pkg")
+    file.mkdirAll(base + "/src")
+    file.writeAll(base + "/package.json", "{\"name\":\"lsp-demo\"}\n")
+    file.writeAll(base + "/node_modules/ns-pkg/index.d.ts", """declare namespace NsPkg {
+    function magicHook(v: number): string;
+}
+""")
+    file.writeAll(base + "/src/empty_mod.up", "const other = 1\n")
+
+    assert !usLspFindDeclInFile(base + "/src/empty_mod.up", "notPresent", false).found
+    assert usLspFindDtsDeclLine(base + "/node_modules/ns-pkg/index.d.ts", "notPresent") == 0
+
+    lspUri = "file://" + base + "/src/main.up"
+    lspSrc = """import DefItem from './empty_mod'
+import { type GhostType, GhostVal } from './empty_mod'
+import { magicHook } from 'ns-pkg'
+myAssigned = 42
+typedAssigned: int = 7
+"""
+    # Default import fallback (file exists, decl not found)
+    rDef = usLspResolveSymbol(lspUri, lspSrc, 0, 8)
+    assert rDef.found && rDef.markdown.contains("DefItem")
+
+    # Type import prefix strip + fallback
+    rType = usLspResolveSymbol(lspUri, lspSrc, 1, 15)
+    assert rType.found && rType.markdown.contains("GhostType")
+
+    # Namespace .d.ts direct fallback
+    rNs = usLspResolveSymbol(lspUri, lspSrc, 2, 10)
+    assert rNs.found && rNs.defUri.endsWith("ns-pkg/index.d.ts")
+
+    # VarAssign hover (inferred + explicit)
+    rVar1 = usLspResolveSymbol(lspUri, lspSrc, 3, 2)
+    assert rVar1.found && rVar1.markdown.contains("inferred")
+    rVar2 = usLspResolveSymbol(lspUri, lspSrc, 4, 2)
+    assert rVar2.found && rVar2.markdown.contains("int")
+
+    # Parse error diagnostics
+    badDiags = usLspFormatDiags(lspUri, "func ( {")
+    assert badDiags.contains("publishDiagnostics")
+
+    # Empty URI didChange / didClose & null definition
+    docs = Map<str, str>()
+    docs[lspUri] = lspSrc
+    assert usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{}}", docs) == ""
+    assert usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{}}", docs) == ""
+    nullDef = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"" + lspUri + "\"},\"position\":{\"line\":0,\"character\":0}}}", docs)
+    assert nullDef.contains("\"result\":null")
+}
+
+test "cli: check parse error & imports, emit-js dir fail, java/swift/android/ios error & dir & gradle/spm paths" {
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    base = td + "/uptrans_cli_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/bad_dir")
+    file.mkdirAll(base + "/java_dir")
+    file.mkdirAll(base + "/swift_dir")
+    file.writeAll(base + "/bad_dir/broken.up", "func ( {")
+    file.writeAll(base + "/dep.up", "export const D_VAL: int = 1\n")
+    file.writeAll(base + "/ok_imp.up", "import { D_VAL } from './dep'\nconst r = D_VAL + 1\n")
+
+    # check parse error & check with UsImportDecl
+    assert uptransRunCli(["uptrans", "check", base + "/bad_dir/broken.up"]) == 1
+    assert uptransRunCli(["uptrans", "check", base + "/ok_imp.up"]) == 0
+
+    # emit-js directory failure
+    assert uptransRunCli(["uptrans", "emit-js", base + "/bad_dir", "-o", base + "/bad_out"]) == 1
+
+    # emit-java missing file & directory output path
+    assert uptransRunCli(["uptrans", "emit-java", base + "/no_file.up"]) == 1
+    assert uptransRunCli(["uptrans", "emit-java", "examples/native_bridge/calc_engine.up", "-o", base + "/java_dir/"]) == 0
+    assert file.exists(base + "/java_dir/CalcEngine.java")
+
+    # android bridge missing file & --gradle flag
+    assert uptransRunCli(["uptrans", "android", "bridge", base + "/no_file.up", "-o", base + "/and_fail"]) == 1
+    assert uptransRunCli(["uptrans", "android", "bridge", "examples/native_bridge/calc_engine.up", "-o", base + "/and_ok", "--gradle"]) == 0
+
+    # emit-swift missing file & directory output path
+    assert uptransRunCli(["uptrans", "emit-swift", base + "/no_file.up"]) == 1
+    assert uptransRunCli(["uptrans", "emit-swift", "examples/native_bridge/calc_engine.up", "-o", base + "/swift_dir/"]) == 0
+    assert file.exists(base + "/swift_dir/CalcEngine.swift")
+
+    # ios bridge missing file & --spm flag
+    assert uptransRunCli(["uptrans", "ios", "bridge", base + "/no_file.up", "-o", base + "/ios_fail"]) == 1
+    assert uptransRunCli(["uptrans", "ios", "bridge", "examples/native_bridge/calc_engine.up", "-o", base + "/ios_ok", "--spm"]) == 0
+}

@@ -1,0 +1,320 @@
+# Comprehensive Java 8 / Android SDK emitter and Android JNI bridge coverage tests.
+
+import file
+import os
+import process
+import uptransEmitJava, javaBoxType, javaMapType from java_emit
+import uptransGenerateAndroidBridge, androidJniLlvmTy, androidUpLlvmTy, androidIsJniBoundaryType from android_bridge
+
+test "java_emit: types, imports, classes, statements, expressions, and operators" {
+    assert javaBoxType("int") == "Integer"
+    assert javaBoxType("long") == "Long"
+    assert javaBoxType("double") == "Double"
+    assert javaBoxType("float") == "Float"
+    assert javaBoxType("boolean") == "Boolean"
+    assert javaBoxType("byte") == "Byte"
+    assert javaBoxType("char") == "Character"
+    assert javaBoxType("void") == "Void"
+    assert javaBoxType("String") == "String"
+
+    assert javaMapType("List<i64>") == "ArrayList<Long>"
+    assert javaMapType("List<f64>") == "ArrayList<Double>"
+    assert javaMapType("List<f32>") == "ArrayList<Float>"
+    assert javaMapType("List<bool>") == "ArrayList<Boolean>"
+    assert javaMapType("List<u8>") == "ArrayList<Byte>"
+    assert javaMapType("Map<str, int>") == "LinkedHashMap<String, Integer>"
+    assert javaMapType("Map<str>") == "LinkedHashMap<String, Object>"
+    assert javaMapType("Set<int>") == "LinkedHashSet<Integer>"
+    assert javaMapType("UpFlow<int>") == "CompletableFuture<Integer>"
+
+    src = """
+import android.widget.TextView
+import android.view.View as AndroidView
+import 'android.os.Build'
+import * as Widgets from 'android.widget'
+import Activity from 'android.app.Activity'
+import Context from 'android.content'
+import { View } from 'android.view.View'
+import { Toast } from 'android.widget'
+
+type LocalId = int
+interface Clickable { onClick(): void }
+
+export class WidgetBox : Activity {
+    count: int = 0
+    inferredNum = 42
+    untypedField
+
+    constructor(c: int) {
+        this.count = c
+    }
+
+    func onClick() -> nil {
+        print(this.count)
+    }
+
+    func onCreate() -> nil {
+        pass
+    }
+
+    func exprMethod(a: int, b: int) -> int => a + b
+    func exprVoid(x: int) -> nil => print(x)
+    func defaultParam(x = 1, y) -> int { return x }
+    func emptyDecl(): void;
+
+    func useLen(xs: List<int>) -> int {
+        return len(xs)
+    }
+}
+
+export func int.plusBy(k: int) -> int => it + k
+
+export func topAllFeatures(rawObj, xs: List<int>, bs: List<bool>, ds: List<f64>, fs: List<f32>, ls: List<i64>, ss: List<str>, mp: Map<str, int>, uri: Uri, ctx: Context) -> int {
+    noerr
+    pass
+    let a = 1, b = 2
+    const K: int = 3
+    let uninit: str
+    let dynVar
+    {
+        tmp = 5
+        drop tmp
+    }
+    _ = K
+
+    emptyList = []
+    mLit = { k: 1 }
+    sb = StrBuf()
+    lNew = List()
+    mNew = Map()
+    wNew = new WidgetBox(1)
+    clsRef = WidgetBox
+    unkRef = mysteryIdent
+    unkCall = mysteryFn(1)
+    nested = Uri.Builder(1, 2)
+
+    parts = "a,b".split(",")
+    p0 = parts[0]
+    parts[0] = "z"
+    xi = xs[0]
+    xs[0] = 9
+    bi = bs[0]
+    di = ds[0]
+    fi = fs[0]
+    li = ls[0]
+    si = ss[0]
+    oi = rawObj[0]
+    mp["k"] = 7
+    mv = mp["k"]
+
+    dens = rawObj.density
+    sdk = Build.SDK_INT
+    fld = wNew.count
+    unkFld = rawObj.unknownField
+
+    sTrim = " hi ".trim()
+    nParsed = "12".toInt()
+    fParsed = "1.5".toFloat()
+    bStart = sTrim.startsWith("h")
+    sp = ctx.getSharedPreferences("p", 0)
+    ed = sp.edit()
+    win = ctx.getWindow()
+    ic = win.getInsetsController()
+    u2 = Uri.parse("https://example.com")
+    tt = Toast.makeText(ctx, "ok", 0)
+    um = rawObj.someOther()
+
+    cmp1 = (a == b) && (a != b) || (a < b) && (a <= b) && (a > b) && (a >= b)
+    arith = (10 / 2) + (10 // 3) + (10 % 3) + (a & b) + (a | b) + (a ^ b) + (a << 1) + (a >> 1)
+    bLit = true && !false
+    nLit = nil
+    neg = -a
+    bnot = ~a
+    tern = cmp1 ? 1 : 2
+    s1 = str(a)
+    i1 = int(fParsed)
+    d1 = float(a)
+    f1 = f32(a)
+    ab = abs(-5)
+    sq = sqrt(9.0)
+
+    cb = (v) => v + 1
+    cbRes = cb(1)
+    rVal = a.plusBy(4)
+
+    fut = up (a + 1)
+    fv = down fut
+    unkDown = down rawObj
+
+    for sItem in parts {
+        print(sItem)
+    }
+    for xItem in xs {
+        if xItem == 0 { continue }
+        if xItem > 10 { break }
+    }
+    for uItem in rawObj {
+        print(uItem)
+    }
+
+    w = 0
+    while w < 2 {
+        w += 1
+    }
+
+    if a == 1 {
+        w += 1
+    } else if a == 2 {
+        w += 2
+    } else {
+        w += 3
+    }
+
+    if a == 1 w += 1
+    else w += 2
+
+    match a {
+        1 => w += 10
+        _ => w += 20
+    }
+
+    try {
+        if a < 0 { throw "neg" }
+    } catch (ex) {
+        print(ex)
+    } finally {
+        w += 1
+    }
+
+    try {
+        w += 1
+    } catch {
+        w += 0
+    }
+
+    return w + arith + tern + rVal + nParsed + i1 + ab
+}
+
+func voidReturn() -> nil {
+    return
+}
+
+const TOP_CONST = 99
+"""
+    res = uptransEmitJava(src, "all_features.up", "dev.uplang.all", "", false)
+    assert res.java.contains("import android.widget.TextView;")
+    assert res.java.contains("import android.view.View;")
+    assert res.java.contains("import android.os.Build;")
+    assert res.java.contains("import android.widget.*;")
+    assert res.java.contains("import android.app.Activity;")
+    assert res.java.contains("public static class WidgetBox extends Activity")
+    assert res.java.contains("public WidgetBox(int c)")
+    assert res.java.contains("public int exprMethod(int a, int b)")
+    assert res.java.contains("return (a + b);")
+    assert res.java.contains("final int K = 3;")
+    assert res.java.contains("new StringBuilder()")
+    assert res.java.contains("new ArrayList<>()")
+    assert res.java.contains("new LinkedHashMap<>()")
+    assert res.java.contains("new WidgetBox(1)")
+    assert res.java.contains("new Uri.Builder(1, 2)")
+    assert res.java.contains("xs.set(0, 9);")
+    assert res.java.contains("mp.put(\"k\", 7);")
+    assert res.java.contains("parts[0] = \"z\";")
+    assert res.java.contains("Integer.parseInt(\"12\")")
+    assert res.java.contains("Math.abs(-5)")
+    assert res.java.contains("Math.sqrt(9.0)")
+    assert res.java.contains("__recv_int__plusBy(a, 4)")
+    assert res.java.contains("throw new RuntimeException(String.valueOf(\"neg\"));")
+    assert res.java.contains("catch (Exception ex)")
+    assert res.java.contains("finally {")
+    assert res.java.contains("while ((w < 2))")
+    assert res.java.contains("else if ((a == 2))")
+    assert res.java.contains("(cmp1 ? 1 : 2)")
+    assert res.java.contains("return;")
+
+    # Also exercise standalone class with len helper (non-nested)
+    clsOnly = """
+class LenUser {
+    func count(xs: List<int>) -> int {
+        return len(xs)
+    }
+}
+"""
+    resCls = uptransEmitJava(clsOnly, "LenUser.up", "dev.uplang.len", "", true)
+    assert resCls.java.contains("private static int __upLen(Object x)")
+}
+
+test "android_bridge: all JNI boundary types, UI hooks, skipped params, empty exports, and errors" {
+    assert androidJniLlvmTy("void") == "void"
+    assert androidJniLlvmTy("byte") == "i8"
+    assert androidJniLlvmTy("long") == "i64"
+    assert androidJniLlvmTy("float") == "float"
+    assert androidJniLlvmTy("double") == "double"
+    assert androidJniLlvmTy("CustomObj") == "i64"
+
+    assert androidUpLlvmTy("void") == "void"
+    assert androidUpLlvmTy("byte") == "i8"
+    assert androidUpLlvmTy("float") == "double"
+    assert androidUpLlvmTy("CustomObj") == "i64"
+
+    assert androidIsJniBoundaryType("int")
+    assert !androidIsJniBoundaryType("ArrayList<Integer>")
+
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    base = td + "/uptrans_android_bridge_matrix"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base)
+
+    # 1. Missing source file
+    rMiss = uptransGenerateAndroidBridge(base + "/missing.up", base + "/out_miss", "dev.test", "t", false)
+    assert !rMiss.ok && rMiss.errMsg.contains("not found")
+
+    # 2. Parse error
+    file.writeAll(base + "/bad.up", "func ( {")
+    rBad = uptransGenerateAndroidBridge(base + "/bad.up", base + "/out_bad", "dev.test", "t", false)
+    assert !rBad.ok && rBad.errMsg.contains("parse error")
+
+    # 3. Full JNI boundary types + UI hooks + skipped non-JNI function
+    file.writeAll(base + "/full_bridge.up", """
+func upAndroidInit() -> str { return "init" }
+func upAndroidRender() -> str { return "render" }
+func upAndroidDispatch(action: str, payload: str) -> str { return action }
+
+func doVoid(flag: bool, f: f32, d: f64, l: i64) -> nil {
+    return
+}
+func echoFloat(x: f32) -> f32 { return x }
+func echoLong(x: i64) -> i64 { return x }
+func echoDouble(x: f64) -> f64 { return x }
+func nonJniSkip(xs: List<int>) -> int { return 0 }
+""")
+    rFull = uptransGenerateAndroidBridge(base + "/full_bridge.up", base + "/out_full", "dev.test.full", "full", false)
+    assert rFull.ok
+    bridge = file.readAll(rFull.bridgeJavaPath)
+    assert bridge.contains("public static native String nativeInit();")
+    assert bridge.contains("public static native void doVoid(boolean flag, float f, double d, long l);")
+    assert bridge.contains("public static native float echoFloat(float x);")
+    assert bridge.contains("public static native long echoLong(long x);")
+    assert !bridge.contains("nonJniSkip")
+    ir = file.readAll(rFull.jniIrPath)
+    assert ir.contains("define void @Java_dev_test_full_FullBridgeBridge_doVoid")
+    assert ir.contains("icmp ne i8")
+    assert ir.contains("fpext float")
+    assert ir.contains("fptrunc double")
+    assert ir.contains("ret void")
+    assert ir.contains("ret i64 %ures")
+
+    # 4. File with no exportable functions -> falls back to UI hooks
+    file.writeAll(base + "/empty_bridge.up", """
+func _internal() -> int { return 1 }
+func main() { print(1) }
+""")
+    rEmpty = uptransGenerateAndroidBridge(base + "/empty_bridge.up", base + "/out_empty", "dev.test.empty", "empty", false)
+    assert rEmpty.ok
+    assert file.readAll(rEmpty.bridgeJavaPath).contains("public static native String nativeInit();")
+}
