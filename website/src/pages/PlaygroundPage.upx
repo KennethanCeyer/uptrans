@@ -27,10 +27,18 @@ func inferTarget(source, explicitTarget) {
         return explicitTarget
     }
     const text = String(source || "")
-    if text.indexOf("\"android.") >= 0 || text.indexOf("android.app.") >= 0 || text.indexOf("android.widget.") >= 0 {
+    if text.indexOf("\"android.") >= 0
+        || text.indexOf("android.app.") >= 0
+        || text.indexOf("android.widget.") >= 0
+        || new RegExp("\\b(?:from|import)\\s+android\\.[A-Za-z0-9_.]+").test(text)
+        || new RegExp("\\bclass\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:\\s*(?:Activity|AppCompatActivity|Fragment|Service)\\b").test(text) {
         return "java"
     }
-    if text.indexOf("\"UIKit\"") >= 0 || text.indexOf("\"SwiftUI\"") >= 0 || text.indexOf("\"Foundation\"") >= 0 || text.indexOf("UIViewController") >= 0 {
+    if text.indexOf("\"UIKit\"") >= 0
+        || text.indexOf("\"SwiftUI\"") >= 0
+        || text.indexOf("\"Foundation\"") >= 0
+        || text.indexOf("UIViewController") >= 0
+        || new RegExp("\\bimport\\s+(?:Foundation|UIKit|SwiftUI)\\b").test(text) {
         return "swift"
     }
     return "js"

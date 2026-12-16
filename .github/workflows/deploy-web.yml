@@ -38,6 +38,10 @@ jobs:
           npm run build
           test -f dist/index.html
 
+      - name: Audit runnable snippets and built assets
+        working-directory: website
+        run: npm test
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:

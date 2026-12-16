@@ -6,6 +6,7 @@
   "description": "Official uptrans.uplang.dev website for uptrans — ES2022 transpiler, .upx JSX compiler, and zero-dependency native web bundler for up.",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test": "node scripts/audit-snippets.mjs",
     "dev": "node scripts/build.mjs && node scripts/serve.mjs",
     "preview": "node scripts/serve.mjs"
   },
