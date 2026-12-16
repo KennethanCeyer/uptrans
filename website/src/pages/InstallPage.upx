@@ -1,14 +1,16 @@
 import { CodeBlock } from '../components/CodeBlock.upx'
 
-const BUILD_SOURCE_CMD = `UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \\
-  up build -O3 -o ~/.local/bin/uptrans src/main.up`
+const ONE_LINE_INSTALL = `curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh
+
+# Or download the Linux x86_64 binary directly
+curl -fsSL https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64 -o ~/.local/bin/uptrans
+chmod +x ~/.local/bin/uptrans`
 
 const CLI_USAGE = `# Check version
 uptrans version
 
 # Transpile a file or directory to ES2022 + Source Map v3
 uptrans emit-js src/app.up -o dist/app.js --sourcemap
-uptrans emit-js src -o dist --sourcemap
 
 # Bundle a React 19 / .upx web application
 uptrans web bundle src/main.upx -o dist --sourcemap --minify --html index.html --public-dir public
@@ -18,9 +20,6 @@ uptrans check src/
 
 # Launch the built-in stdio Language Server
 uptrans lsp`
-
-const TEST_SUITE_CMD = `UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \\
-  up test tests/`
 
 const VERCEL_PKG = `{
   "type": "module",
@@ -45,6 +44,13 @@ execFileSync(bundlerBin, ["emit-js", "src", "-o", ".ssr", "--no-check"]);
 
 // 3. Import .ssr/ssr.js and render each route with react-dom/server`
 
+const BUILD_SOURCE_CMD = `git clone https://github.com/KennethanCeyer/up.git
+git clone https://github.com/KennethanCeyer/upx.git
+git clone https://github.com/KennethanCeyer/uptrans.git
+cd uptrans
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../up/src \\
+  up build -O3 -o ~/.local/bin/uptrans src/main.up`
+
 export func InstallPage({ navigate }) {
     const go = (e, path) => {
         e.preventDefault()
@@ -53,35 +59,35 @@ export func InstallPage({ navigate }) {
 
     return <div className="section">
         <div className="container" style={{ maxWidth: "840px" }}>
-            <h1 className="section-title">Build & Use uptrans</h1>
+            <h1 className="section-title">Install uptrans</h1>
             <p className="section-lead">
-                uptrans compiles with the up LLVM 18 compiler into a single native binary containing the ES2022 transpiler, .upx JSX compiler, web bundler, static checker, and Language Server.
+                Install the prebuilt uptrans binary in one command for ES2022/JSX web bundling, Android Java/JNI, iOS Swift/Mach-O, static checking, and editor LSP.
             </p>
 
-            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>1. Build From the up Workspace</h2>
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>1. Install Prebuilt Binary (Recommended)</h2>
             <p style={{ color: "var(--text-secondary)" }}>
-                Inside <code>uptrans/</code> within the <code>up</code> workspace, compile an optimized binary with <code>-O3</code>:
+                Downloads the SHA-256 verified release binary into <code>~/.local/bin/uptrans</code> and falls back to building with <code>up</code> if your platform has no prebuilt binary yet:
             </p>
-            <CodeBlock title="shell" lang="bash" code={BUILD_SOURCE_CMD} />
+            <CodeBlock title="shell" lang="bash" code={ONE_LINE_INSTALL} />
 
             <h2 style={{ fontSize: "20px", marginTop: "32px" }}>2. Core CLI Commands</h2>
             <p style={{ color: "var(--text-secondary)" }}>
-                Run transpilation, browser bundling, static type-checking, or editor LSP directly from the compiled binary.
+                Run transpilation, browser bundling, static type-checking, or editor LSP directly from the installed binary:
             </p>
             <CodeBlock title="shell" lang="bash" code={CLI_USAGE} />
 
-            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>3. React 19 + Static SSR on Vercel</h2>
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>3. React 19 + Static SSR</h2>
             <p style={{ color: "var(--text-secondary)" }}>
-                Keep <code>package.json</code> down to <code>react</code> and <code>react-dom</code> with zero JavaScript build tool dependencies. Bundle the client with <code>uptrans web bundle</code> and pre-render routes to static HTML via <code>uptrans emit-js</code>.
+                Keep <code>package.json</code> down to <code>react</code> and <code>react-dom</code> with zero JavaScript build tool dependencies. Bundle the client with <code>uptrans web bundle</code> and pre-render routes via <code>uptrans emit-js</code>.
             </p>
             <CodeBlock title="package.json" lang="json" code={VERCEL_PKG} />
             <CodeBlock title="scripts/build.mjs" lang="js" code={VERCEL_BUILD} />
 
-            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>4. Run the Test Suite</h2>
+            <h2 style={{ fontSize: "20px", marginTop: "32px" }}>4. Build from Source</h2>
             <p style={{ color: "var(--text-secondary)" }}>
-                Verify transpiler output, source maps, JSX transforms, and bundler behavior locally:
+                Contributors or unsupported platforms can compile directly with the <code>up</code> LLVM 18 compiler:
             </p>
-            <CodeBlock title="shell" lang="bash" code={TEST_SUITE_CMD} />
+            <CodeBlock title="shell" lang="bash" code={BUILD_SOURCE_CMD} />
 
             <div className="btn-row" style={{ marginTop: "32px" }}>
                 <a href="/docs/emit-js" className="btn-primary" onClick={(e) => go(e, "/docs/emit-js")}>

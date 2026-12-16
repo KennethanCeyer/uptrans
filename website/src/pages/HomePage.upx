@@ -148,7 +148,7 @@ const FAQ_ITEMS = [
     }
 ]
 
-const INSTALL_CMD = "UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src up build -O3 -o ~/.local/bin/uptrans src/main.up"
+const INSTALL_CMD = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh"
 
 export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
     const [copiedCmd, setCopiedCmd] = useState(false)
