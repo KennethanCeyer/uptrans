@@ -1,9 +1,7 @@
 <p align="center">
-  <img src="./docs/logo_dark.svg#gh-dark-mode-only" width="144" alt="uptrans logo" />
-  <img src="./docs/logo_light.svg#gh-light-mode-only" width="144" alt="uptrans logo" />
+  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="520" alt="uptrans logo" />
+  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="520" alt="uptrans logo" />
 </p>
-
-<h1 align="center">uptrans</h1>
 
 <p align="center">
   Isomorphic Web (ES2022/JSX), Android (Java SDK &amp; Native JNI), and iOS (Swift &amp; Mach-O C-ABI) transpiler and ecosystem bridge for <code>up</code>.
