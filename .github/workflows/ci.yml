@@ -24,7 +24,7 @@ jobs:
             zig_arch: linux-x86_64
             bootstrap_target: ""
           - label: macOS arm64
-            os: macos-latest
+            os: macos-15
             zig_arch: macos-aarch64
             bootstrap_target: "aarch64-macos"
           - label: Windows x86_64
