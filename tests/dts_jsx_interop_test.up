@@ -38,6 +38,8 @@ test "jsx plugin isolates JSX syntax from pure .up core" {
     assertTrue(jsxIsIntrinsicTag("div"))
     assertFalse(jsxIsIntrinsicTag("TapButton"))
     assertEq(jsxCleanText("hello\n  world\n"), "hello world")
+    assertEq(jsxCleanText("Usage &amp; Cost &lt;2FA&gt; &quot;OK&quot; &apos;now&apos;"), "Usage & Cost <2FA> \"OK\" 'now'")
+    assertEq(jsxCleanText("A &#38; B &#x26; C &unknown; &amp"), "A & B & C &unknown; &amp")
     assertEq(jsxEscapeStr("a\"b\nc"), "\"a\\\"b\\nc\"")
 
     jsxCode = "export func Btn(label: str) { return <button className=\"b\">{label}</button> }"

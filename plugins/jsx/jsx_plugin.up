@@ -21,10 +21,110 @@ func jsxUsesJsx(p: UsParser) -> bool {
     return false
 }
 
+func jsxAppendUtf8(sb: StrBuf, cp: int) -> nil {
+    if cp <= 0 || cp > 1114111 { return }
+    if cp <= 127 {
+        sb.appendByte(byte(cp))
+    } else if cp <= 2047 {
+        sb.appendByte(byte(192 | (cp >> 6)))
+        sb.appendByte(byte(128 | (cp & 63)))
+    } else if cp <= 65535 {
+        sb.appendByte(byte(224 | (cp >> 12)))
+        sb.appendByte(byte(128 | ((cp >> 6) & 63)))
+        sb.appendByte(byte(128 | (cp & 63)))
+    } else {
+        sb.appendByte(byte(240 | (cp >> 18)))
+        sb.appendByte(byte(128 | ((cp >> 12) & 63)))
+        sb.appendByte(byte(128 | ((cp >> 6) & 63)))
+        sb.appendByte(byte(128 | (cp & 63)))
+    }
+}
+
+func jsxParseNumericEntity(ent: str) -> int {
+    n = len(ent)
+    if n < 2 || ent.byteAt(0) != 35 { return -1 }
+    if ent.byteAt(1) == 120 || ent.byteAt(1) == 88 {
+        if n < 3 { return -1 }
+        val = 0
+        for k in range(2, n) {
+            b = ent.byteAt(k)
+            d = -1
+            if b >= 48 && b <= 57 { d = b - 48 }
+            else if b >= 97 && b <= 102 { d = b - 87 }
+            else if b >= 65 && b <= 70 { d = b - 55 }
+            else { return -1 }
+            val = val * 16 + d
+            if val > 1114111 { return -1 }
+        }
+        return val
+    }
+    val = 0
+    for k in range(1, n) {
+        b = ent.byteAt(k)
+        if b < 48 || b > 57 { return -1 }
+        val = val * 10 + (b - 48)
+        if val > 1114111 { return -1 }
+    }
+    return val
+}
+
+# Decode standard HTML character references in JSX text nodes (matching React/Babel/TSX).
+func jsxDecodeEntities(s: str) -> str {
+    if !s.contains("&") { return s }
+    n = len(s)
+    sb = StrBuf()
+    i = 0
+    while i < n {
+        if s.byteAt(i) == 38 {
+            semi = -1
+            j = i + 1
+            limit = i + 12
+            if limit > n { limit = n }
+            while j < limit {
+                cb = s.byteAt(j)
+                if cb == 59 {
+                    semi = j
+                    break
+                }
+                if cb == 38 || cb == 32 || cb == 10 || cb == 9 { break }
+                j += 1
+            }
+            if semi > i + 1 {
+                entBuf = StrBuf()
+                for k in range(i + 1, semi) {
+                    entBuf.appendByte(byte(s.byteAt(k)))
+                }
+                ent = entBuf.str()
+                if ent == "amp" { sb.append("&"); i = semi + 1; continue }
+                if ent == "lt" { sb.append("<"); i = semi + 1; continue }
+                if ent == "gt" { sb.append(">"); i = semi + 1; continue }
+                if ent == "quot" { sb.append("\""); i = semi + 1; continue }
+                if ent == "apos" { sb.append("'"); i = semi + 1; continue }
+                if ent == "nbsp" { jsxAppendUtf8(sb, 160); i = semi + 1; continue }
+                if ent == "mdash" { jsxAppendUtf8(sb, 8212); i = semi + 1; continue }
+                if ent == "ndash" { jsxAppendUtf8(sb, 8211); i = semi + 1; continue }
+                if ent == "hellip" { jsxAppendUtf8(sb, 8230); i = semi + 1; continue }
+                if ent == "copy" { jsxAppendUtf8(sb, 169); i = semi + 1; continue }
+                if ent == "times" { jsxAppendUtf8(sb, 215); i = semi + 1; continue }
+                if ent == "middot" { jsxAppendUtf8(sb, 183); i = semi + 1; continue }
+                cp = jsxParseNumericEntity(ent)
+                if cp > 0 {
+                    jsxAppendUtf8(sb, cp)
+                    i = semi + 1
+                    continue
+                }
+            }
+        }
+        sb.appendByte(byte(s.byteAt(i)))
+        i += 1
+    }
+    return sb.str()
+}
+
 # Clean JSX text whitespace normalization matching React/Babel/TypeScript rules.
 func jsxCleanText(raw: str) -> str {
     if !raw.contains("\n") {
-        return raw
+        return jsxDecodeEntities(raw)
     }
     lines = raw.split("\n")
     out = List<str>()
@@ -40,7 +140,7 @@ func jsxCleanText(raw: str) -> str {
         if i > 0 { sb.append(" ") }
         sb.append(out[i])
     }
-    return sb.str()
+    return jsxDecodeEntities(sb.str())
 }
 
 func jsxIsIntrinsicTag(tag: str) -> bool {
