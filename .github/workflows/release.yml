@@ -35,11 +35,11 @@ jobs:
             asset: uptrans-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout up compiler frontend (v0.3.0)
+      - name: Checkout up compiler frontend (main)
         uses: actions/checkout@v4
         with:
           repository: KennethanCeyer/up
-          ref: v0.3.0
+          ref: main
           path: up
 
       - name: Checkout upx frontend into up/upx
