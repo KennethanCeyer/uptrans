@@ -198,7 +198,16 @@ func bundleIsIdentChar(b: int) -> bool {
     return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 36
 }
 
-# Fast spec-aware lexical import scanner to build topological module order without double-parsing.
+func bundleMatchKw(src: str, pos: int, kw: str) -> bool {
+    klen = len(kw)
+    if pos + klen > len(src) { return false }
+    for i in range(klen) {
+        if src.byteAt(pos + i) != kw.byteAt(i) { return false }
+    }
+    return true
+}
+
+# Fast zero-allocation lexical import scanner to build topological module order without double-parsing.
 func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
     specs = List<str>()
     n = len(src)
@@ -237,8 +246,8 @@ func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
             }
             continue
         }
-        # Match `import` keyword at word boundary
-        if b == 105 && i + 6 <= n && src.readN(i, 6).toStr() == "import" {
+        # Match `import` keyword at word boundary (zero heap allocations)
+        if b == 105 && i + 6 <= n && src.byteAt(i + 1) == 109 && src.byteAt(i + 2) == 112 && src.byteAt(i + 3) == 111 && src.byteAt(i + 4) == 114 && src.byteAt(i + 5) == 116 {
             prevOk = i == 0 || !bundleIsIdentChar(src.byteAt(i - 1))
             nextOk = i + 6 >= n || !bundleIsIdentChar(src.byteAt(i + 6))
             if prevOk && nextOk {
@@ -269,7 +278,7 @@ func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
                     }
                 }
                 # `import ... from 'spec'` (skip `import type ...`)
-                if j + 5 <= n && src.readN(j, 4).toStr() == "type" && !bundleIsIdentChar(src.byteAt(j + 4)) {
+                if j + 5 <= n && bundleMatchKw(src, j, "type") && !bundleIsIdentChar(src.byteAt(j + 4)) {
                     while j < n && src.byteAt(j) != 10 { j += 1 }
                     i = j
                     continue
@@ -282,7 +291,7 @@ func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
                     if cb == 123 { braceD += 1; j += 1; continue }
                     if cb == 125 { if braceD > 0 { braceD -= 1 }; j += 1; continue }
                     if braceD == 0 && (cb == 10 || cb == 59) { break }
-                    if braceD == 0 && cb == 102 && j + 4 <= n && src.readN(j, 4).toStr() == "from" {
+                    if braceD == 0 && cb == 102 && j + 4 <= n && src.byteAt(j + 1) == 114 && src.byteAt(j + 2) == 111 && src.byteAt(j + 3) == 109 {
                         fPrev = j == 0 || !bundleIsIdentChar(src.byteAt(j - 1))
                         fNext = j + 4 >= n || !bundleIsIdentChar(src.byteAt(j + 4))
                         if fPrev && fNext {
@@ -339,9 +348,21 @@ class ModuleGraph {
         }
         src = file.readAll(filePath)
         this.sources[filePath] = src
+        baseDir = loaderDirOf(filePath)
         specs = bundleScanImports(src, filePath.endsWith(".up"))
         for i in range(len(specs)) {
             sp = specs[i]
+            # Fast-path relative local imports (`./foo` -> `<baseDir>/foo.up`) avoiding redundant stat syscalls
+            if sp.startsWith("./") && !sp.contains("..") && !sp.endsWith(".css") && !sp.endsWith(".json") {
+                candBase = baseDir + "/" + sp.readN(2, len(sp) - 2).toStr()
+                candUp = candBase + ".up"
+                if this.visited.has(candUp) { continue }
+                if file.exists(candUp) {
+                    this.walk(candUp, projectRoot)
+                    if this.errMsg != "" { return }
+                    continue
+                }
+            }
             tgt = interopResolveImport(filePath, sp, projectRoot)
             if tgt.kind == "css" {
                 if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") || interopIsDriveAbs(tgt.resolvedPath) {
@@ -467,15 +488,24 @@ func bundleUnpackSegs(raw: str) -> List<SmSegment> {
     return out
 }
 
-# Parallel worker entry point: parses, type-checks, and emits JS for a batch of module paths.
-func bundleCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
-    paths = pathsJoined.split("\n")
+# Parallel worker entry point: parses, type-checks, and emits JS for a batch of in-memory modules.
+func bundleCompileChunkMem(payload: str, outBase: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
     reg = TypeRegistry()
     sb = StrBuf()
-    for i in range(len(paths)) {
-        mp = paths[i]
-        if mp == "" { continue }
-        src = file.readAll(mp)
+    pos = 0
+    pLen = len(payload)
+    while pos < pLen {
+        nl = pos
+        while nl < pLen && payload.byteAt(nl) != 10 { nl += 1 }
+        col = pos
+        while col < nl && payload.byteAt(col) != 58 { col += 1 }
+        pathLen = bundleParseIntSlice(payload, pos, col)
+        srcLen = bundleParseIntSlice(payload, col + 1, nl)
+        pos = nl + 1
+        mp = payload.readN(pos, pathLen).toStr()
+        pos += pathLen
+        src = payload.readN(pos, srcLen).toStr()
+        pos += srcLen
         p = bundleParseAny(src, mp)
         if len(p.errs) > 0 {
             return "ERR\n" + p.errs[0]
@@ -496,8 +526,180 @@ func bundleCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minif
     return "OK\n" + sb.str()
 }
 
+# Backwards-compatible file-path worker wrapper.
+func bundleCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
+    paths = pathsJoined.split("\n")
+    psb = StrBuf()
+    for i in range(len(paths)) {
+        mp = paths[i]
+        if mp == "" { continue }
+        src = file.readAll(mp)
+        psb.append(str(len(mp)) + ":" + str(len(src)) + "\n")
+        psb.append(mp)
+        psb.append(src)
+    }
+    return bundleCompileChunkMem(psb.str(), outBase, strictTypes, minify, needMap)
+}
+
+func bundleIsJsReserved(s: str) -> bool {
+    match s {
+        "do", "if", "in", "of", "for", "let", "var", "new", "try", "as", "get", "set", "eval", "with", "this", "void", "case", "else", "enum", "null", "true", "false", "break", "catch", "class", "const", "super", "throw", "while", "yield", "async", "await", "delete", "export", "import", "return", "static", "switch", "typeof", "default", "extends", "finally", "function", "continue", "debugger", "instanceof", "arguments" => return true
+        _ => return false
+    }
+}
+
+func bundleBase54Name(idx: int) -> str {
+    firstAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$"
+    restAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
+    if idx < 54 {
+        return firstAlpha.readN(idx, 1).toStr()
+    }
+    q = (idx - 54) / 64
+    r = (idx - 54) % 64
+    if q < 54 {
+        return firstAlpha.readN(q, 1).toStr() + restAlpha.readN(r, 1).toStr()
+    }
+    q2 = (q - 54) / 64
+    r2 = (q - 54) % 64
+    return firstAlpha.readN(q2 % 54, 1).toStr() + restAlpha.readN(r2, 1).toStr() + restAlpha.readN(r, 1).toStr()
+}
+
+func bundleIsIdentStart(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36
+}
+
+# Collect all identifier tokens in `code` not present in `excludeSet` so mangled IIFE names never shadow locals or globals.
+func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str, int>) -> nil {
+    n = len(code)
+    i = 0
+    while i < n {
+        b = code.byteAt(i)
+        if b == 34 || b == 39 || b == 96 {
+            q = b
+            i += 1
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 { i += 2; continue }
+                if cb == q { i += 1; break }
+                i += 1
+            }
+            continue
+        }
+        if bundleIsIdentStart(b) {
+            st = i
+            i += 1
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            # Mangled names are at most 3 chars long; skip allocating longer identifiers.
+            if i - st <= 3 {
+                tok = code.readN(st, i - st).toStr()
+                if !excludeSet.has(tok) { used[tok] = 1 }
+            }
+            continue
+        }
+        i += 1
+    }
+}
+
+# Shadow-safe lexical identifier renamer for scope-hoisted IIFE bodies (preserves strings, templates, comments, .props, and object keys).
+func bundleMangleScopeHoist(code: str, renameMap: Map<str, str>) -> str {
+    n = len(code)
+    sb = StrBuf()
+    i = 0
+    prevNonWs = 0
+    while i < n {
+        b = code.byteAt(i)
+        if b == 34 || b == 39 {
+            q = b
+            sb.appendByte(byte(b))
+            i += 1
+            while i < n {
+                cb = code.byteAt(i)
+                sb.appendByte(byte(cb))
+                if cb == 92 && i + 1 < n {
+                    i += 1
+                    sb.appendByte(byte(code.byteAt(i)))
+                    i += 1
+                    continue
+                }
+                i += 1
+                if cb == q { break }
+            }
+            prevNonWs = q
+            continue
+        }
+        if b == 96 {
+            sb.appendByte(byte(96))
+            i += 1
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 && i + 1 < n {
+                    sb.appendByte(byte(92))
+                    sb.appendByte(byte(code.byteAt(i + 1)))
+                    i += 2
+                    continue
+                }
+                sb.appendByte(byte(cb))
+                i += 1
+                if cb == 96 { break }
+            }
+            prevNonWs = 96
+            continue
+        }
+        if bundleIsIdentStart(b) {
+            st = i
+            i += 1
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            if i - st == 1 {
+                sb.appendByte(byte(b))
+                prevNonWs = 65
+                continue
+            }
+            tok = code.readN(st, i - st).toStr()
+            canRename = prevNonWs != 46
+            if canRename && (prevNonWs == 123 || prevNonWs == 44) {
+                k = i
+                while k < n && (code.byteAt(k) == 32 || code.byteAt(k) == 9) { k += 1 }
+                if k < n && code.byteAt(k) == 58 { canRename = false }
+            }
+            if canRename && renameMap.has(tok) {
+                sb.append(renameMap[tok])
+            } else {
+                sb.append(tok)
+            }
+            prevNonWs = 65
+            continue
+        }
+        sb.appendByte(byte(b))
+        if b != 32 && b != 9 && b != 10 && b != 13 { prevNonWs = b }
+        i += 1
+    }
+    return sb.str()
+}
+
+# Try converting a standalone top-level `function NAME(PARAMS){BODY}` into compact arrow `NAME=PARAMS=>{BODY}`
+# when semantically identical (no `this`, `arguments`, `super`, `yield`, `new.target`, simple parameter list).
+func bundleTryFuncToArrow(line: str) -> str {
+    if !line.startsWith("function ") { return "" }
+    rest = line.readN(9, len(line) - 9).toStr()
+    lp = rest.indexOf("(")
+    if lp <= 0 { return "" }
+    fnName = rest.readN(0, lp).toStr()
+    rp = rest.indexOf(")")
+    if rp <= lp || rp + 1 >= len(rest) || rest.byteAt(rp + 1) != 123 { return "" }
+    params = rest.readN(lp + 1, rp - lp - 1).toStr()
+    if params.contains("{") || params.contains("[") || params.contains("=") || params.contains("...") { return "" }
+    body = rest.readN(rp + 1, len(rest) - rp - 1).toStr()
+    if body.contains("this") || body.contains("arguments") || body.contains("super") || body.contains("yield") || body.contains("new.") {
+        return ""
+    }
+    if params != "" && !params.contains(",") {
+        return fnName + "=" + params + "=>" + body
+    }
+    return fnName + "=(" + params + ")=>" + body
+}
+
 # Inspect whether a set of emitted modules can be safely scope-hoisted (unique top-level names, pure ESM).
-func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
+func bundleCheckScopeHoistCollect(modJsList: List<str>, topNames: List<str>) -> bool {
     seenNames = Map<str, int>()
     for mi in range(len(modJsList)) {
         mj = modJsList[mi]
@@ -527,6 +729,7 @@ func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
                     nm = afterFn.readN(0, par).toStr().trim()
                     if seenNames.has(nm) { return false }
                     seenNames[nm] = 1
+                    topNames.push(nm)
                 } else if tln.startsWith("export async function ") || tln.startsWith("async function ") {
                     rest = tln
                     if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
@@ -536,6 +739,7 @@ func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
                     nm = afterFn.readN(0, par).toStr().trim()
                     if seenNames.has(nm) { return false }
                     seenNames[nm] = 1
+                    topNames.push(nm)
                 } else if tln.startsWith("export class ") || tln.startsWith("class ") {
                     rest = tln
                     if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
@@ -545,6 +749,7 @@ func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
                     if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
                     if seenNames.has(cn) { return false }
                     seenNames[cn] = 1
+                    topNames.push(cn)
                 } else if tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("const ") || tln.startsWith("let ") {
                     rest = tln
                     if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
@@ -556,6 +761,7 @@ func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
                     vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
                     if vn.startsWith("{") || vn.startsWith("[") || seenNames.has(vn) { return false }
                     seenNames[vn] = 1
+                    topNames.push(vn)
                 }
             }
             # Track top-level brace depth outside strings/comments
@@ -575,6 +781,11 @@ func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
         }
     }
     return true
+}
+
+func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
+    tmp = List<str>()
+    return bundleCheckScopeHoistCollect(modJsList, tmp)
 }
 
 # Pure native zero-dependency UpScript web bundler (for graphs with no npm CJS packages).
@@ -610,10 +821,13 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             if enIdx > nMods { enIdx = nMods }
             psb = StrBuf()
             for k in range(stIdx, enIdx) {
-                if k > stIdx { psb.appendByte(byte(10)) }
-                psb.append(g.order[k])
+                mp = g.order[k]
+                src = g.sources[mp]
+                psb.append(str(len(mp)) + ":" + str(len(src)) + "\n")
+                psb.append(mp)
+                psb.append(src)
             }
-            flows.push(up bundleCompileChunk(psb.str(), outBase, opts.strictTypes, opts.minify, opts.sourceMap))
+            flows.push(up bundleCompileChunkMem(psb.str(), outBase, opts.strictTypes, opts.minify, opts.sourceMap))
         }
         for w in range(len(flows)) {
             chunkRes = down flows[w]
@@ -666,7 +880,8 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     sb = StrBuf()
     sm = SourceMapBuilder(outBase)
     genLine = 0
-    useScopeHoist = opts.minify && bundleCheckScopeHoist(modJsList)
+    topNames = List<str>()
+    useScopeHoist = opts.minify && bundleCheckScopeHoistCollect(modJsList, topNames)
 
     # Precompute normalized relative module IDs and numeric indices
     modIds = List<str>()
@@ -679,8 +894,43 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     }
 
     if useScopeHoist {
+        # Build shadow-safe top-level IIFE identifier rename table (skips eval/with, reserved words, and all local/global names)
+        renameMap = Map<str, str>()
+        canMangle = len(topNames) > 0
+        if canMangle {
+            topSet = Map<str, int>()
+            for ti in range(len(topNames)) { topSet[topNames[ti]] = 1 }
+            usedIdents = Map<str, int>()
+            for mi in range(nMods) {
+                mj = modJsList[mi]
+                if mj.contains("eval(") || mj.contains("with(") || mj.contains("with (") {
+                    canMangle = false
+                    break
+                }
+                bundleCollectUsedIdents(mj, topSet, usedIdents)
+            }
+            if canMangle {
+                mIdx = 0
+                for ti in range(len(topNames)) {
+                    orig = topNames[ti]
+                    if len(orig) <= 1 { continue }
+                    cand = bundleBase54Name(mIdx)
+                    mIdx += 1
+                    while bundleIsJsReserved(cand) || usedIdents.has(cand) {
+                        cand = bundleBase54Name(mIdx)
+                        mIdx += 1
+                    }
+                    if len(cand) < len(orig) {
+                        renameMap[orig] = cand
+                    }
+                }
+            }
+        }
+        hasRenames = len(renameMap) > 0
+
         sb.append("(()=>{")
         curCol = 6
+        inArrowLet = false
         for mi in range(nMods) {
             mp = g.order[mi]
             src = g.sources[mp]
@@ -697,11 +947,20 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             needLex = mj.contains("`") || mj.contains("/*")
             canJoin = !needLex && !mj.contains("//")
             lines = mj.split("\n")
+            # Count non-import code lines so arrow-chaining only fires on single-declaration modules (no intra-module forward refs)
+            codeLineCount = 0
+            for li in range(len(lines)) {
+                t0 = lines[li].trim()
+                if t0 != "" && !t0.startsWith("import \"") && !t0.startsWith("import '") && !(t0.startsWith("import ") && t0.contains(" from ")) {
+                    codeLineCount += 1
+                }
+            }
             lexState = JsLexState()
             for li in range(len(lines)) {
                 ln = lines[li]
                 tln = ln.trim()
                 if needLex && lexState.isInsideMultiline() {
+                    if inArrowLet { sb.append(";"); curCol += 1; inArrowLet = false }
                     if opts.sourceMap {
                         smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
                     }
@@ -718,33 +977,66 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 if outLn.startsWith("export ") {
                     outLn = outLn.readN(7, len(outLn) - 7).toStr()
                 }
-                minLn = bundleMinifyJsLine(outLn)
+                # Only re-run line minifier if line still contains unminified spacing
+                minLn = outLn
+                if outLn.contains(" = ") || outLn.contains(", ") || outLn.contains(") {") || outLn.contains("; ") {
+                    minLn = bundleMinifyJsLine(outLn)
+                }
                 if minLn == "" { continue }
                 if canJoin {
-                    if opts.sourceMap {
-                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
+                    arrowForm = ""
+                    if codeLineCount == 1 { arrowForm = bundleTryFuncToArrow(minLn) }
+                    if arrowForm != "" {
+                        emitted = arrowForm
+                        if hasRenames { emitted = bundleMangleScopeHoist(emitted, renameMap) }
+                        if inArrowLet {
+                            sb.appendByte(byte(44))
+                            curCol += 1
+                        } else {
+                            sb.append("let ")
+                            curCol += 4
+                            inArrowLet = true
+                        }
+                        if opts.sourceMap {
+                            smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
+                        }
+                        sb.append(emitted)
+                        curCol += len(emitted)
+                    } else {
+                        if inArrowLet {
+                            sb.appendByte(byte(59))
+                            curCol += 1
+                            inArrowLet = false
+                        }
+                        emitted = minLn
+                        if hasRenames { emitted = bundleMangleScopeHoist(emitted, renameMap) }
+                        if opts.sourceMap {
+                            smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
+                        }
+                        sb.append(emitted)
+                        curCol += len(emitted)
                     }
-                    sb.append(minLn)
-                    curCol += len(minLn)
                 } else {
+                    if inArrowLet {
+                        sb.appendByte(byte(59))
+                        curCol += 1
+                        inArrowLet = false
+                    }
                     if curCol > 0 {
                         sb.appendByte(byte(10))
                         genLine += 1
                         curCol = 0
                     }
+                    emitted = minLn
+                    if hasRenames { emitted = bundleMangleScopeHoist(emitted, renameMap) }
                     if opts.sourceMap {
                         smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
                     }
-                    sb.append(minLn + "\n")
+                    sb.append(emitted + "\n")
                     genLine += 1
                     curCol = 0
                 }
                 if needLex { jsUpdateLexState(outLn, lexState) }
-            }
-            if canJoin {
-                sb.appendByte(byte(10))
-                genLine += 1
-                curCol = 0
             }
         }
         sb.append("})();\n")

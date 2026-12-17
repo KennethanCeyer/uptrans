@@ -4,10 +4,10 @@ import process
 import smEncodeVlq, smJsonEscape, SourceMapBuilder from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
 import usParseSource from upx_parser
-import usEmitJs from js_emit
+import usEmitJs, usEmitJsWithOpts from js_emit
 import jsxParse from jsx_plugin
 import assetMimeType, assetMinifyCss, assetMinifySvg, assetProcessFile, assetProcessCss, assetBaseName, assetStripQuery, assetQuerySuffix from asset_pipeline
-import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot from bundler
+import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot, bundleBase54Name, bundleIsJsReserved, bundleMangleScopeHoist, bundleTryFuncToArrow, bundleCompileChunk from bundler
 import npmLinkWebApp from npm_linker
 import TypeRegistry from upx_d_type
 
@@ -266,6 +266,90 @@ console.log(SNIP)
         _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
     } else {
         _ = process.exec("rm -rf '" + base + "'")
+    }
+}
+
+test "js_emit AST minifier and shadow-safe scope-hoist mangler cover all compression transforms" {
+    # 1. AST minifier: if/else return -> ternary, consecutive let merging, single-stmt if brace elision,
+    #    assign-into-return-cond merge, and trailing semicolon elision before `}`
+    src = """
+export func f1(x: int) -> int {
+    if x > 0 {
+        return x * 2
+    } else {
+        return x - 1
+    }
+}
+export func f2(x: int) -> int {
+    a = x + 1
+    b = x + 2
+    a = a + b
+    if (a % 3) == 0 {
+        return a * 2
+    }
+    return a + 5
+}
+export func f3(x: int) -> int {
+    acc = x
+    for i in range(3) {
+        if i == 1 {
+            acc = acc + 10
+        } else {
+            acc = acc + 1
+        }
+    }
+    if acc > 100 {
+        acc = 100
+    }
+    return acc
+}
+export func f4(x: int) {
+    if x == 0 { return }
+    acc = x
+    acc = acc + 1
+}
+"""
+    p = usParseSource(src, "min_ast.up")
+    assertEq(len(p.errs), 0)
+    em = usEmitJsWithOpts(p, src, "min_ast.up", "min_ast.js", false, true)
+    assertTrue(em.js.contains("return x>0?x*2:x-1"))
+    assertTrue(em.js.contains("let a=x+1,b=x+2;"))
+    assertTrue(em.js.contains("return(a=a+b)%3==0?a*2:a+5"))
+    assertTrue(em.js.contains("if(i==1)acc=acc+10;else acc=acc+1;"))
+    assertTrue(em.js.contains("if(acc>100)acc=100;"))
+
+    # 2. Base-54 name generation (1-char, 2-char, 3-char) and reserved keyword filtering
+    assertEq(bundleBase54Name(0), "a")
+    assertEq(bundleBase54Name(54), "aa")
+    assertEq(len(bundleBase54Name(54 + 54 * 64 + 1)), 3)
+    assertTrue(bundleIsJsReserved("return"))
+    assertTrue(bundleIsJsReserved("if"))
+    assertFalse(bundleIsJsReserved("calc0"))
+
+    # 3. Shadow-safe lexical mangler preserves strings, templates, member props, and object keys
+    rm = Map<str, str>()
+    rm["longFunc"] = "a"
+    mangled = bundleMangleScopeHoist("const obj={longFunc:1,x:longFunc(\"longFunc\",`hi\\``)};obj.longFunc()", rm)
+    assertEq(mangled, "const obj={longFunc:1,x:a(\"longFunc\",`hi\\``)};obj.longFunc()")
+
+    # 4. Arrow function conversion helper (simple single-param, multi-param, and rejection of this/rest)
+    assertEq(bundleTryFuncToArrow("function foo(x){return x+1}"), "foo=x=>{return x+1}")
+    assertEq(bundleTryFuncToArrow("function bar(x,y){return x+y}"), "bar=(x,y)=>{return x+y}")
+    assertEq(bundleTryFuncToArrow("function usesThis(x){return this.x}"), "")
+    assertEq(bundleTryFuncToArrow("function restFn(...a){return a}"), "")
+    assertEq(bundleTryFuncToArrow("const x=1"), "")
+
+    # 5. Backwards-compatible file-path worker wrapper
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    wPath = td + "/uptrans_chunk_wrap_test.up"
+    file.writeAll(wPath, "export func idVal(n: int) -> int { return n }\n")
+    wRes = bundleCompileChunk(wPath, "out.js", true, true, true)
+    assertTrue(wRes.startsWith("OK\n"))
+    if os.platform() == "windows" {
+        _ = process.exec("del /Q \"" + wPath.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -f '" + wPath + "'")
     }
 }
 
