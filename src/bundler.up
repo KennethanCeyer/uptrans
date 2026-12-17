@@ -19,7 +19,7 @@ import UsParser, usParseSource from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import JsEmitResult, usEmitJs, usEmitJsWithOpts from js_emit
-import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
+import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, smAppendJsonEscape, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import InteropTarget, interopResolveImport, interopLoadTypes, interopNormalizePath, interopStripJsExt, interopIsDriveAbs from js_interop
 import assetProcessCss, assetProcessFile, assetBaseName from asset_pipeline
@@ -210,10 +210,11 @@ func bundleMatchKw(src: str, pos: int, kw: str) -> bool {
 # Fast zero-allocation lexical import scanner to build topological module order without double-parsing.
 func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
     specs = List<str>()
-    if !src.contains("import") { return specs }
+    lastImp = src.lastIndexOf("import")
+    if lastImp < 0 { return specs }
     n = len(src)
     i = 0
-    while i < n {
+    while i <= lastImp {
         b = src.byteAt(i)
         if b == 32 || b == 9 || b == 10 || b == 13 { i += 1; continue }
         # Skip `#` comments
@@ -323,6 +324,7 @@ func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
 # Collect all local `.up`/`.upx`/`.us`/`.usx`/`.js`/`.css` modules reachable from `entry` in topological order.
 class ModuleGraph {
     order: List<str>
+    orderSources: List<str>
     cssFiles: List<str>
     externalPkgs: List<str>
     visited: Map<str, int>
@@ -332,6 +334,7 @@ class ModuleGraph {
 
     func init() {
         this.order = List<str>()
+        this.orderSources = List<str>()
         this.cssFiles = List<str>()
         this.externalPkgs = List<str>()
         this.visited = Map<str, int>()
@@ -347,24 +350,31 @@ class ModuleGraph {
             this.errMsg = "module not found: " + filePath
             return
         }
-        this.walkExisting(filePath, projectRoot)
+        this.walkExistingDir(filePath, loaderDirOf(filePath), projectRoot)
     }
 
     func walkExisting(filePath: str, projectRoot: str) -> nil {
+        this.walkExistingDir(filePath, loaderDirOf(filePath), projectRoot)
+    }
+
+    func walkExistingDir(filePath: str, baseDir: str, projectRoot: str) -> nil {
         if this.visited.has(filePath) { return }
         this.visited[filePath] = 1
         src = file.readAll(filePath)
-        this.sources[filePath] = src
-        baseDir = loaderDirOf(filePath)
         specs = bundleScanImports(src, filePath.endsWith(".up"))
         for i in range(len(specs)) {
             sp = specs[i]
-            # Fast-path relative local imports (`./foo` -> `<baseDir>/foo.up`) avoiding redundant stat syscalls
+            # Fast-path relative local imports (`./foo` -> `<baseDir>/foo.up`) avoiding redundant stat/dir syscalls
             if sp.startsWith("./") && !sp.contains("..") && !sp.endsWith(".css") && !sp.endsWith(".json") {
-                candUp = baseDir + "/" + sp.readN(2, len(sp) - 2).toStr() + ".up"
+                tail = sp.readN(2, len(sp) - 2).toStr()
+                candUp = baseDir + "/" + tail + ".up"
                 if this.visited.has(candUp) { continue }
                 if file.exists(candUp) {
-                    this.walkExisting(candUp, projectRoot)
+                    if !tail.contains("/") {
+                        this.walkExistingDir(candUp, baseDir, projectRoot)
+                    } else {
+                        this.walkExistingDir(candUp, loaderDirOf(candUp), projectRoot)
+                    }
                     if this.errMsg != "" { return }
                     continue
                 }
@@ -384,6 +394,7 @@ class ModuleGraph {
             }
         }
         this.order.push(filePath)
+        this.orderSources.push(src)
     }
 }
 
@@ -437,6 +448,28 @@ func bundleMinifyJsLine(ln: str) -> str {
     return sb.str()
 }
 
+func bundleAppendInt(sb: StrBuf, v: int) -> nil {
+    if v == 0 {
+        sb.appendByte(byte(48))
+        return
+    }
+    x = v
+    if x < 0 {
+        sb.appendByte(byte(45))
+        x = 0 - x
+    }
+    if x < 10 {
+        sb.appendByte(byte(48 + x))
+        return
+    }
+    if x < 100 {
+        sb.appendByte(byte(48 + (x / 10)))
+        sb.appendByte(byte(48 + (x % 10)))
+        return
+    }
+    sb.append(str(x))
+}
+
 # Pack compiled module JS + compact source-map segments into a Sendable string for `upflow` workers.
 func bundlePackSegs(segs: List<SmSegment>) -> str {
     if len(segs) == 0 { return "" }
@@ -444,13 +477,13 @@ func bundlePackSegs(segs: List<SmSegment>) -> str {
     for i in range(len(segs)) {
         if i > 0 { sb.appendByte(byte(59)) }
         sg = segs[i]
-        sb.append(str(sg.genLine))
+        bundleAppendInt(sb, sg.genLine)
         sb.appendByte(byte(44))
-        sb.append(str(sg.genCol))
+        bundleAppendInt(sb, sg.genCol)
         sb.appendByte(byte(44))
-        sb.append(str(sg.srcLine))
+        bundleAppendInt(sb, sg.srcLine)
         sb.appendByte(byte(44))
-        sb.append(str(sg.srcCol))
+        bundleAppendInt(sb, sg.srcCol)
     }
     return sb.str()
 }
@@ -525,7 +558,10 @@ func bundleCompileChunkMem(payload: str, outBase: str, strictTypes: bool, minify
         em = usEmitJsWithOpts(p, src, mp, outBase, false, minify)
         segStr = ""
         if needMap { segStr = bundlePackSegs(em.smSegs) }
-        sb.append(str(len(em.js)) + ":" + str(len(segStr)) + "\n")
+        bundleAppendInt(sb, len(em.js))
+        sb.appendByte(byte(58))
+        bundleAppendInt(sb, len(segStr))
+        sb.appendByte(byte(10))
         sb.append(em.js)
         sb.append(segStr)
     }
@@ -558,24 +594,25 @@ func bundleBase54Name(idx: int) -> str {
     firstAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$"
     restAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
     if idx < 54 {
-        return firstAlpha.readN(idx, 1).toStr()
+        return firstAlpha.slice(idx, idx + 1)
     }
     q = (idx - 54) / 64
     r = (idx - 54) % 64
     if q < 54 {
-        return firstAlpha.readN(q, 1).toStr() + restAlpha.readN(r, 1).toStr()
+        return firstAlpha.slice(q, q + 1) + restAlpha.slice(r, r + 1)
     }
     q2 = (q - 54) / 64
     r2 = (q - 54) % 64
-    return firstAlpha.readN(q2 % 54, 1).toStr() + restAlpha.readN(r2, 1).toStr() + restAlpha.readN(r, 1).toStr()
+    return firstAlpha.slice(q2 % 54, (q2 % 54) + 1) + restAlpha.slice(r2, r2 + 1) + restAlpha.slice(r, r + 1)
 }
 
 func bundleIsIdentStart(b: int) -> bool {
     return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36
 }
 
-# Collect all identifier tokens in `code` not present in `excludeSet` so mangled IIFE names never shadow locals or globals.
-func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str, int>) -> nil {
+# Collect all short identifier tokens in `code` not present in `excludeSet` so mangled IIFE names never shadow locals or globals.
+# 1-char ASCII identifiers are tracked in `used1` (128-slot array) with zero heap allocations.
+func bundleCollectUsedIdentsFast(code: str, excludeSet: Map<str, int>, used1: List<int>, used: Map<str, int>, maxLen: int) -> nil {
     n = len(code)
     i = 0
     while i < n {
@@ -595,8 +632,10 @@ func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str
             st = i
             i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
-            # Mangled names are at most 3 chars long; skip allocating longer identifiers.
-            if i - st <= 3 {
+            tlen = i - st
+            if tlen == 1 {
+                if b < 128 { used1[b] = 1 }
+            } else if tlen <= maxLen {
                 tok = code.readN(st, i - st).toStr()
                 if !excludeSet.has(tok) { used[tok] = 1 }
             }
@@ -606,30 +645,35 @@ func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str
     }
 }
 
-# Shadow-safe lexical identifier renamer writing directly into `sb` (zero intermediate StrBuf/str copies).
-func bundleMangleScopeHoistInto(sb: StrBuf, code: str, renameMap: Map<str, str>) -> int {
+func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str, int>) -> nil {
+    u1 = List<int>()
+    for _ in range(128) { u1.push(0) }
+    bundleCollectUsedIdentsFast(code, excludeSet, u1, used, 3)
+    for b in range(128) {
+        if u1[b] == 1 {
+            s1 = StrBuf()
+            s1.appendByte(byte(b))
+            k = s1.str()
+            if !excludeSet.has(k) { used[k] = 1 }
+        }
+    }
+}
+
+# Bulk-run shadow-safe lexical identifier renamer writing directly into `sb` (skips slice+hash for non-candidate idents).
+func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>, firstByteHas: List<int>, minKeyLen: int, maxKeyLen: int) -> int {
     n = len(code)
     written = 0
     i = 0
+    runStart = 0
     prevNonWs = 0
     while i < n {
         b = code.byteAt(i)
         if b == 34 || b == 39 {
             q = b
-            sb.appendByte(byte(b))
-            written += 1
             i += 1
             while i < n {
                 cb = code.byteAt(i)
-                sb.appendByte(byte(cb))
-                written += 1
-                if cb == 92 && i + 1 < n {
-                    i += 1
-                    sb.appendByte(byte(code.byteAt(i)))
-                    written += 1
-                    i += 1
-                    continue
-                }
+                if cb == 92 && i + 1 < n { i += 2; continue }
                 i += 1
                 if cb == q { break }
             }
@@ -637,20 +681,10 @@ func bundleMangleScopeHoistInto(sb: StrBuf, code: str, renameMap: Map<str, str>)
             continue
         }
         if b == 96 {
-            sb.appendByte(byte(96))
-            written += 1
             i += 1
             while i < n {
                 cb = code.byteAt(i)
-                if cb == 92 && i + 1 < n {
-                    sb.appendByte(byte(92))
-                    sb.appendByte(byte(code.byteAt(i + 1)))
-                    written += 2
-                    i += 2
-                    continue
-                }
-                sb.appendByte(byte(cb))
-                written += 1
+                if cb == 92 && i + 1 < n { i += 2; continue }
                 i += 1
                 if cb == 96 { break }
             }
@@ -661,36 +695,50 @@ func bundleMangleScopeHoistInto(sb: StrBuf, code: str, renameMap: Map<str, str>)
             st = i
             i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
-            if i - st == 1 {
-                sb.appendByte(byte(b))
-                written += 1
-                prevNonWs = 65
-                continue
-            }
-            tok = code.readN(st, i - st).toStr()
-            canRename = prevNonWs != 46
-            if canRename && (prevNonWs == 123 || prevNonWs == 44) {
-                k = i
-                while k < n && (code.byteAt(k) == 32 || code.byteAt(k) == 9) { k += 1 }
-                if k < n && code.byteAt(k) == 58 { canRename = false }
-            }
-            if canRename && renameMap.has(tok) {
-                rn = renameMap[tok]
-                sb.append(rn)
-                written += len(rn)
-            } else {
-                sb.append(tok)
-                written += len(tok)
+            tlen = i - st
+            if prevNonWs != 46 && b < 128 && firstByteHas[b] == 1 && tlen >= minKeyLen && tlen <= maxKeyLen {
+                canRename = true
+                if prevNonWs == 123 || prevNonWs == 44 {
+                    k = i
+                    while k < n && (code.byteAt(k) == 32 || code.byteAt(k) == 9) { k += 1 }
+                    if k < n && code.byteAt(k) == 58 { canRename = false }
+                }
+                if canRename {
+                    tok = code.readN(st, i - st).toStr()
+                    if renameMap.has(tok) {
+                        if st > runStart {
+                            sb.append(code.readN(runStart, st - runStart).toStr())
+                            written += (st - runStart)
+                        }
+                        rn = renameMap[tok]
+                        sb.append(rn)
+                        written += len(rn)
+                        runStart = i
+                    }
+                }
             }
             prevNonWs = 65
             continue
         }
-        sb.appendByte(byte(b))
-        written += 1
         if b != 32 && b != 9 && b != 10 && b != 13 { prevNonWs = b }
         i += 1
     }
+    if runStart == 0 {
+        sb.append(code)
+        return n
+    }
+    if runStart < n {
+        sb.append(code.readN(runStart, n - runStart).toStr())
+        written += (n - runStart)
+    }
     return written
+}
+
+# Shadow-safe lexical identifier renamer writing directly into `sb` (zero intermediate StrBuf/str copies).
+func bundleMangleScopeHoistInto(sb: StrBuf, code: str, renameMap: Map<str, str>) -> int {
+    fb = List<int>()
+    for _ in range(128) { fb.push(1) }
+    return bundleMangleScopeHoistFast(sb, code, renameMap, fb, 2, 1000000)
 }
 
 func bundleMangleScopeHoist(code: str, renameMap: Map<str, str>) -> str {
@@ -699,19 +747,71 @@ func bundleMangleScopeHoist(code: str, renameMap: Map<str, str>) -> str {
     return sb.str()
 }
 
+# Background worker: processes CSS imports and writes bundle.css in parallel with JS compilation/linking.
+func bundleProcessCssWorker(cssJoined: str, outDir: str, inlineLimit: int, minify: bool, compress: bool) -> str {
+    files = cssJoined.split("\n")
+    cssSb = StrBuf()
+    for ci in range(len(files)) {
+        cf = files[ci]
+        if cf == "" { continue }
+        cssSb.append(assetProcessCss(cf, outDir, inlineLimit, minify, compress))
+        cssSb.append("\n")
+    }
+    cssPath = outDir + "/bundle.css"
+    file.writeAll(cssPath, cssSb.str())
+    return cssPath
+}
+
+# Background worker: builds the JSON-escaped Source Map v3 prefix (`version`, `file`, `sources`, `sourcesContent`)
+# in parallel with scope-hoisting, mangling, and JS output emission.
+func bundleBuildSmPrefixWorker(outBase: str, packed: str) -> str {
+    paths = List<str>()
+    srcs = List<str>()
+    pos = 0
+    pLen = len(packed)
+    while pos < pLen {
+        nl = pos
+        while nl < pLen && packed.byteAt(nl) != 10 { nl += 1 }
+        col = pos
+        while col < nl && packed.byteAt(col) != 58 { col += 1 }
+        pathLen = bundleParseIntSlice(packed, pos, col)
+        srcLen = bundleParseIntSlice(packed, col + 1, nl)
+        pos = nl + 1
+        paths.push(packed.readN(pos, pathLen).toStr())
+        pos += pathLen
+        srcs.push(packed.readN(pos, srcLen).toStr())
+        pos += srcLen
+    }
+    sb = StrBuf()
+    sb.append("{\n  \"version\": 3,\n  \"file\": ")
+    smAppendJsonEscape(sb, outBase)
+    sb.append(",\n  \"sources\": [")
+    for i in range(len(paths)) {
+        if i > 0 { sb.append(", ") }
+        smAppendJsonEscape(sb, paths[i])
+    }
+    sb.append("],\n  \"sourcesContent\": [")
+    for i in range(len(srcs)) {
+        if i > 0 { sb.append(", ") }
+        smAppendJsonEscape(sb, srcs[i])
+    }
+    sb.append("],\n  \"names\": [],\n  \"mappings\": \"")
+    return sb.str()
+}
+
 # Try converting a standalone top-level `function NAME(PARAMS){BODY}` into compact arrow `NAME=PARAMS=>{BODY}`
 # when semantically identical (no `this`, `arguments`, `super`, `yield`, `new.target`, simple parameter list).
 func bundleTryFuncToArrow(line: str) -> str {
     if !line.startsWith("function ") { return "" }
-    rest = line.readN(9, len(line) - 9).toStr()
+    rest = line.slice(9, len(line))
     lp = rest.indexOf("(")
     if lp <= 0 { return "" }
-    fnName = rest.readN(0, lp).toStr()
+    fnName = rest.slice(0, lp)
     rp = rest.indexOf(")")
     if rp <= lp || rp + 1 >= len(rest) || rest.byteAt(rp + 1) != 123 { return "" }
-    params = rest.readN(lp + 1, rp - lp - 1).toStr()
+    params = rest.slice(lp + 1, rp)
     if params.contains("{") || params.contains("[") || params.contains("=") || params.contains("...") { return "" }
-    body = rest.readN(rp + 1, len(rest) - rp - 1).toStr()
+    body = rest.slice(rp + 1, len(rest))
     if body.contains("this") || body.contains("arguments") || body.contains("super") || body.contains("yield") || body.contains("new.") {
         return ""
     }
@@ -721,13 +821,15 @@ func bundleTryFuncToArrow(line: str) -> str {
     return fnName + "=(" + params + ")=>" + body
 }
 
-# Inspect whether a set of emitted modules can be safely scope-hoisted (unique top-level names, pure ESM).
-func bundleCheckScopeHoistCollect(modJsList: List<str>, topNames: List<str>) -> bool {
+# Inspect whether a set of emitted modules can be safely scope-hoisted (unique top-level names, pure ESM)
+# and retain split lines in `modLinesOut` to avoid splitting every module twice.
+func bundleCheckScopeHoistCollectLines(modJsList: List<str>, topNames: List<str>, modLinesOut: List<List<str>>) -> bool {
     seenNames = Map<str, int>()
     for mi in range(len(modJsList)) {
         mj = modJsList[mi]
         needLex = mj.contains("`") || mj.contains("/*")
         lines = mj.split("\n")
+        modLinesOut.push(lines)
         lexState = JsLexState()
         braceDepth = 0
         for li in range(len(lines)) {
@@ -787,23 +889,30 @@ func bundleCheckScopeHoistCollect(modJsList: List<str>, topNames: List<str>) -> 
                     topNames.push(vn)
                 }
             }
-            # Track top-level brace depth outside strings/comments
-            inQ = 0
-            for ci in range(len(tln)) {
-                cb = tln.byteAt(ci)
-                if inQ != 0 {
-                    if cb == 92 { continue }
-                    if cb == inQ { inQ = 0 }
-                    continue
+            # Track top-level brace depth outside strings/comments (skip lines with no braces)
+            if tln.contains("{") || tln.contains("}") {
+                inQ = 0
+                for ci in range(len(tln)) {
+                    cb = tln.byteAt(ci)
+                    if inQ != 0 {
+                        if cb == 92 { continue }
+                        if cb == inQ { inQ = 0 }
+                        continue
+                    }
+                    if cb == 34 || cb == 39 || cb == 96 { inQ = cb; continue }
+                    if cb == 123 { braceDepth += 1 }
+                    else if cb == 125 && braceDepth > 0 { braceDepth -= 1 }
                 }
-                if cb == 34 || cb == 39 || cb == 96 { inQ = cb; continue }
-                if cb == 123 { braceDepth += 1 }
-                else if cb == 125 && braceDepth > 0 { braceDepth -= 1 }
             }
             if needLex { jsUpdateLexState(ln, lexState) }
         }
     }
     return true
+}
+
+func bundleCheckScopeHoistCollect(modJsList: List<str>, topNames: List<str>) -> bool {
+    tmpLines = List<List<str>>()
+    return bundleCheckScopeHoistCollectLines(modJsList, topNames, tmpLines)
 }
 
 func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
@@ -833,7 +942,13 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
 
     # Compile all modules: spawn workers for chunks 1..N-1 and compile chunk 0 directly on the main thread
     # (eliminating 1 thread spawn + 1 pack/unpack round-trip while saturating all 8 CPU cores).
+    cssFlows = List<UpFlow<str>>()
     if nMods >= 8 {
+        # Launch CSS/asset pipeline concurrently while multi-core JS compilation runs
+        if len(g.cssFiles) > 0 {
+            cssJoined = g.cssFiles.join("\n")
+            cssFlows.push(up bundleProcessCssWorker(cssJoined, outDir, opts.inlineLimit, opts.minify, opts.compress))
+        }
         nWorkers = 8
         if nMods < nWorkers { nWorkers = nMods }
         chunkSize = (nMods + nWorkers - 1) / nWorkers
@@ -846,8 +961,11 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             psb = StrBuf()
             for k in range(stIdx, enIdx) {
                 mp = g.order[k]
-                src = g.sources[mp]
-                psb.append(str(len(mp)) + ":" + str(len(src)) + "\n")
+                src = g.orderSources[k]
+                bundleAppendInt(psb, len(mp))
+                psb.appendByte(byte(58))
+                bundleAppendInt(psb, len(src))
+                psb.appendByte(byte(10))
                 psb.append(mp)
                 psb.append(src)
             }
@@ -858,10 +976,11 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         if c0End > nMods { c0End = nMods }
         for mi in range(c0End) {
             mp = g.order[mi]
-            src = g.sources[mp]
+            src = g.orderSources[mi]
             p = bundleParseAny(src, mp)
             if len(p.errs) > 0 {
                 for w in range(len(flows)) { _ = down flows[w] }
+                for cf in range(len(cssFlows)) { _ = down cssFlows[cf] }
                 res.errMsg = p.errs[0]
                 res.diags = p.diags
                 return res
@@ -870,6 +989,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                 td = usCheckProgram(p, reg)
                 if len(td) > 0 {
                     for w in range(len(flows)) { _ = down flows[w] }
+                    for cf in range(len(cssFlows)) { _ = down cssFlows[cf] }
                     res.diags = td
                     res.errMsg = td[0].code + ": " + td[0].msg
                     return res
@@ -883,6 +1003,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             chunkRes = down flows[w]
             if chunkRes.startsWith("ERR\n") {
                 for rem in range(w + 1, len(flows)) { _ = down flows[rem] }
+                for cf in range(len(cssFlows)) { _ = down cssFlows[cf] }
                 res.errMsg = chunkRes.readN(4, len(chunkRes) - 4).toStr()
                 return res
             }
@@ -914,9 +1035,10 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     } else {
         for mi in range(nMods) {
             mp = g.order[mi]
-            src = g.sources[mp]
+            src = g.orderSources[mi]
             p = bundleParseAny(src, mp)
             if len(p.errs) > 0 {
+                for cf in range(len(cssFlows)) { _ = down cssFlows[cf] }
                 res.errMsg = p.errs[0]
                 res.diags = p.diags
                 return res
@@ -924,6 +1046,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             if opts.strictTypes {
                 td = usCheckProgram(p, reg)
                 if len(td) > 0 {
+                    for cf in range(len(cssFlows)) { _ = down cssFlows[cf] }
                     res.diags = td
                     res.errMsg = td[0].code + ": " + td[0].msg
                     return res
@@ -938,41 +1061,79 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     sb = StrBuf()
     sm = SourceMapBuilder(outBase)
     genLine = 0
-    topNames = List<str>()
-    useScopeHoist = opts.minify && bundleCheckScopeHoistCollect(modJsList, topNames)
     rootSlash = opts.projectRoot.replace("\\", "/")
     if !rootSlash.endsWith("/") && rootSlash != "" { rootSlash = rootSlash + "/" }
     rootSlashLen = len(rootSlash)
 
+    # Overlap Source Map v3 `sources` + `sourcesContent` JSON-escaping with scope-hoisting & mangling
+    smPrefixFlows = List<UpFlow<str>>()
+    if opts.sourceMap && nMods >= 8 {
+        smp = StrBuf()
+        for mi in range(nMods) {
+            mp = g.order[mi]
+            relMp = ""
+            if rootSlashLen > 0 && mp.startsWith(rootSlash) {
+                relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr()
+            } else {
+                relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+            }
+            src = g.orderSources[mi]
+            bundleAppendInt(smp, len(relMp))
+            smp.appendByte(byte(58))
+            bundleAppendInt(smp, len(src))
+            smp.appendByte(byte(10))
+            smp.append(relMp)
+            smp.append(src)
+        }
+        smPrefixFlows.push(up bundleBuildSmPrefixWorker(outBase, smp.str()))
+    }
+
+    topNames = List<str>()
+    modLinesList = List<List<str>>()
+    useScopeHoist = opts.minify && bundleCheckScopeHoistCollectLines(modJsList, topNames, modLinesList)
+
     if useScopeHoist {
         # Build shadow-safe top-level IIFE identifier rename table (skips eval/with, reserved words, and all local/global names)
         renameMap = Map<str, str>()
+        firstByteHas = List<int>()
+        for _ in range(128) { firstByteHas.push(0) }
+        minKeyLen = 1000000
+        maxKeyLen = 0
         canMangle = len(topNames) > 0
         if canMangle {
             topSet = Map<str, int>()
             for ti in range(len(topNames)) { topSet[topNames[ti]] = 1 }
+            used1 = List<int>()
+            for _ in range(128) { used1.push(0) }
             usedIdents = Map<str, int>()
+            maxCandLen = 2
+            if len(topNames) > 2500 { maxCandLen = 3 }
             for mi in range(nMods) {
                 mj = modJsList[mi]
                 if mj.contains("eval(") || mj.contains("with(") || mj.contains("with (") {
                     canMangle = false
                     break
                 }
-                bundleCollectUsedIdents(mj, topSet, usedIdents)
+                bundleCollectUsedIdentsFast(mj, topSet, used1, usedIdents, maxCandLen)
             }
             if canMangle {
                 mIdx = 0
                 for ti in range(len(topNames)) {
                     orig = topNames[ti]
-                    if len(orig) <= 1 { continue }
+                    olen = len(orig)
+                    if olen <= 1 { continue }
                     cand = bundleBase54Name(mIdx)
                     mIdx += 1
-                    while bundleIsJsReserved(cand) || usedIdents.has(cand) {
+                    while bundleIsJsReserved(cand) || (len(cand) == 1 && used1[cand.byteAt(0)] == 1 && !topSet.has(cand)) || (len(cand) > 1 && usedIdents.has(cand)) {
                         cand = bundleBase54Name(mIdx)
                         mIdx += 1
                     }
-                    if len(cand) < len(orig) {
+                    if len(cand) < olen {
                         renameMap[orig] = cand
+                        fb = orig.byteAt(0)
+                        if fb < 128 { firstByteHas[fb] = 1 }
+                        if olen < minKeyLen { minKeyLen = olen }
+                        if olen > maxKeyLen { maxKeyLen = olen }
                     }
                 }
             }
@@ -984,17 +1145,21 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         inArrowLet = false
         for mi in range(nMods) {
             mp = g.order[mi]
-            src = g.sources[mp]
+            src = g.orderSources[mi]
             srcIdx = -1
             maxSrcLine = 0
             if opts.sourceMap {
-                relMp = ""
-                if rootSlashLen > 0 && mp.startsWith(rootSlash) {
-                    relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr()
+                if len(smPrefixFlows) > 0 {
+                    srcIdx = mi
                 } else {
-                    relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+                    relMp = ""
+                    if rootSlashLen > 0 && mp.startsWith(rootSlash) {
+                        relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr()
+                    } else {
+                        relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+                    }
+                    srcIdx = sm.addSource(relMp, src)
                 }
-                srcIdx = sm.addSource(relMp, src)
                 maxSrcLine = smCountLines(src) - 1
             }
             segCur = SmLineCursor()
@@ -1002,7 +1167,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
             mj = modJsList[mi]
             needLex = mj.contains("`") || mj.contains("/*")
             canJoin = !needLex && !mj.contains("//")
-            lines = mj.split("\n")
+            lines = modLinesList[mi]
             # Count non-import code lines so arrow-chaining only fires on single-declaration modules (no intra-module forward refs)
             codeLineCount = 0
             for li in range(len(lines)) {
@@ -1055,7 +1220,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                             smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
                         }
                         if hasRenames {
-                            curCol += bundleMangleScopeHoistInto(sb, arrowForm, renameMap)
+                            curCol += bundleMangleScopeHoistFast(sb, arrowForm, renameMap, firstByteHas, minKeyLen, maxKeyLen)
                         } else {
                             sb.append(arrowForm)
                             curCol += len(arrowForm)
@@ -1070,7 +1235,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                             smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
                         }
                         if hasRenames {
-                            curCol += bundleMangleScopeHoistInto(sb, minLn, renameMap)
+                            curCol += bundleMangleScopeHoistFast(sb, minLn, renameMap, firstByteHas, minKeyLen, maxKeyLen)
                         } else {
                             sb.append(minLn)
                             curCol += len(minLn)
@@ -1091,7 +1256,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
                         smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
                     }
                     if hasRenames {
-                        _ = bundleMangleScopeHoistInto(sb, minLn, renameMap)
+                        _ = bundleMangleScopeHoistFast(sb, minLn, renameMap, firstByteHas, minKeyLen, maxKeyLen)
                     } else {
                         sb.append(minLn)
                     }
@@ -1128,12 +1293,16 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
 
         for mi in range(nMods) {
             mp = g.order[mi]
-            src = g.sources[mp]
+            src = g.orderSources[mi]
             relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
             srcIdx = -1
             maxSrcLine = 0
             if opts.sourceMap {
-                srcIdx = sm.addSource(relMp, src)
+                if len(smPrefixFlows) > 0 {
+                    srcIdx = mi
+                } else {
+                    srcIdx = sm.addSource(relMp, src)
+                }
                 maxSrcLine = smCountLines(src) - 1
             }
             segCur = SmLineCursor()
@@ -1292,18 +1461,39 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
 
     jsOut = sb.str()
     if opts.sourceMap {
-        mapPath = outJs + ".map"
         jsOut = jsOut + "//# sourceMappingURL=" + outBase + ".map\n"
-        file.writeAll(mapPath, sm.toJson())
-        res.outMapPath = mapPath
     }
     file.writeAll(outJs, jsOut)
+    smPrefixOut = ""
+    for sf in range(len(smPrefixFlows)) {
+        smPrefixOut = down smPrefixFlows[sf]
+    }
+    if opts.sourceMap {
+        mapPath = outJs + ".map"
+        if smPrefixOut != "" {
+            mapSb = StrBuf()
+            mapSb.append(smPrefixOut)
+            sm.appendMappings(mapSb)
+            mapSb.append("\"\n}\n")
+            file.writeAll(mapPath, mapSb.str())
+        } else {
+            file.writeAll(mapPath, sm.toJson())
+        }
+        res.outMapPath = mapPath
+    }
     if opts.compress && os.platform() != "windows" {
         process.exec("gzip -kf -9 '" + outJs + "' 2>/dev/null || true")
     }
 
-    # Process CSS imports via web_assets plugin!
-    if len(g.cssFiles) > 0 {
+    # Process CSS imports via web_assets plugin (settling concurrent worker if launched)
+    cssOutPath = ""
+    for cf in range(len(cssFlows)) {
+        cssOutPath = down cssFlows[cf]
+    }
+    if cssOutPath != "" {
+        res.outCssPath = cssOutPath
+        res.assetCount = len(g.cssFiles)
+    } else if len(g.cssFiles) > 0 {
         cssSb = StrBuf()
         for ci in range(len(g.cssFiles)) {
             cssSb.append(assetProcessCss(g.cssFiles[ci], outDir, opts.inlineLimit, opts.minify, opts.compress))
