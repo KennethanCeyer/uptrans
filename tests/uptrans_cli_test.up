@@ -2,6 +2,7 @@ import file
 import os
 import process
 import uptransRunCli, uptransUsage from cli
+import usLspHandleMessage from uptrans_lsp
 
 test "uptrans CLI dispatches version, help, check, emit-js, and web bundle" {
     assertTrue(uptransUsage().contains("uptrans web bundle"))
@@ -59,4 +60,59 @@ print(double(21))
 
     awbMiss = List<str>(); awbMiss.push("uptrans"); awbMiss.push("web"); awbMiss.push("bundle")
     assertEq(uptransRunCli(awbMiss), 1)
+}
+
+test "uptrans pipelines exhibit zero object and string leaks under up 0.3.0" {
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    tmpDir = td + "/uptrans_leak_gate"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + tmpDir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + tmpDir + "'")
+    }
+    file.mkdirAll(tmpDir + "/src")
+    sampleSrc = """
+export func add(a: int, b: int) -> int {
+    return a + b
+}
+"""
+    file.writeAll(tmpDir + "/src/calc.up", sampleSrc)
+
+    baseLive = memLive()
+    baseStr = memStrLive()
+    for iter in range(3) {
+        aCheck = ["uptrans", "check", tmpDir + "/src/calc.up"]
+        assertEq(uptransRunCli(aCheck), 0)
+
+        aJs = ["uptrans", "emit-js", tmpDir + "/src/calc.up", "-o", tmpDir + "/out/calc.js", "--sourcemap"]
+        assertEq(uptransRunCli(aJs), 0)
+
+        aJava = ["uptrans", "emit-java", tmpDir + "/src/calc.up", "--package", "dev.uplang.leak", "-o", tmpDir + "/out/Calc.java"]
+        assertEq(uptransRunCli(aJava), 0)
+
+        aSwift = ["uptrans", "emit-swift", tmpDir + "/src/calc.up", "--module", "Calc", "-o", tmpDir + "/out/Calc.swift"]
+        assertEq(uptransRunCli(aSwift), 0)
+
+        aAndroid = ["uptrans", "android", "bridge", tmpDir + "/src/calc.up", "--package", "dev.uplang.leak", "--lib", "calc", "--gradle", "-o", tmpDir + "/out/android"]
+        assertEq(uptransRunCli(aAndroid), 0)
+
+        aIos = ["uptrans", "ios", "bridge", tmpDir + "/src/calc.up", "--module", "Calc", "--spm", "-o", tmpDir + "/out/ios"]
+        assertEq(uptransRunCli(aIos), 0)
+
+        aWeb = ["uptrans", "web", "bundle", tmpDir + "/src/calc.up", "-o", tmpDir + "/out/web/bundle.js", "--minify"]
+        assertEq(uptransRunCli(aWeb), 0)
+
+        docs = Map<str, str>()
+        uri = "file://" + tmpDir + "/src/calc.up"
+        initResp = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", docs)
+        assertTrue(initResp.contains("uptrans-lsp"))
+        didOpen = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"" + uri + "\",\"text\":\"func f(x: int) -> int { return x }\"}}}"
+        assertTrue(usLspHandleMessage(didOpen, docs).contains("publishDiagnostics"))
+        didChange = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"" + uri + "\"},\"contentChanges\":[{\"text\":\"func f(x: int) -> int { return x + 1 }\"}]}}"
+        assertTrue(usLspHandleMessage(didChange, docs).contains("publishDiagnostics"))
+        assertTrue(usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"" + uri + "\"}}}", docs).contains("\"diagnostics\":[]"))
+    }
+    assertEq(memLive(), baseLive)
+    assertEq(memStrLive(), baseStr)
 }

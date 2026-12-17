@@ -8,10 +8,11 @@
 
 import io
 import file
+import json
 import NodeKind from ast
 import Diag, diagFormatLspItem from diag
 import loaderDirOf from loader
-import lspJsonEscape, lspSend, lspUriToPath, lspFindStr, lspFindInt, lspFindId, lspReadExact, lspWordAt from lsp
+import lspJsonEscape, lspSend, lspUriToPath, lspExtractId, lspReadFrame, lspWordAt from lsp
 import BuiltinDocLocation, builtinResolveHoverAndDef, builtinQualifierAt from builtin_docs
 import UsNode from upx_ast
 import UsParser from upx_parser
@@ -238,25 +239,45 @@ func usLspFormatDiags(uri: str, docText: str) -> str {
 }
 
 func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry, loadedPkgs: Map<str, int>) -> str {
-    method = lspFindStr(body, "method")
-    idS = lspFindId(body)
+    req = json.parse(body)
+    if req.kind() != "object" { return "" }
+    method = ""
+    if req.has("method") { method = req.get("method").asStr() }
+    idS = lspExtractId(req, body)
+    hasParams = req.has("params") && req.get("params").kind() == "object"
     if method == "initialize" {
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.2.0\"}}}"
     }
     if method == "shutdown" {
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
     }
-    if method == "textDocument/didOpen" || method == "textDocument/didChange" {
-        uri = lspFindStr(body, "uri")
-        text = lspFindStr(body, "text")
+    if (method == "textDocument/didOpen" || method == "textDocument/didChange") && hasParams {
+        pr = req.get("params")
+        uri = ""
+        text = ""
+        if pr.has("textDocument") && pr.get("textDocument").kind() == "object" {
+            td = pr.get("textDocument")
+            if td.has("uri") { uri = td.get("uri").asStr() }
+            if td.has("text") { text = td.get("text").asStr() }
+        }
+        if method == "textDocument/didChange" && pr.has("contentChanges") && pr.get("contentChanges").kind() == "array" {
+            cc = pr.get("contentChanges")
+            if cc.len() > 0 && cc.at(cc.len() - 1).has("text") {
+                text = cc.at(cc.len() - 1).get("text").asStr()
+            }
+        }
         if uri != "" {
             docs[uri] = text
             return usLspFormatDiagsWithReg(uri, text, reg, loadedPkgs)
         }
         return ""
     }
-    if method == "textDocument/didClose" {
-        uri = lspFindStr(body, "uri")
+    if method == "textDocument/didClose" && hasParams {
+        pr = req.get("params")
+        uri = ""
+        if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
+            uri = pr.get("textDocument").get("uri").asStr()
+        }
         if uri != "" {
             docs.delete(uri)
             return "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + lspJsonEscape(uri) + "\",\"diagnostics\":[]}}"
@@ -264,9 +285,20 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         return ""
     }
     if method == "textDocument/hover" {
-        uri = lspFindStr(body, "uri")
-        ln = lspFindInt(body, "line")
-        ch = lspFindInt(body, "character")
+        uri = ""
+        ln = 0
+        ch = 0
+        if hasParams {
+            pr = req.get("params")
+            if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
+                uri = pr.get("textDocument").get("uri").asStr()
+            }
+            if pr.has("position") && pr.get("position").kind() == "object" {
+                pos = pr.get("position")
+                if pos.has("line") { ln = pos.get("line").asInt() }
+                if pos.has("character") { ch = pos.get("character").asInt() }
+            }
+        }
         if docs.has(uri) {
             r = usLspResolveSymbolWithReg(uri, docs[uri], ln, ch, reg, loadedPkgs)
             if r.found {
@@ -276,9 +308,20 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
     }
     if method == "textDocument/definition" {
-        uri = lspFindStr(body, "uri")
-        ln = lspFindInt(body, "line")
-        ch = lspFindInt(body, "character")
+        uri = ""
+        ln = 0
+        ch = 0
+        if hasParams {
+            pr = req.get("params")
+            if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
+                uri = pr.get("textDocument").get("uri").asStr()
+            }
+            if pr.has("position") && pr.get("position").kind() == "object" {
+                pos = pr.get("position")
+                if pos.has("line") { ln = pos.get("line").asInt() }
+                if pos.has("character") { ch = pos.get("character").asInt() }
+            }
+        }
         if docs.has(uri) {
             r = usLspResolveSymbolWithReg(uri, docs[uri], ln, ch, reg, loadedPkgs)
             if r.found && r.defUri != "" {
@@ -326,22 +369,10 @@ func usLspRun() -> int {
     reg = TypeRegistry()
     loadedPkgs = Map<str, int>()
     while true {
-        clen = -1
-        while true {
-            hdr = io.read_line()
-            if hdr == "" {
-                if clen >= 0 { break }
-                return 0
-            }
-            t = hdr.trim()
-            if t == "" { break }
-            if t.startsWith("Content-Length:") {
-                clen = t.readN(15, len(t) - 15).toStr().trim().toInt()
-            }
-        }
-        if clen <= 0 { break }
-        body = lspReadExact(clen)
-        if lspFindStr(body, "method") == "exit" { return 0 }
+        body = lspReadFrame()
+        if body == "" { break }
+        req = json.parse(body)
+        if req.kind() == "object" && req.has("method") && req.get("method").asStr() == "exit" { return 0 }
         resp = usLspHandleMessageWithReg(body, docs, reg, loadedPkgs)
         if resp != "" { lspSend(resp) }
     }

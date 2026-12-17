@@ -37,26 +37,27 @@ uptrans/
 
 ## Development Setup
 
-1. Ensure `up` (`v0.1.0+`) is installed on `PATH` and you are inside the `up` workspace containing `src/`, `upx/`, and `uptrans/`.
-2. Build `uptrans` locally:
+1. Ensure standalone `up` (`v0.3.0`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/`, `upx/`, and `uptrans/`.
+2. Build `uptrans` locally (`-O3`):
 
 ```bash
 cd uptrans
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
-  up build -O2 -o ~/.local/bin/uptrans src/main.up
+  up build -O3 -o ~/.local/bin/uptrans src/main.up
 ```
 
-3. Run all tests and coverage:
+3. Run all tests and coverage (`>=95%` gate + automatic 0-byte leak checks):
 
 ```bash
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
-  up test --coverage --cov-profile /tmp/uptrans.cov tests/
+  up test --coverage --min-coverage 95 --no-cache tests/
 ```
 
-4. Lint modified `.up` files:
+4. Lint `.up` sources and tests:
 
 ```bash
-up lint src/java_emit.up src/android_bridge.up src/swift_emit.up src/ios_bridge.up
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+  up lint src/ plugins/ tests/
 ```
 
 ## How to Add a New Target Emitter or Ecosystem Adapter

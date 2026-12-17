@@ -40,15 +40,15 @@ With `wget` or a pinned release:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | UPTRANS_VERSION=v0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | UPTRANS_VERSION=v0.2.0 sh
 ```
 
-Build manually from source with [`up`](https://uplang.dev):
+Build manually from source with standalone [`up` v0.3.0](https://uplang.dev):
 
 ```bash
-git clone https://github.com/KennethanCeyer/up.git
-git clone https://github.com/KennethanCeyer/upx.git
-git clone https://github.com/KennethanCeyer/uptrans.git
+git clone --depth 1 --branch v0.3.0 https://github.com/KennethanCeyer/up.git
+git clone --depth 1 https://github.com/KennethanCeyer/upx.git
+git clone --depth 1 https://github.com/KennethanCeyer/uptrans.git
 cd uptrans
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../up/src \
   up build -O3 -o ~/.local/bin/uptrans src/main.up

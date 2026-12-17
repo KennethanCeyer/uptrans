@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  UP_VERSION: "0.3.0"
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            os: ubuntu-latest
+            asset: uptrans-linux-x86_64
+          - label: macOS arm64
+            os: macos-15
+            asset: uptrans-darwin-aarch64
+          - label: Windows x86_64
+            os: windows-latest
+            asset: uptrans-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout up compiler frontend (v0.3.0)
+        uses: actions/checkout@v4
+        with:
+          repository: KennethanCeyer/up
+          ref: v0.3.0
+          path: up
+
+      - name: Checkout upx frontend into up/upx
+        uses: actions/checkout@v4
+        with:
+          repository: KennethanCeyer/upx
+          path: up/upx
+
+      - name: Checkout uptrans into up/uptrans
+        uses: actions/checkout@v4
+        with:
+          path: up/uptrans
+
+      - name: Install standalone up v0.3.0 (Unix)
+        if: runner.os != 'Windows'
+        working-directory: up
+        shell: bash
+        run: |
+          set -euo pipefail
+          UP_VERSION="${UP_VERSION}" sh ./install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/up" version --verbose
+
+      - name: Install standalone up v0.3.0 (Windows)
+        if: runner.os == 'Windows'
+        working-directory: up
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:UP_VERSION = "${{ env.UP_VERSION }}"
+          pwsh -NoProfile -File .\install.ps1
+          $UpBinDir = Join-Path $env:LOCALAPPDATA "up\bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $UpBinDir
+          & (Join-Path $UpBinDir "up.exe") version --verbose
+
+      - name: Build native uptrans (-O3) (Unix)
+        if: runner.os != 'Windows'
+        working-directory: up/uptrans
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+            up build -O3 --no-cache -o "dist/${{ matrix.asset }}" src/main.up
+          chmod +x "dist/${{ matrix.asset }}"
+          "./dist/${{ matrix.asset }}" version
+
+      - name: Build native uptrans (-O3) (Windows)
+        if: runner.os == 'Windows'
+        working-directory: up/uptrans
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
+          & up.exe build -O3 --no-cache -o "dist\${{ matrix.asset }}" src/main.up
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build ${{ matrix.asset }} (exit $LASTEXITCODE)" }
+          & ".\dist\${{ matrix.asset }}" version
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: up/uptrans/dist/${{ matrix.asset }}
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_INPUT:-${GITHUB_REF_NAME}}"
+          cd release-artifacts
+          chmod +x uptrans-linux-x86_64 uptrans-darwin-aarch64
+          sha256sum uptrans-linux-x86_64 uptrans-darwin-aarch64 uptrans-windows-x86_64.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              uptrans-linux-x86_64 \
+              uptrans-darwin-aarch64 \
+              uptrans-windows-x86_64.exe \
+              SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              uptrans-linux-x86_64 \
+              uptrans-darwin-aarch64 \
+              uptrans-windows-x86_64.exe \
+              SHA256SUMS.txt \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "uptrans ${TAG}" \
+              --generate-notes
+          fi

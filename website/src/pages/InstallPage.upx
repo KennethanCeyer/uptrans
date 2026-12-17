@@ -2,8 +2,8 @@ import { CodeBlock } from '../components/CodeBlock.upx'
 
 const ONE_LINE_INSTALL = `curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh
 
-# Or download the Linux x86_64 binary directly
-curl -fsSL https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64 -o ~/.local/bin/uptrans
+# Or download the latest Linux x86_64 binary directly
+curl -fsSL https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64 -o ~/.local/bin/uptrans
 chmod +x ~/.local/bin/uptrans`
 
 const CLI_USAGE = `# Check version
@@ -44,9 +44,9 @@ execFileSync(bundlerBin, ["emit-js", "src", "-o", ".ssr", "--no-check"]);
 
 // 3. Import .ssr/ssr.js and render each route with react-dom/server`
 
-const BUILD_SOURCE_CMD = `git clone https://github.com/KennethanCeyer/up.git
-git clone https://github.com/KennethanCeyer/upx.git
-git clone https://github.com/KennethanCeyer/uptrans.git
+const BUILD_SOURCE_CMD = `git clone --depth 1 --branch v0.3.0 https://github.com/KennethanCeyer/up.git
+git clone --depth 1 https://github.com/KennethanCeyer/upx.git
+git clone --depth 1 https://github.com/KennethanCeyer/uptrans.git
 cd uptrans
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../up/src \\
   up build -O3 -o ~/.local/bin/uptrans src/main.up`

@@ -55,7 +55,7 @@ resolve_tag() {
     if [ -n "$tag" ]; then
         printf '%s' "$tag"
     else
-        printf 'v0.1.0'
+        printf 'v0.2.0'
     fi
 }
 
@@ -93,7 +93,7 @@ if [ "$installed" -eq 0 ]; then
         exit 1
     fi
     echo "No prebuilt binary for $(detect_asset); building uptrans from source..."
-    git clone --depth 1 "https://github.com/KennethanCeyer/up.git" "$TMP_DIR/up"
+    git clone --depth 1 --branch "${UP_REF:-v0.3.0}" "https://github.com/KennethanCeyer/up.git" "$TMP_DIR/up"
     git clone --depth 1 "https://github.com/KennethanCeyer/upx.git" "$TMP_DIR/upx"
     git clone --depth 1 "https://github.com/$REPO.git" "$TMP_DIR/uptrans"
     (

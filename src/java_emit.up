@@ -275,7 +275,7 @@ class JavaEmitter {
                         for ci in range(len(spec)) {
                             if spec.byteAt(ci) == 46 { lastDot = ci }
                         }
-                        if lastDot >= 0 { sym = spec.slice(lastDot + 1, len(spec)) } else { sym = spec }
+                        if lastDot >= 0 { sym = spec.readN(lastDot + 1, len(spec) - (lastDot + 1)).toStr() } else { sym = spec }
                     }
                     if sym != "" { this.importedTypes[sym] = spec }
                 }
@@ -287,7 +287,7 @@ class JavaEmitter {
                     } else if st.s2.startsWith("*:") {
                         this.androidImports.push(spec + ".*")
                     } else if st.s2.startsWith("def:") {
-                        sym = st.s2.slice(4, len(st.s2))
+                        sym = st.s2.readN(4, len(st.s2) - 4).toStr()
                         if spec.endsWith("." + sym) {
                             this.androidImports.push(spec)
                         } else {

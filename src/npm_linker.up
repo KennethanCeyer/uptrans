@@ -632,18 +632,20 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
     sm = SourceMapBuilder("index.js")
     genLine = 0
 
-    sb.append("// Bundled natively by upx web bundle (zero esbuild)\n")
-    sb.append("var process = typeof process !== 'undefined' ? process : { env: { NODE_ENV: 'production' } };\n")
-    sb.append("var global = typeof globalThis !== 'undefined' ? globalThis : window;\n")
-    sb.append("var __upxMods = {};\nvar __upxCache = {};\n")
-    sb.append("function __upxDef(m) { return (m && m.__esModule) ? m.default : m; }\n")
-    sb.append("function __upxReq(id) {\n")
-    sb.append("  if (__upxCache[id]) return __upxCache[id].exports;\n")
-    sb.append("  var mod = { exports: {} };\n")
-    sb.append("  __upxCache[id] = mod;\n")
-    sb.append("  __upxMods[id](mod, mod.exports, function(s) { var d = __upxDeps[id][s]; if (d === undefined) throw new Error('upx: unresolved module ' + s); return __upxReq(d); });\n")
-    sb.append("  return mod.exports;\n")
-    sb.append("}\n")
+    sb.append("""// Bundled natively by upx web bundle (zero esbuild)
+var process = typeof process !== 'undefined' ? process : { env: { NODE_ENV: 'production' } };
+var global = typeof globalThis !== 'undefined' ? globalThis : window;
+var __upxMods = {};
+var __upxCache = {};
+function __upxDef(m) { return (m && m.__esModule) ? m.default : m; }
+function __upxReq(id) {
+  if (__upxCache[id]) return __upxCache[id].exports;
+  var mod = { exports: {} };
+  __upxCache[id] = mod;
+  __upxMods[id](mod, mod.exports, function(s) { var d = __upxDeps[id][s]; if (d === undefined) throw new Error('upx: unresolved module ' + s); return __upxReq(d); });
+  return mod.exports;
+}
+""")
     genLine += 13
 
     # Emit compact dependency lookup table `__upxDeps`

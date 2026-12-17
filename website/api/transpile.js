@@ -11,10 +11,11 @@ const MAX_CODE_BYTES = 16384;
 const MAX_BODY_BYTES = 32768;
 const EXEC_TIMEOUT_MS = 2500;
 const EXEC_MAX_BUFFER = 256 * 1024;
-const TMP_BINARY_PATH = "/tmp/uptrans-0.1.0-r2";
+const TMP_BINARY_PATH = "/tmp/uptrans-0.2.0";
 const UPTRANS_RELEASE_URLS = [
   process.env.UPTRANS_DOWNLOAD_URL,
   "https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64",
+  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.2.0/uptrans-linux-x86_64",
   "https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64",
 ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
 
