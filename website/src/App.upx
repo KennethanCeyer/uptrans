@@ -34,7 +34,7 @@ export func getRouteMeta(route) {
     if p === "/benchmarks" {
         return {
             title: "Benchmarks | uptrans",
-            description: "Measured cold web bundle speed comparing uptrans web bundle (17.10 ms) against Webpack 5 (864.50 ms) and Vite 6 (1,145.54 ms)."
+            description: "Isolated GCP n2-standard-8 200-module web bundle benchmarks: uptrans (14.29 ms, 5.9 MB RSS, 19,215 B) vs Bun, esbuild, Vite 8, Rollup 5, and Webpack 5."
         }
     }
     if p === "/gallery" {

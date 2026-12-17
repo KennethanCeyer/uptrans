@@ -26,7 +26,7 @@ export const UPTRANS_REF_MODULES = [
                 kind: "func",
                 name: "uptrans web bundle",
                 sig: "uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check]",
-                summary: "Bundles .up, .upx, CJS/ESM node_modules, CSS, and static assets into content-hashed browser bundles with merged Source Map v3 (17.10 ms cold 50-module build).",
+                summary: "Bundles .up, .upx, CJS/ESM node_modules, CSS, and static assets into content-hashed browser bundles with merged Source Map v3 (14.29 ms cold 200-module DAG build on GCP n2-standard-8).",
                 params: [
                     { name: "-o <out>", desc: "Output directory (writes assets/index-<HASH>.js, .js.map, .css, and index.html)." },
                     { name: "--minify", desc: "Minifies emitted JS, CSS, and inline SVGs while preserving template literals." },

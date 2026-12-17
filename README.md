@@ -103,7 +103,7 @@ Browse live Android 14, iOS 18 Simulator, React 19, and Next.js demos at **[uptr
 
 ## Web Bundler Benchmarks
 
-Measured on an isolated ephemeral **GCP `n2-standard-8` (Intel Ice Lake Xeon @ 2.60 GHz, 8 vCPU, 31.3 GiB RAM, Ubuntu 24.04.5 LTS, OS page caches dropped; [run 49937279161](https://github.com/KennethanCeyer/up/actions/runs/49937279161))** across a realistic 200-module multi-edge DAG with runtime seed (no static constant-folding cheat), CSS + inline SVG assets, Source Map v3, and minification (median of 7 cold runs after 2 warmups, identical Node.js verified output `144151`):
+Measured on an isolated ephemeral **GCP `n2-standard-8` (Intel Ice Lake Xeon @ 2.60 GHz, 8 vCPU, 31.3 GiB RAM, Ubuntu 24.04.5 LTS, OS page caches dropped; [run 50139539527](https://github.com/KennethanCeyer/up/actions/runs/50139539527))** across a realistic 200-module multi-edge DAG with runtime seed (no static constant-folding cheat), CSS + inline SVG assets, Source Map v3, and minification (median of 7 cold runs after 2 warmups, identical Node.js verified output `144151`):
 
 <p align="center">
   <img src="./docs/assets/bench_bundler_dark.svg#gh-dark-mode-only" width="820" alt="uptrans web bundler vs Bun, esbuild, Vite, Rollup, and Webpack on GCP n2-standard-8" />
@@ -112,12 +112,12 @@ Measured on an isolated ephemeral **GCP `n2-standard-8` (Intel Ice Lake Xeon @ 2
 
 | Bundler | Cold Time (ms) | Peak RSS (MB) | Bundle Size (B) | Scope |
 | --- | ---: | ---: | ---: | --- |
-| Bun build (`1.4.5`) | 18.78 | 21.4 | 22,581 | Parallel Zig JS + CSS bundler |
-| esbuild (`0.28.2`) | 34.71 | 20.3 | 20,965 | Parallel Go JS + CSS bundler |
-| **`uptrans web bundle`** | **225.01** | **10.5** | 71,572 | Single-pass `.up` type-check + ES2022 transpile + CSS/SVG bundle |
-| Vite 8 (`8.4.4`) | 268.83 | 161.1 | 31,330 | Rolldown + esbuild library build with CSS extraction |
-| Rollup 4 (`4.71.1`) | 669.99 | 124.3 | 39,323 | Node.js ESM bundler + sourcemap |
-| Webpack 5 | 1,171.42 | 199.8 | 19,604 | Node.js production mode + source-map |
+| **`uptrans web bundle`** | **14.29** | **5.9** | **19,215** | Parallel `.up` type-check + ES2022 transpile + scope-hoist minify + CSS/SVG + Source Map v3 |
+| Bun build (`1.4.5`) | 14.53 | 21.6 | 22,581 | Parallel Zig JS + CSS bundler |
+| esbuild (`0.28.2`) | 28.74 | 20.5 | 20,965 | Parallel Go JS + CSS bundler |
+| Vite 8 (`8.4.4`) | 223.15 | 161.9 | 31,330 | Rolldown + esbuild library build with CSS extraction |
+| Rollup 5 (`5.0.2`) | 582.79 | 128.7 | 39,323 | Node.js ESM bundler + sourcemap |
+| Webpack 5 | 931.59 | 198.7 | 19,604 | Node.js production mode + source-map |
 
 ## Documentation
 

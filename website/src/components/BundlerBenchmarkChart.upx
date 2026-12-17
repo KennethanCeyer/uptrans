@@ -10,16 +10,22 @@ func formatMs(val) {
     return val.toFixed(2)
 }
 
+func formatBytes(val) {
+    return String(val).replace(new RegExp("\\B(?=(\\d{3})+(?!\\d))", "g"), ",") + " B"
+}
+
 export func BundlerBenchmarkChart({ compact }) {
     const [mode, setMode] = useState("time")
     const [showCaveats, setShowCaveats] = useState(false)
 
     const isTime = mode === "time"
+    const isRss = mode === "rss"
+    const isSize = mode === "size"
     const rows = BUNDLER_BENCH.rows
 
     let maxVal = 1
     for (let i = 0; i < rows.length; i = i + 1) {
-        const v = isTime ? rows[i].timeMs : rows[i].rssMb
+        const v = isTime ? rows[i].timeMs : (isRss ? rows[i].rssMb : rows[i].bundleBytes)
         if v > maxVal { maxVal = v }
     }
 
@@ -35,14 +41,21 @@ export func BundlerBenchmarkChart({ compact }) {
                 </button>
                 <button
                     type="button"
-                    className={!isTime ? "tab-btn is-active" : "tab-btn"}
+                    className={isRss ? "tab-btn is-active" : "tab-btn"}
                     onClick={() => setMode("rss")}
                 >
                     Peak RSS (MB)
                 </button>
+                <button
+                    type="button"
+                    className={isSize ? "tab-btn is-active" : "tab-btn"}
+                    onClick={() => setMode("size")}
+                >
+                    Bundle Size (B)
+                </button>
             </div>
             <span className="chart-unit tnum">
-                {isTime ? "Lower is better (ms) on GCP n2-standard-8" : "Lower is better (MB) on GCP n2-standard-8"}
+                {isTime ? "Lower is better (ms) on GCP n2-standard-8" : (isRss ? "Lower is better (MB) on GCP n2-standard-8" : "Lower is better (bytes) on GCP n2-standard-8")}
             </span>
         </div>
 
@@ -66,11 +79,11 @@ export func BundlerBenchmarkChart({ compact }) {
 
             <div className="chart-rows">
                 {rows.map((row) => {
-                    const val = isTime ? row.timeMs : row.rssMb
+                    const val = isTime ? row.timeMs : (isRss ? row.rssMb : row.bundleBytes)
                     const pct = Math.max(2, Math.round((val / maxVal) * 1000) / 10)
                     const labelText = isTime
                         ? formatMs(row.timeMs) + " ms"
-                        : row.rssMb.toFixed(1) + " MB"
+                        : (isRss ? row.rssMb.toFixed(1) + " MB" : formatBytes(row.bundleBytes))
 
                     return <div key={row.name} className={row.highlight ? "chart-row is-highlight" : "chart-row"}>
                         <span className="chart-lang">{row.name}</span>

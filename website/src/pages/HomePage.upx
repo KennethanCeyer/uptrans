@@ -68,11 +68,11 @@ const ADVANTAGES = [
         id: "zero-dep-bundler",
         icon: "ri-archive-stack-line",
         title: "Zero-dependency native web bundler",
-        meta: "17.10 ms cold build",
+        meta: "14.29 ms cold build",
         body: "uptrans compiles and bundles .up, .upx React 19 components, node_modules, CSS, fonts, and inline SVG assets in a single native binary with no esbuild, Webpack, Rollup, or Babel.",
         bullets: [
-            "50.6x faster than Webpack 5 (864.5 ms) and 67.0x faster than Vite 6 (1,145.5 ms)",
-            "All 11 up ecosystem sites are compiled and bundled by uptrans itself"
+            "2.01x faster than esbuild (28.74 ms), 15.6x faster than Vite 8 (223.15 ms), and 65.2x faster than Webpack 5 (931.59 ms) on 200-module DAG",
+            "5.9 MB peak RSS (3.5x lower than esbuild/Bun) and smallest bundle size (19,215 B)"
         ]
     },
     {
@@ -286,7 +286,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
 
         <section className="container">
             <div className="impact-head">
-                <span className="impact-caption">Measured cold 50 module web bundle impact</span>
+                <span className="impact-caption">Measured cold 200-module web bundle impact (GCP n2-standard-8)</span>
                 <button type="button" className="code-action-btn" onClick={replayMetrics} aria-label="Replay metric bars">
                     <i className="ri-restart-line" aria-hidden="true" />
                     <span>Replay</span>
@@ -295,50 +295,50 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
             <div className="impact-grid">
                 <div className="impact-card">
                     <div className="impact-top">
-                        <span className="impact-num tnum">50.6x</span>
+                        <span className="impact-num tnum">65.2x</span>
                         <span className="impact-tag">faster than Webpack 5</span>
                     </div>
-                    <p className="impact-sub">50 modules + CSS + SVG + Source Map v3</p>
-                    <div className="mini-bars">
-                        <div className="mini-bar-row">
-                            <span className="mini-bar-lbl is-up">up</span>
-                            <div className="mini-bar-track"><div className="mini-bar-fill is-up" style={{ width: animReady ? "4%" : "0%" }} /></div>
-                            <span className="mini-bar-val tnum">17.1 ms</span>
-                        </div>
-                        <div className="mini-bar-row">
-                            <span className="mini-bar-lbl">WP5</span>
-                            <div className="mini-bar-track"><div className="mini-bar-fill" style={{ width: animReady ? "100%" : "0%" }} /></div>
-                            <span className="mini-bar-val tnum">864 ms</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="impact-card">
-                    <div className="impact-top">
-                        <span className="impact-num tnum">67.0x</span>
-                        <span className="impact-tag">faster than Vite 6</span>
-                    </div>
-                    <p className="impact-sub">Cold production bundle without JS runtime boot</p>
+                    <p className="impact-sub">200-module DAG + CSS + SVG + Source Map v3</p>
                     <div className="mini-bars">
                         <div className="mini-bar-row">
                             <span className="mini-bar-lbl is-up">up</span>
                             <div className="mini-bar-track"><div className="mini-bar-fill is-up" style={{ width: animReady ? "3%" : "0%" }} /></div>
-                            <span className="mini-bar-val tnum">17.1 ms</span>
+                            <span className="mini-bar-val tnum">14.3 ms</span>
                         </div>
                         <div className="mini-bar-row">
-                            <span className="mini-bar-lbl">Vite</span>
+                            <span className="mini-bar-lbl">WP5</span>
                             <div className="mini-bar-track"><div className="mini-bar-fill" style={{ width: animReady ? "100%" : "0%" }} /></div>
-                            <span className="mini-bar-val tnum">1,146 ms</span>
+                            <span className="mini-bar-val tnum">932 ms</span>
                         </div>
                     </div>
                 </div>
 
                 <div className="impact-card">
                     <div className="impact-top">
-                        <span className="impact-num tnum">58.5</span>
+                        <span className="impact-num tnum">2.01x</span>
+                        <span className="impact-tag">faster than esbuild</span>
+                    </div>
+                    <p className="impact-sub">Parallel native LLVM binary with 5.9 MB peak RSS</p>
+                    <div className="mini-bars">
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl is-up">up</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill is-up" style={{ width: animReady ? "50%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">14.3 ms</span>
+                        </div>
+                        <div className="mini-bar-row">
+                            <span className="mini-bar-lbl">esb</span>
+                            <div className="mini-bar-track"><div className="mini-bar-fill" style={{ width: animReady ? "100%" : "0%" }} /></div>
+                            <span className="mini-bar-val tnum">28.7 ms</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="impact-card">
+                    <div className="impact-top">
+                        <span className="impact-num tnum">70.0</span>
                         <span className="impact-tag">builds / sec</span>
                     </div>
-                    <p className="impact-sub">Single native LLVM binary with zero Node boot</p>
+                    <p className="impact-sub">14.29 ms cold build, smallest bundle (19,215 B)</p>
                     <div className="pulse-lanes" aria-hidden="true">
                         <span className={animReady ? "pulse-lane is-active" : "pulse-lane"} style={{ animationDelay: "0ms" }} />
                         <span className={animReady ? "pulse-lane is-active" : "pulse-lane"} style={{ animationDelay: "220ms" }} />
@@ -348,10 +348,10 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
 
                 <div className="impact-card">
                     <div className="impact-top">
-                        <span className="impact-num tnum">0</span>
-                        <span className="impact-tag">JS build deps</span>
+                        <span className="impact-num tnum">5.9 MB</span>
+                        <span className="impact-tag">peak RSS</span>
                     </div>
-                    <p className="impact-sub">No esbuild, Webpack, Rollup, or Babel</p>
+                    <p className="impact-sub">3.5x lower than esbuild, 33.7x lower than Webpack 5</p>
                     <svg className="gc-spark" viewBox="0 0 180 34" aria-hidden="true">
                         <path className={animReady ? "gc-spark-up is-drawn" : "gc-spark-up"} d="M2 29 L178 29" fill="none" strokeWidth="2" />
                     </svg>
@@ -595,9 +595,9 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
 
         <section className="section">
             <div className="container">
-                <h2 className="section-title">17 ms cold bundles.</h2>
+                <h2 className="section-title">14.3 ms cold bundles.</h2>
                 <p className="section-lead">
-                    50 modules, CSS, inline SVG, and Source Map v3.
+                    200-module DAG, CSS, inline SVG, minification, and Source Map v3 on GCP n2-standard-8.
                 </p>
                 <BundlerBenchmarkChart compact={false} />
                 <div style={{ marginTop: "24px" }}>
