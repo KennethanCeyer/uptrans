@@ -1,19 +1,69 @@
 {
+  "environment": {
+  "machineType": "n2-standard-8",
+  "cpuPlatform": "Intel Ice Lake",
+  "zone": "us-central1-a",
+  "cpu": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+  "vcpus": 8,
+  "memoryGb": 31.3,
+  "kernel": "7.0.0-1021-gcp",
+  "os": "Ubuntu 24.04.5 LTS (x86_64)",
+  "upVersion": "up 0.2.0",
+  "upCommit": "7a0611e",
+  "runId": "49937279161",
+  "runUrl": "https://github.com/KennethanCeyer/up/actions/runs/49937279161",
+  "timestampUtc": "2026-12-17T00:12:16Z",
+  "methodology": "Isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) VM, OS page caches dropped before timing, auto-deleted upon completion."
+},
+  "workload": {
+    "modules": 200,
+    "graph": "200-module multi-edge DAG (m[i] imports m[i-1] and m[i/2]) + CSS + SVG + Source Map v3 + Minify",
+    "runs": 7,
+    "warmup": 2,
+    "verified_output": "144151"
+  },
   "bundler": {
     "uptrans web bundle": {
-      "time_ms": 17.1,
-      "bundle_bytes": 13135,
-      "output": "1285"
+      "version": "uptrans 0.1.0 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)",
+      "time_ms": 225.01,
+      "rss_mb": 10.5,
+      "bundle_bytes": 71572,
+      "output": "144151"
+    },
+    "esbuild": {
+      "version": "esbuild 0.28.2",
+      "time_ms": 34.71,
+      "rss_mb": 20.3,
+      "bundle_bytes": 20965,
+      "output": "144151"
+    },
+    "Bun build": {
+      "version": "Bun 1.4.5",
+      "time_ms": 18.78,
+      "rss_mb": 21.4,
+      "bundle_bytes": 22581,
+      "output": "144151"
+    },
+    "Rollup 4": {
+      "version": "rollup v4.71.1",
+      "time_ms": 669.99,
+      "rss_mb": 124.3,
+      "bundle_bytes": 39323,
+      "output": "144151"
+    },
+    "Vite": {
+      "version": "vite/8.4.4 linux-x64 node-v24.24.0",
+      "time_ms": 268.83,
+      "rss_mb": 161.1,
+      "bundle_bytes": 31330,
+      "output": "144151"
     },
     "Webpack 5": {
-      "time_ms": 864.5,
-      "bundle_bytes": 76,
-      "output": "1285"
-    },
-    "Vite 6": {
-      "time_ms": 1145.54,
-      "bundle_bytes": 1943,
-      "output": "1285"
+      "version": "webpack ────────────────────────────────────────────────────────────────────────",
+      "time_ms": 1171.42,
+      "rss_mb": 199.8,
+      "bundle_bytes": 19604,
+      "output": "144151"
     }
   }
 }

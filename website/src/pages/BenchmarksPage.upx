@@ -51,10 +51,10 @@ export func BenchmarksPage() {
         <div className="container">
             <h1 className="section-title">Web & Mobile Benchmarks</h1>
             <p className="section-lead">
-                Auditable measurements across the native web bundler (50 modules + CSS + Source Map v3), Android 14 emulator runtime (4 stacks), and iOS Mach-O cross-compile pipeline.
+                Auditable measurements on isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) across 6 modern web bundlers (200-module DAG + CSS + SVG + Source Map v3), Android 14 emulator runtime (4 stacks), and iOS Mach-O cross-compile pipeline.
             </p>
 
-            <h2 className="section-title" style={{ fontSize: "22px", marginTop: "32px" }}>Web Bundler (Cold 50 Modules)</h2>
+            <h2 className="section-title" style={{ fontSize: "22px", marginTop: "32px" }}>Web Bundler (Cold 200-Module DAG)</h2>
             <BundlerBenchmarkChart compact={false} />
 
             <div style={{ marginTop: "36px", overflowX: "auto" }}>
@@ -63,7 +63,7 @@ export func BenchmarksPage() {
                         <tr>
                             <th>Bundler</th>
                             <th>Cold Time</th>
-                            <th>Relative Speed</th>
+                            <th>Peak RSS</th>
                             <th>Throughput</th>
                             <th>Bundle Size</th>
                             <th>Verified Stdout</th>
@@ -71,15 +71,18 @@ export func BenchmarksPage() {
                     </thead>
                     <tbody>
                         {BUNDLER_BENCH.rows.map((row) => <tr key={row.name}>
-                            <td><code>{row.name}</code></td>
-                            <td>{formatMs(row.timeMs)} ms</td>
-                            <td>{row.highlight ? "1.0x (baseline)" : row.relativeSlower.toFixed(1) + "x slower"}</td>
+                            <td>{row.highlight ? <strong><code>{row.name}</code></strong> : <code>{row.name}</code>}</td>
+                            <td>{row.highlight ? <strong>{formatMs(row.timeMs)} ms</strong> : formatMs(row.timeMs) + " ms"}</td>
+                            <td>{row.highlight ? <strong>{row.rssMb.toFixed(1)} MB</strong> : row.rssMb.toFixed(1) + " MB"}</td>
                             <td>{row.buildsPerSec.toFixed(1)} builds/s</td>
                             <td>{formatBytes(row.bundleBytes)}</td>
                             <td><code>{row.stdout}</code></td>
                         </tr>)}
                     </tbody>
                 </table>
+                <p style={{ fontSize: "13px", color: "var(--text-tertiary)", marginTop: "10px" }}>
+                    Hardware: {BUNDLER_BENCH.environment}
+                </p>
             </div>
 
             <div id="android" style={{ marginTop: "56px" }}>
@@ -188,13 +191,13 @@ export func BenchmarksPage() {
                 <CodeBlock
                     title="shell"
                     lang="bash"
-                    code={`# Web bundler benchmark (uptrans vs Webpack 5 vs Vite 6)
-git clone https://github.com/KennethanCeyer/uptrans.git && cd uptrans
-up run benchmarks/run.up && up run benchmarks/render_charts.up
+                    code={`# Web bundler benchmark on isolated ephemeral GCP n2-standard-8
+gh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\
+  -f suite=repo -f target_repo=uptrans -f bench_profile=bundler
 
-# Android 14 four-stack benchmark (up vs C++17 NDK vs Kotlin vs Flutter 3)
-git clone https://github.com/KennethanCeyer/up.git && cd up
-python3 benchmarks/android/run_android_bench.py`}
+# Or run locally (uptrans vs Bun, esbuild, Vite, Rollup, Webpack)
+git clone https://github.com/KennethanCeyer/uptrans.git && cd uptrans
+up run benchmarks/run.up && up run benchmarks/render_charts.up`}
                 />
             </div>
         </div>

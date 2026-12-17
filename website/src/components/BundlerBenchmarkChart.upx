@@ -19,7 +19,7 @@ export func BundlerBenchmarkChart({ compact }) {
 
     let maxVal = 1
     for (let i = 0; i < rows.length; i = i + 1) {
-        const v = isTime ? rows[i].timeMs : rows[i].speedupVsVite
+        const v = isTime ? rows[i].timeMs : rows[i].rssMb
         if v > maxVal { maxVal = v }
     }
 
@@ -36,13 +36,13 @@ export func BundlerBenchmarkChart({ compact }) {
                 <button
                     type="button"
                     className={!isTime ? "tab-btn is-active" : "tab-btn"}
-                    onClick={() => setMode("speedup")}
+                    onClick={() => setMode("rss")}
                 >
-                    Throughput Speedup (x)
+                    Peak RSS (MB)
                 </button>
             </div>
             <span className="chart-unit tnum">
-                {isTime ? "Lower is better (ms)" : "Higher is better (relative to Vite 6 = 1.0x)"}
+                {isTime ? "Lower is better (ms) on GCP n2-standard-8" : "Lower is better (MB) on GCP n2-standard-8"}
             </span>
         </div>
 
@@ -50,7 +50,7 @@ export func BundlerBenchmarkChart({ compact }) {
             <div className="chart-meta">
                 <h3 className="chart-heading">{BUNDLER_BENCH.title}</h3>
                 <div className="chart-meta-right">
-                    <span className="chart-unit tnum">Median of 5 runs after 1 warmup</span>
+                    <span className="chart-unit tnum">Median of 7 runs after 2 warmups</span>
                     <a
                         href="https://github.com/KennethanCeyer/uptrans/tree/main/benchmarks"
                         className="chart-src-btn"
@@ -66,11 +66,11 @@ export func BundlerBenchmarkChart({ compact }) {
 
             <div className="chart-rows">
                 {rows.map((row) => {
-                    const val = isTime ? row.timeMs : row.speedupVsVite
+                    const val = isTime ? row.timeMs : row.rssMb
                     const pct = Math.max(2, Math.round((val / maxVal) * 1000) / 10)
                     const labelText = isTime
-                        ? formatMs(row.timeMs) + " ms" + (compact ? "" : (row.highlight ? " (1.0x)" : " (" + row.relativeSlower.toFixed(1) + "x)"))
-                        : row.speedupVsVite.toFixed(1) + "x" + (compact ? "" : " (" + row.buildsPerSec.toFixed(1) + "/s)")
+                        ? formatMs(row.timeMs) + " ms"
+                        : row.rssMb.toFixed(1) + " MB"
 
                     return <div key={row.name} className={row.highlight ? "chart-row is-highlight" : "chart-row"}>
                         <span className="chart-lang">{row.name}</span>
@@ -87,7 +87,7 @@ export func BundlerBenchmarkChart({ compact }) {
                 <div>
                     <button type="button" className="code-action-btn" onClick={() => setShowCaveats(!showCaveats)}>
                         <i className={showCaveats ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden="true" />
-                        <span>{showCaveats ? "Hide measurement caveats" : "Measurement caveats & output size notes"}</span>
+                        <span>{showCaveats ? "Hide measurement caveats" : "Measurement caveats & scope notes"}</span>
                     </button>
                 </div>
                 {showCaveats && <div>
