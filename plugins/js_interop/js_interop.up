@@ -39,6 +39,14 @@ func interopIsDriveAbs(p: str) -> bool {
 }
 
 func interopNormalizePath(baseDir: str, rel: str) -> str {
+    if rel.startsWith("./") && !rel.contains("..") && !rel.contains("\\") && !baseDir.contains("\\") && !rel.contains("//") {
+        rest = rel.readN(2, len(rel) - 2).toStr()
+        if !rest.contains("/./") && !rest.endsWith("/.") {
+            if baseDir == "" || baseDir == "." { return rest }
+            if baseDir.endsWith("/") { return baseDir + rest }
+            return baseDir + "/" + rest
+        }
+    }
     nb = baseDir.replace("\\", "/")
     nr = rel.replace("\\", "/")
     raw = nb + "/" + nr

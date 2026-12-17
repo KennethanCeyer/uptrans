@@ -1,10 +1,11 @@
 # upx core: Native UpScript Web Bundler (`upx web bundle`) & Project JS Compiler (`upx emit-js`).
-# 1. For pure `.us` / `.usx` / `.js` / `.css` projects: bundles 100% natively in `up` with
-#    topological module sorting, scope isolation, asset pipeline (fonts/images/CSS), and
-#    merged Source Map v3 (VLQ) mapping errors straight back to `.us` / `.usx` sources.
-# 2. For full npm/CJS+ESM web apps (e.g. React + CodeMirror): runs upx's native static
-#    type-checker + `.us`/`.usx` -> `.js` + `.js.map` compiler + HTML/public/asset pipeline,
-#    then links external `node_modules` chunks while chaining `.us`/`.usx` source maps end-to-end.
+# 1. For pure `.up` / `.upx` / `.us` / `.usx` / `.js` / `.css` projects: bundles 100% natively
+#    in `up` with fast lexical graph discovery, parallel `upflow` multi-core parse/typecheck/emit,
+#    fair scope-hoisting & JS minification, asset pipeline (fonts/images/CSS), and merged
+#    Source Map v3 (VLQ) mapping errors straight back to original sources.
+# 2. For full npm/CJS+ESM web apps (e.g. React + CodeMirror): runs uptrans's native static
+#    type-checker + `.up`/`.upx` -> `.js` + `.js.map` compiler + HTML/public/asset pipeline,
+#    then links external `node_modules` chunks while chaining source maps end-to-end.
 
 import file
 import os
@@ -17,8 +18,8 @@ import UsNode from upx_ast
 import UsParser, usParseSource from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
-import JsEmitResult, usEmitJs from js_emit
-import SourceMapBuilder, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
+import JsEmitResult, usEmitJs, usEmitJsWithOpts from js_emit
+import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import InteropTarget, interopResolveImport, interopLoadTypes, interopNormalizePath, interopStripJsExt, interopIsDriveAbs from js_interop
 import assetProcessCss, assetProcessFile, assetBaseName from asset_pipeline
@@ -94,7 +95,7 @@ func bundleFindProjectRoot(startDir: str) -> str {
     return startDir
 }
 
-# Emit a single `.us` / `.usx` file to `<outJs>` (+ optional `<outJs>.map`).
+# Emit a single `.up` / `.upx` (or `.us` / `.usx`) file to `<outJs>` (+ optional `<outJs>.map`).
 func bundleEmitSingleFile(srcPath: str, outJs: str, emitMap: bool, strictTypes: bool, reg: TypeRegistry) -> BundleResult {
     res = BundleResult()
     if !file.exists(srcPath) {
@@ -127,7 +128,7 @@ func bundleEmitSingleFile(srcPath: str, outJs: str, emitMap: bool, strictTypes: 
     outDir = loaderDirOf(normOutJs)
     if outDir != "" && outDir != "." { file.mkdirAll(outDir) }
     baseJs = assetBaseName(normOutJs)
-    em = usEmitJs(p, src, srcPath, baseJs)
+    em = usEmitJsWithOpts(p, src, srcPath, baseJs, emitMap, false)
     jsOut = em.js
     if emitMap {
         mapPath = outJs + ".map"
@@ -193,7 +194,123 @@ func bundleEmitDir(srcDir: str, outDir: str, emitMap: bool, strictTypes: bool) -
     return res
 }
 
-# Collect all local `.us`/`.usx`/`.js`/`.css` modules reachable from `entry` in topological order.
+func bundleIsIdentChar(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 36
+}
+
+# Fast spec-aware lexical import scanner to build topological module order without double-parsing.
+func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
+    specs = List<str>()
+    n = len(src)
+    i = 0
+    while i < n {
+        b = src.byteAt(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 { i += 1; continue }
+        # Skip `#` comments
+        if b == 35 {
+            while i < n && src.byteAt(i) != 10 { i += 1 }
+            continue
+        }
+        # Skip `//` comments (in JS/TS/US modes) and `/* ... */` block comments
+        if b == 47 && i + 1 < n {
+            nb = src.byteAt(i + 1)
+            if !isUpMode && nb == 47 {
+                while i < n && src.byteAt(i) != 10 { i += 1 }
+                continue
+            }
+            if nb == 42 {
+                i += 2
+                while i + 1 < n && !(src.byteAt(i) == 42 && src.byteAt(i + 1) == 47) { i += 1 }
+                i += 2
+                continue
+            }
+        }
+        # Skip strings / template literals
+        if b == 34 || b == 39 || b == 96 {
+            q = b
+            i += 1
+            while i < n {
+                cb = src.byteAt(i)
+                if cb == 92 { i += 2; continue }
+                if cb == q { i += 1; break }
+                i += 1
+            }
+            continue
+        }
+        # Match `import` keyword at word boundary
+        if b == 105 && i + 6 <= n && src.readN(i, 6).toStr() == "import" {
+            prevOk = i == 0 || !bundleIsIdentChar(src.byteAt(i - 1))
+            nextOk = i + 6 >= n || !bundleIsIdentChar(src.byteAt(i + 6))
+            if prevOk && nextOk {
+                j = i + 6
+                while j < n && (src.byteAt(j) == 32 || src.byteAt(j) == 9) { j += 1 }
+                # `import 'spec'` or `import "spec"`
+                if j < n && (src.byteAt(j) == 39 || src.byteAt(j) == 34) {
+                    q = src.byteAt(j)
+                    j += 1
+                    st = j
+                    while j < n && src.byteAt(j) != q { j += 1 }
+                    if j > st { specs.push(src.readN(st, j - st).toStr()) }
+                    i = j + 1
+                    continue
+                }
+                # `import('spec')` dynamic import
+                if j < n && src.byteAt(j) == 40 {
+                    j += 1
+                    while j < n && (src.byteAt(j) == 32 || src.byteAt(j) == 9) { j += 1 }
+                    if j < n && (src.byteAt(j) == 39 || src.byteAt(j) == 34) {
+                        q = src.byteAt(j)
+                        j += 1
+                        st = j
+                        while j < n && src.byteAt(j) != q { j += 1 }
+                        if j > st { specs.push(src.readN(st, j - st).toStr()) }
+                        i = j + 1
+                        continue
+                    }
+                }
+                # `import ... from 'spec'` (skip `import type ...`)
+                if j + 5 <= n && src.readN(j, 4).toStr() == "type" && !bundleIsIdentChar(src.byteAt(j + 4)) {
+                    while j < n && src.byteAt(j) != 10 { j += 1 }
+                    i = j
+                    continue
+                }
+                # Scan forward to `from` on same statement (up to `;` or newline outside `{...}`)
+                braceD = 0
+                foundFrom = false
+                while j < n {
+                    cb = src.byteAt(j)
+                    if cb == 123 { braceD += 1; j += 1; continue }
+                    if cb == 125 { if braceD > 0 { braceD -= 1 }; j += 1; continue }
+                    if braceD == 0 && (cb == 10 || cb == 59) { break }
+                    if braceD == 0 && cb == 102 && j + 4 <= n && src.readN(j, 4).toStr() == "from" {
+                        fPrev = j == 0 || !bundleIsIdentChar(src.byteAt(j - 1))
+                        fNext = j + 4 >= n || !bundleIsIdentChar(src.byteAt(j + 4))
+                        if fPrev && fNext {
+                            k = j + 4
+                            while k < n && (src.byteAt(k) == 32 || src.byteAt(k) == 9) { k += 1 }
+                            if k < n && (src.byteAt(k) == 39 || src.byteAt(k) == 34) {
+                                q = src.byteAt(k)
+                                k += 1
+                                st = k
+                                while k < n && src.byteAt(k) != q { k += 1 }
+                                if k > st { specs.push(src.readN(st, k - st).toStr()) }
+                                i = k + 1
+                                foundFrom = true
+                                break
+                            }
+                        }
+                    }
+                    j += 1
+                }
+                if foundFrom { continue }
+            }
+        }
+        i += 1
+    }
+    return specs
+}
+
+# Collect all local `.up`/`.upx`/`.us`/`.usx`/`.js`/`.css` modules reachable from `entry` in topological order.
 class ModuleGraph {
     order: List<str>
     cssFiles: List<str>
@@ -222,50 +339,247 @@ class ModuleGraph {
         }
         src = file.readAll(filePath)
         this.sources[filePath] = src
-        p = bundleParseAny(src, filePath)
-        if len(p.errs) > 0 {
-            this.errMsg = p.errs[0]
-            for di in range(len(p.diags)) { this.diags.push(p.diags[di]) }
-            return
-        }
-        for i in range(len(p.imports)) {
-            imp = p.nodes[p.imports[i]]
-            if imp.kind == UsNode.UsImportDecl {
-                if imp.i1 == 1 { continue }
-                tgt = interopResolveImport(filePath, imp.s1, projectRoot)
-                if tgt.kind == "css" {
-                    if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") || interopIsDriveAbs(tgt.resolvedPath) {
-                        this.cssFiles.push(tgt.resolvedPath)
-                    } else {
-                        this.externalPkgs.push(imp.s1)
-                    }
-                } else if tgt.kind == "pkg" {
-                    this.externalPkgs.push(imp.s1)
-                } else if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" || tgt.kind == "js" {
-                    this.walk(tgt.resolvedPath, projectRoot)
-                    if this.errMsg != "" { return }
+        specs = bundleScanImports(src, filePath.endsWith(".up"))
+        for i in range(len(specs)) {
+            sp = specs[i]
+            tgt = interopResolveImport(filePath, sp, projectRoot)
+            if tgt.kind == "css" {
+                if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") || interopIsDriveAbs(tgt.resolvedPath) {
+                    this.cssFiles.push(tgt.resolvedPath)
+                } else {
+                    this.externalPkgs.push(sp)
                 }
-            }
-        }
-        # Also detect dynamic `import('./...')` targets so lazy chunks are transpiled too!
-        for ni in range(len(p.nodes)) {
-            nd = p.nodes[ni]
-            if nd.kind == UsNode.DynamicImport && nd.a >= 0 {
-                an = p.nodes[nd.a]
-                if an.kind == NodeKind.StrLit {
-                    tgt = interopResolveImport(filePath, an.s1, projectRoot)
-                    if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" || tgt.kind == "js" {
-                        this.walk(tgt.resolvedPath, projectRoot)
-                    }
-                }
+            } else if tgt.kind == "pkg" {
+                this.externalPkgs.push(sp)
+            } else if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" || tgt.kind == "js" {
+                this.walk(tgt.resolvedPath, projectRoot)
+                if this.errMsg != "" { return }
             }
         }
         this.order.push(filePath)
     }
 }
 
+# Compact a single JS statement line safely (preserving string/template/regex literals and operator boundaries).
+func bundleMinifyJsLine(ln: str) -> str {
+    t = ln.trim()
+    n = len(t)
+    if n == 0 { return "" }
+    sb = StrBuf()
+    i = 0
+    lastOut = 0
+    while i < n {
+        b = t.byteAt(i)
+        # Preserve string and template literals verbatim
+        if b == 34 || b == 39 || b == 96 {
+            q = b
+            sb.appendByte(byte(b))
+            i += 1
+            while i < n {
+                cb = t.byteAt(i)
+                sb.appendByte(byte(cb))
+                if cb == 92 && i + 1 < n {
+                    i += 1
+                    sb.appendByte(byte(t.byteAt(i)))
+                    i += 1
+                    continue
+                }
+                i += 1
+                if cb == q { break }
+            }
+            lastOut = q
+            continue
+        }
+        # Strip whitespace unless needed to separate adjacent identifier/number/sign tokens
+        if b == 32 || b == 9 {
+            while i < n && (t.byteAt(i) == 32 || t.byteAt(i) == 9) { i += 1 }
+            if i >= n { break }
+            nb = t.byteAt(i)
+            needSp = (bundleIsIdentChar(lastOut) && bundleIsIdentChar(nb)) ||
+                (lastOut == 43 && nb == 43) || (lastOut == 45 && nb == 45)
+            if needSp {
+                sb.appendByte(byte(32))
+                lastOut = 32
+            }
+            continue
+        }
+        sb.appendByte(byte(b))
+        lastOut = b
+        i += 1
+    }
+    return sb.str()
+}
+
+# Pack compiled module JS + compact source-map segments into a Sendable string for `upflow` workers.
+func bundlePackSegs(segs: List<SmSegment>) -> str {
+    if len(segs) == 0 { return "" }
+    sb = StrBuf()
+    for i in range(len(segs)) {
+        if i > 0 { sb.appendByte(byte(59)) }
+        sg = segs[i]
+        sb.append(str(sg.genLine))
+        sb.appendByte(byte(44))
+        sb.append(str(sg.genCol))
+        sb.appendByte(byte(44))
+        sb.append(str(sg.srcLine))
+        sb.appendByte(byte(44))
+        sb.append(str(sg.srcCol))
+    }
+    return sb.str()
+}
+
+func bundleParseIntSlice(s: str, st: int, en: int) -> int {
+    val = 0
+    neg = false
+    i = st
+    if i < en && s.byteAt(i) == 45 { neg = true; i += 1 }
+    while i < en {
+        b = s.byteAt(i)
+        if b < 48 || b > 57 { break }
+        val = val * 10 + (b - 48)
+        i += 1
+    }
+    if neg { return 0 - val }
+    return val
+}
+
+func bundleUnpackSegs(raw: str) -> List<SmSegment> {
+    out = List<SmSegment>()
+    n = len(raw)
+    if n == 0 { return out }
+    i = 0
+    while i < n {
+        c1 = i
+        while c1 < n && raw.byteAt(c1) != 44 { c1 += 1 }
+        c2 = c1 + 1
+        while c2 < n && raw.byteAt(c2) != 44 { c2 += 1 }
+        c3 = c2 + 1
+        while c3 < n && raw.byteAt(c3) != 44 { c3 += 1 }
+        en = c3 + 1
+        while en < n && raw.byteAt(en) != 59 { en += 1 }
+        gl = bundleParseIntSlice(raw, i, c1)
+        gc = bundleParseIntSlice(raw, c1 + 1, c2)
+        sl = bundleParseIntSlice(raw, c2 + 1, c3)
+        sc = bundleParseIntSlice(raw, c3 + 1, en)
+        out.push(SmSegment(gl, gc, 0, sl, sc))
+        i = en + 1
+    }
+    return out
+}
+
+# Parallel worker entry point: parses, type-checks, and emits JS for a batch of module paths.
+func bundleCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
+    paths = pathsJoined.split("\n")
+    reg = TypeRegistry()
+    sb = StrBuf()
+    for i in range(len(paths)) {
+        mp = paths[i]
+        if mp == "" { continue }
+        src = file.readAll(mp)
+        p = bundleParseAny(src, mp)
+        if len(p.errs) > 0 {
+            return "ERR\n" + p.errs[0]
+        }
+        if strictTypes {
+            td = usCheckProgram(p, reg)
+            if len(td) > 0 {
+                return "ERR\n" + td[0].code + ": " + td[0].msg
+            }
+        }
+        em = usEmitJsWithOpts(p, src, mp, outBase, false, minify)
+        segStr = ""
+        if needMap { segStr = bundlePackSegs(em.smSegs) }
+        sb.append(str(len(em.js)) + ":" + str(len(segStr)) + "\n")
+        sb.append(em.js)
+        sb.append(segStr)
+    }
+    return "OK\n" + sb.str()
+}
+
+# Inspect whether a set of emitted modules can be safely scope-hoisted (unique top-level names, pure ESM).
+func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
+    seenNames = Map<str, int>()
+    for mi in range(len(modJsList)) {
+        mj = modJsList[mi]
+        needLex = mj.contains("`") || mj.contains("/*")
+        lines = mj.split("\n")
+        lexState = JsLexState()
+        braceDepth = 0
+        for li in range(len(lines)) {
+            ln = lines[li]
+            tln = ln.trim()
+            if needLex && lexState.isInsideMultiline() {
+                jsUpdateLexState(ln, lexState)
+                continue
+            }
+            if braceDepth == 0 {
+                if tln.startsWith("export default ") { return false }
+                if tln.startsWith("import ") && tln.contains(" from ") {
+                    fromIdx = tln.lastIndexOf(" from ")
+                    lhs = tln.readN(7, fromIdx - 7).toStr().trim()
+                    if !lhs.startsWith("{") || lhs.contains(" as ") { return false }
+                } else if tln.startsWith("export function ") || tln.startsWith("function ") {
+                    rest = tln
+                    if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
+                    afterFn = rest.readN(9, len(rest) - 9).toStr()
+                    par = afterFn.indexOf("(")
+                    if par <= 0 { return false }
+                    nm = afterFn.readN(0, par).toStr().trim()
+                    if seenNames.has(nm) { return false }
+                    seenNames[nm] = 1
+                } else if tln.startsWith("export async function ") || tln.startsWith("async function ") {
+                    rest = tln
+                    if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
+                    afterFn = rest.readN(15, len(rest) - 15).toStr()
+                    par = afterFn.indexOf("(")
+                    if par <= 0 { return false }
+                    nm = afterFn.readN(0, par).toStr().trim()
+                    if seenNames.has(nm) { return false }
+                    seenNames[nm] = 1
+                } else if tln.startsWith("export class ") || tln.startsWith("class ") {
+                    rest = tln
+                    if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
+                    afterCls = rest.readN(6, len(rest) - 6).toStr()
+                    sp = afterCls.indexOf(" ")
+                    cn = afterCls
+                    if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
+                    if seenNames.has(cn) { return false }
+                    seenNames[cn] = 1
+                } else if tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("const ") || tln.startsWith("let ") {
+                    rest = tln
+                    if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
+                    eq = rest.indexOf("=")
+                    if eq <= 0 { return false }
+                    declPart = rest.readN(0, eq).toStr().trim()
+                    sp = declPart.indexOf(" ")
+                    if sp <= 0 { return false }
+                    vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
+                    if vn.startsWith("{") || vn.startsWith("[") || seenNames.has(vn) { return false }
+                    seenNames[vn] = 1
+                }
+            }
+            # Track top-level brace depth outside strings/comments
+            inQ = 0
+            for ci in range(len(tln)) {
+                cb = tln.byteAt(ci)
+                if inQ != 0 {
+                    if cb == 92 { continue }
+                    if cb == inQ { inQ = 0 }
+                    continue
+                }
+                if cb == 34 || cb == 39 || cb == 96 { inQ = cb; continue }
+                if cb == 123 { braceDepth += 1 }
+                else if cb == 125 && braceDepth > 0 { braceDepth -= 1 }
+            }
+            if needLex { jsUpdateLexState(ln, lexState) }
+        }
+    }
+    return true
+}
+
 # Pure native zero-dependency UpScript web bundler (for graphs with no npm CJS packages).
-# Bundles all `.us`/`.usx`/`.js` modules into one clean JS file + merged VLQ Source Map v3 + CSS!
+# Bundles all `.up`/`.upx`/`.us`/`.usx`/`.js` modules in parallel across CPU cores into one
+# clean JS file + merged VLQ Source Map v3 + CSS!
 func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) -> BundleResult {
     res = BundleResult()
     outJs = opts.outPath.replace("\\", "/")
@@ -278,153 +592,344 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
         file.mkdirAll(outDir)
     }
 
-    sb = StrBuf()
-    sm = SourceMapBuilder(assetBaseName(outJs))
-    genLine = 0
-    sb.append("// Bundled by upx web bundle (native UpScript engine)\n")
-    genLine += 1
-    sb.append("const __upxModules = {};\nconst __upxCache = {};\n")
-    genLine += 2
-    sb.append("function __upxReq(id) { if (__upxCache[id]) return __upxCache[id]; const exp = {}; __upxCache[id] = exp; __upxModules[id](exp, __upxReq); return exp; }\n")
-    genLine += 1
+    nMods = len(g.order)
+    outBase = assetBaseName(outJs)
+    modJsList = List<str>()
+    modSegsList = List<List<SmSegment>>()
 
-    # Emit each module into the native module table with exact line-level source map tracking
-    for mi in range(len(g.order)) {
-        mp = g.order[mi]
-        src = g.sources[mp]
-        p = bundleParseAny(src, mp)
-        if opts.strictTypes {
-            td = usCheckProgram(p, reg)
-            if len(td) > 0 {
-                res.diags = td
-                res.errMsg = td[0].code + ": " + td[0].msg
+    # Compile all modules: parallel `upflow` worker pool for >= 8 modules, direct single-pass for small graphs.
+    if nMods >= 8 {
+        nWorkers = 8
+        if nMods < nWorkers { nWorkers = nMods }
+        chunkSize = (nMods + nWorkers - 1) / nWorkers
+        flows = List<UpFlow<str>>()
+        for w in range(nWorkers) {
+            stIdx = w * chunkSize
+            if stIdx >= nMods { break }
+            enIdx = stIdx + chunkSize
+            if enIdx > nMods { enIdx = nMods }
+            psb = StrBuf()
+            for k in range(stIdx, enIdx) {
+                if k > stIdx { psb.appendByte(byte(10)) }
+                psb.append(g.order[k])
+            }
+            flows.push(up bundleCompileChunk(psb.str(), outBase, opts.strictTypes, opts.minify, opts.sourceMap))
+        }
+        for w in range(len(flows)) {
+            chunkRes = down flows[w]
+            if chunkRes.startsWith("ERR\n") {
+                res.errMsg = chunkRes.readN(4, len(chunkRes) - 4).toStr()
                 return res
             }
+            pos = 3
+            cLen = len(chunkRes)
+            while pos < cLen {
+                nl = pos
+                while nl < cLen && chunkRes.byteAt(nl) != 10 { nl += 1 }
+                col = pos
+                while col < nl && chunkRes.byteAt(col) != 58 { col += 1 }
+                jsLen = bundleParseIntSlice(chunkRes, pos, col)
+                segLen = bundleParseIntSlice(chunkRes, col + 1, nl)
+                pos = nl + 1
+                jsText = chunkRes.readN(pos, jsLen).toStr()
+                pos += jsLen
+                segText = chunkRes.readN(pos, segLen).toStr()
+                pos += segLen
+                modJsList.push(jsText)
+                modSegsList.push(bundleUnpackSegs(segText))
+            }
         }
-        relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
-        srcIdx = sm.addSource(relMp, src)
-        maxSrcLine = smCountLines(src) - 1
-        em = usEmitJs(p, src, mp, assetBaseName(outJs))
-        segCur = SmLineCursor()
-        modId = interopStripJsExt(relMp)
-        sb.append("__upxModules[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
-        genLine += 1
-        # Transform top-level ESM import/export lines into lightweight module-table bindings
-        modExports = List<str>()
-        lines = em.js.split("\n")
-        lexState = JsLexState()
-        for li in range(len(lines)) {
-            ln = lines[li]
-            tln = ln.trim()
-            if lexState.isInsideMultiline() {
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
-                sb.append(ln + "\n")
-                genLine += 1
-                jsUpdateLexState(ln, lexState)
-                continue
+    } else {
+        for mi in range(nMods) {
+            mp = g.order[mi]
+            src = g.sources[mp]
+            p = bundleParseAny(src, mp)
+            if len(p.errs) > 0 {
+                res.errMsg = p.errs[0]
+                res.diags = p.diags
+                return res
             }
-            if tln.startsWith("import \"") || tln.startsWith("import '") {
-                # Side-effect CSS/asset import already collected into bundle.css
-                continue
-            }
-            if tln.startsWith("import ") && tln.contains(" from ") {
-                fromIdx = tln.lastIndexOf(" from ")
-                rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
-                if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
-                if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
-                resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
-                lhs = tln.readN(7, fromIdx - 7).toStr().trim()
-                if lhs.startsWith("{") {
-                    binding = lhs.replace(" as ", ": ")
-                    sb.append("const " + binding + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
-                } else if lhs.startsWith("* as ") {
-                    ns = lhs.readN(5, len(lhs) - 5).toStr().trim()
-                    sb.append("const " + ns + " = __req(" + jsxEscapeStr(resolvedMod) + ");\n")
-                } else {
-                    sb.append("const " + lhs + " = __req(" + jsxEscapeStr(resolvedMod) + ").default;\n")
+            if opts.strictTypes {
+                td = usCheckProgram(p, reg)
+                if len(td) > 0 {
+                    res.diags = td
+                    res.errMsg = td[0].code + ": " + td[0].msg
+                    return res
                 }
-                genLine += 1
-                continue
             }
-            if tln.startsWith("export function ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterFn = rest.readN(9, len(rest) - 9).toStr()
-                par = afterFn.indexOf("(")
-                fnName = afterFn.readN(0, par).toStr().trim()
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(fnName)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export async function ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterFn = rest.readN(15, len(rest) - 15).toStr()
-                par = afterFn.indexOf("(")
-                fnName = afterFn.readN(0, par).toStr().trim()
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(fnName)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export class ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterCls = rest.readN(6, len(rest) - 6).toStr()
-                sp = afterCls.indexOf(" ")
-                cn = afterCls
-                if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(cn)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export const ") || tln.startsWith("export let ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                eq = rest.indexOf("=")
-                declPart = rest.readN(0, eq).toStr().trim()
-                sp = declPart.indexOf(" ")
-                vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(vn)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export default ") {
-                rest = tln.readN(15, len(tln) - 15).toStr()
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, 5, srcIdx, li, maxSrcLine)
-                sb.append("__exports.default = " + rest + "\n")
-                genLine += 1
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln != "" {
-                smEmitLineMappings(sm, em.smSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
-            }
-            sb.append(ln + "\n")
-            genLine += 1
-            jsUpdateLexState(ln, lexState)
+            em = usEmitJsWithOpts(p, src, mp, outBase, false, opts.minify)
+            modJsList.push(em.js)
+            modSegsList.push(em.smSegs)
         }
-        for ei in range(len(modExports)) {
-            sb.append("  __exports." + modExports[ei] + " = " + modExports[ei] + ";\n")
-            genLine += 1
-        }
-        sb.append("};\n")
-        genLine += 1
     }
-    entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
-    sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n")
+
+    sb = StrBuf()
+    sm = SourceMapBuilder(outBase)
+    genLine = 0
+    useScopeHoist = opts.minify && bundleCheckScopeHoist(modJsList)
+
+    # Precompute normalized relative module IDs and numeric indices
+    modIds = List<str>()
+    modIdToIdx = Map<str, int>()
+    for mi in range(nMods) {
+        relMp = smNormalizeSourcePath(g.order[mi], opts.projectRoot, "")
+        mid = interopStripJsExt(relMp)
+        modIds.push(mid)
+        modIdToIdx[mid] = mi
+    }
+
+    if useScopeHoist {
+        sb.append("(()=>{")
+        curCol = 6
+        for mi in range(nMods) {
+            mp = g.order[mi]
+            src = g.sources[mp]
+            relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+            srcIdx = -1
+            maxSrcLine = 0
+            if opts.sourceMap {
+                srcIdx = sm.addSource(relMp, src)
+                maxSrcLine = smCountLines(src) - 1
+            }
+            segCur = SmLineCursor()
+            modSegs = modSegsList[mi]
+            mj = modJsList[mi]
+            needLex = mj.contains("`") || mj.contains("/*")
+            canJoin = !needLex && !mj.contains("//")
+            lines = mj.split("\n")
+            lexState = JsLexState()
+            for li in range(len(lines)) {
+                ln = lines[li]
+                tln = ln.trim()
+                if needLex && lexState.isInsideMultiline() {
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
+                    }
+                    sb.append(ln + "\n")
+                    genLine += 1
+                    curCol = 0
+                    jsUpdateLexState(ln, lexState)
+                    continue
+                }
+                if tln == "" || tln.startsWith("import \"") || tln.startsWith("import '") || (tln.startsWith("import ") && tln.contains(" from ")) {
+                    continue
+                }
+                outLn = tln
+                if outLn.startsWith("export ") {
+                    outLn = outLn.readN(7, len(outLn) - 7).toStr()
+                }
+                minLn = bundleMinifyJsLine(outLn)
+                if minLn == "" { continue }
+                if canJoin {
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, curCol, srcIdx, li, maxSrcLine)
+                    }
+                    sb.append(minLn)
+                    curCol += len(minLn)
+                } else {
+                    if curCol > 0 {
+                        sb.appendByte(byte(10))
+                        genLine += 1
+                        curCol = 0
+                    }
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
+                    }
+                    sb.append(minLn + "\n")
+                    genLine += 1
+                    curCol = 0
+                }
+                if needLex { jsUpdateLexState(outLn, lexState) }
+            }
+            if canJoin {
+                sb.appendByte(byte(10))
+                genLine += 1
+                curCol = 0
+            }
+        }
+        sb.append("})();\n")
+        genLine += 1
+    } else {
+        if opts.minify {
+            sb.append("const __m=[],__c={};function __r(i){return __c[i]||(__m[i](__c[i]={},__r),__c[i])}\n")
+            genLine += 1
+        } else {
+            sb.append("// Bundled by upx web bundle (native UpScript engine)\n")
+            genLine += 1
+            sb.append("const __upxModules = {};\nconst __upxCache = {};\n")
+            genLine += 2
+            sb.append("function __upxReq(id) { if (__upxCache[id]) return __upxCache[id]; const exp = {}; __upxCache[id] = exp; __upxModules[id](exp, __upxReq); return exp; }\n")
+            genLine += 1
+        }
+
+        for mi in range(nMods) {
+            mp = g.order[mi]
+            src = g.sources[mp]
+            relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+            srcIdx = -1
+            maxSrcLine = 0
+            if opts.sourceMap {
+                srcIdx = sm.addSource(relMp, src)
+                maxSrcLine = smCountLines(src) - 1
+            }
+            segCur = SmLineCursor()
+            modSegs = modSegsList[mi]
+            modId = modIds[mi]
+            if opts.minify {
+                sb.append("__m[" + str(mi) + "]=(__exports,__req)=>{\n")
+            } else {
+                sb.append("__upxModules[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
+            }
+            genLine += 1
+            modExports = List<str>()
+            lines = modJsList[mi].split("\n")
+            lexState = JsLexState()
+            for li in range(len(lines)) {
+                ln = lines[li]
+                tln = ln.trim()
+                if lexState.isInsideMultiline() {
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
+                    }
+                    sb.append(ln + "\n")
+                    genLine += 1
+                    jsUpdateLexState(ln, lexState)
+                    continue
+                }
+                if tln.startsWith("import \"") || tln.startsWith("import '") {
+                    continue
+                }
+                if tln.startsWith("import ") && tln.contains(" from ") {
+                    fromIdx = tln.lastIndexOf(" from ")
+                    rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+                    if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+                    if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+                    resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+                    reqArg = jsxEscapeStr(resolvedMod)
+                    if opts.minify && modIdToIdx.has(resolvedMod) {
+                        reqArg = str(modIdToIdx[resolvedMod])
+                    }
+                    lhs = tln.readN(7, fromIdx - 7).toStr().trim()
+                    if lhs.startsWith("{") {
+                        binding = lhs.replace(" as ", ": ")
+                        sb.append("const " + binding + " = __req(" + reqArg + ");\n")
+                    } else if lhs.startsWith("* as ") {
+                        ns = lhs.readN(5, len(lhs) - 5).toStr().trim()
+                        sb.append("const " + ns + " = __req(" + reqArg + ");\n")
+                    } else {
+                        sb.append("const " + lhs + " = __req(" + reqArg + ").default;\n")
+                    }
+                    genLine += 1
+                    continue
+                }
+                if tln.startsWith("export function ") {
+                    rest = tln.readN(7, len(tln) - 7).toStr()
+                    afterFn = rest.readN(9, len(rest) - 9).toStr()
+                    par = afterFn.indexOf("(")
+                    fnName = afterFn.readN(0, par).toStr().trim()
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
+                    }
+                    emitStr = rest
+                    if opts.minify { emitStr = bundleMinifyJsLine(rest) }
+                    sb.append(emitStr + "\n")
+                    genLine += 1
+                    modExports.push(fnName)
+                    jsUpdateLexState(rest, lexState)
+                    continue
+                }
+                if tln.startsWith("export async function ") {
+                    rest = tln.readN(7, len(tln) - 7).toStr()
+                    afterFn = rest.readN(15, len(rest) - 15).toStr()
+                    par = afterFn.indexOf("(")
+                    fnName = afterFn.readN(0, par).toStr().trim()
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
+                    }
+                    emitStr = rest
+                    if opts.minify { emitStr = bundleMinifyJsLine(rest) }
+                    sb.append(emitStr + "\n")
+                    genLine += 1
+                    modExports.push(fnName)
+                    jsUpdateLexState(rest, lexState)
+                    continue
+                }
+                if tln.startsWith("export class ") {
+                    rest = tln.readN(7, len(tln) - 7).toStr()
+                    afterCls = rest.readN(6, len(rest) - 6).toStr()
+                    sp = afterCls.indexOf(" ")
+                    cn = afterCls
+                    if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
+                    }
+                    emitStr = rest
+                    if opts.minify { emitStr = bundleMinifyJsLine(rest) }
+                    sb.append(emitStr + "\n")
+                    genLine += 1
+                    modExports.push(cn)
+                    jsUpdateLexState(rest, lexState)
+                    continue
+                }
+                if tln.startsWith("export const ") || tln.startsWith("export let ") {
+                    rest = tln.readN(7, len(tln) - 7).toStr()
+                    eq = rest.indexOf("=")
+                    declPart = rest.readN(0, eq).toStr().trim()
+                    sp = declPart.indexOf(" ")
+                    vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
+                    }
+                    emitStr = rest
+                    if opts.minify { emitStr = bundleMinifyJsLine(rest) }
+                    sb.append(emitStr + "\n")
+                    genLine += 1
+                    modExports.push(vn)
+                    jsUpdateLexState(rest, lexState)
+                    continue
+                }
+                if tln.startsWith("export default ") {
+                    rest = tln.readN(15, len(tln) - 15).toStr()
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, 5, srcIdx, li, maxSrcLine)
+                    }
+                    sb.append("__exports.default = " + rest + "\n")
+                    genLine += 1
+                    jsUpdateLexState(rest, lexState)
+                    continue
+                }
+                if tln != "" {
+                    if opts.sourceMap {
+                        smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
+                    }
+                }
+                emitStr = ln
+                if opts.minify { emitStr = bundleMinifyJsLine(ln) }
+                if !opts.minify || emitStr != "" {
+                    sb.append(emitStr + "\n")
+                    genLine += 1
+                }
+                jsUpdateLexState(ln, lexState)
+            }
+            for ei in range(len(modExports)) {
+                sb.append("__exports." + modExports[ei] + "=" + modExports[ei] + ";\n")
+                genLine += 1
+            }
+            sb.append("};\n")
+            genLine += 1
+        }
+        entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
+        if opts.minify && modIdToIdx.has(entryId) {
+            sb.append("__r(" + str(modIdToIdx[entryId]) + ");\n")
+        } else {
+            sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n")
+        }
+    }
 
     jsOut = sb.str()
     if opts.sourceMap {
         mapPath = outJs + ".map"
-        jsOut = jsOut + "//# sourceMappingURL=" + assetBaseName(outJs) + ".map\n"
+        jsOut = jsOut + "//# sourceMappingURL=" + outBase + ".map\n"
         file.writeAll(mapPath, sm.toJson())
         res.outMapPath = mapPath
     }
@@ -448,7 +953,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
 
     res.ok = true
     res.outJsPath = outJs
-    res.moduleCount = len(g.order)
+    res.moduleCount = nMods
     return res
 }
 
@@ -472,7 +977,7 @@ func bundleWeb(opts: BundleOptions) -> BundleResult {
         return res
     }
     reg = TypeRegistry()
-    # If pure local `.us`/`.usx`/`.js`/`.css` graph (zero external npm packages), use 100% native bundler!
+    # If pure local `.up`/`.upx`/`.us`/`.usx`/`.js`/`.css` graph (zero external npm packages), use 100% native bundler!
     if len(g.externalPkgs) == 0 {
         return bundleNativePure(g, opts, reg)
     }

@@ -45,10 +45,14 @@ test "jsx plugin isolates JSX syntax from pure .up core" {
     assertEq(nbsp.byteAt(1), 160)
     assertEq(jsxCleanText("&mdash;&ndash;&hellip;&copy;&times;&middot;"), "—–…©×·")
     assertEq(jsxCleanText("&rarr;&larr;&uarr;&darr;&harr;&bull;&deg;&plusmn;&minus;&le;&ge;&ne;&trade;&reg;&lsquo;&rsquo;&ldquo;&rdquo;"), "→←↑↓↔•°±−≤≥≠™®‘’“”")
+    assertEq(jsxCleanText("&laquo;&raquo;&lsaquo;&rsaquo;&sect;&para;&euro;&pound;&yen;&cent;&frac12;&frac14;&frac34;&sup1;&sup2;&sup3;&divide;&infin;&approx;&equiv;"), "«»‹›§¶€£¥¢½¼¾¹²³÷∞≈≡")
+    assertEq(jsxCleanText("&alpha;&beta;&gamma;&delta;&pi;&sigma;&omega;&check;&cross;"), "αβγδπσω✓✗")
+    spEnt = jsxCleanText("&ensp;&emsp;&thinsp;")
+    assertTrue(len(spEnt) == 9)
     assertEq(jsxCleanText("A &#38; B &#x26; C &unknown; &amp"), "A & B & C &unknown; &amp")
     assertEq(jsxEscapeStr("a\"b\nc"), "\"a\\\"b\\nc\"")
 
-    jsxCode = "export func Btn(label: str) { return <button className=\"b\">{label}</button> }"
+    jsxCode = "export func Btn(label: str) { return <button className=\"b\" title=\"Docs &amp; API &rarr; &laquo;up&raquo;\">{label}</button> }"
     pUsx = jsxParse(jsxCode, "Btn.upx")
     assertEq(len(pUsx.errs), 0)
     assertTrue(jsxUsesJsx(pUsx))

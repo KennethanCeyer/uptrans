@@ -125,6 +125,38 @@ func jsxDecodeEntities(s: str) -> str {
                 if ent == "rsquo" { jsxAppendUtf8(sb, 8217); i = semi + 1; continue }
                 if ent == "ldquo" { jsxAppendUtf8(sb, 8220); i = semi + 1; continue }
                 if ent == "rdquo" { jsxAppendUtf8(sb, 8221); i = semi + 1; continue }
+                if ent == "laquo" { jsxAppendUtf8(sb, 171); i = semi + 1; continue }
+                if ent == "raquo" { jsxAppendUtf8(sb, 187); i = semi + 1; continue }
+                if ent == "lsaquo" { jsxAppendUtf8(sb, 8249); i = semi + 1; continue }
+                if ent == "rsaquo" { jsxAppendUtf8(sb, 8250); i = semi + 1; continue }
+                if ent == "sect" { jsxAppendUtf8(sb, 167); i = semi + 1; continue }
+                if ent == "para" { jsxAppendUtf8(sb, 182); i = semi + 1; continue }
+                if ent == "euro" { jsxAppendUtf8(sb, 8364); i = semi + 1; continue }
+                if ent == "pound" { jsxAppendUtf8(sb, 163); i = semi + 1; continue }
+                if ent == "yen" { jsxAppendUtf8(sb, 165); i = semi + 1; continue }
+                if ent == "cent" { jsxAppendUtf8(sb, 162); i = semi + 1; continue }
+                if ent == "frac12" { jsxAppendUtf8(sb, 189); i = semi + 1; continue }
+                if ent == "frac14" { jsxAppendUtf8(sb, 188); i = semi + 1; continue }
+                if ent == "frac34" { jsxAppendUtf8(sb, 190); i = semi + 1; continue }
+                if ent == "sup1" { jsxAppendUtf8(sb, 185); i = semi + 1; continue }
+                if ent == "sup2" { jsxAppendUtf8(sb, 178); i = semi + 1; continue }
+                if ent == "sup3" { jsxAppendUtf8(sb, 179); i = semi + 1; continue }
+                if ent == "divide" { jsxAppendUtf8(sb, 247); i = semi + 1; continue }
+                if ent == "infin" { jsxAppendUtf8(sb, 8734); i = semi + 1; continue }
+                if ent == "approx" { jsxAppendUtf8(sb, 8776); i = semi + 1; continue }
+                if ent == "equiv" { jsxAppendUtf8(sb, 8801); i = semi + 1; continue }
+                if ent == "alpha" { jsxAppendUtf8(sb, 945); i = semi + 1; continue }
+                if ent == "beta" { jsxAppendUtf8(sb, 946); i = semi + 1; continue }
+                if ent == "gamma" { jsxAppendUtf8(sb, 947); i = semi + 1; continue }
+                if ent == "delta" { jsxAppendUtf8(sb, 948); i = semi + 1; continue }
+                if ent == "pi" { jsxAppendUtf8(sb, 960); i = semi + 1; continue }
+                if ent == "sigma" { jsxAppendUtf8(sb, 963); i = semi + 1; continue }
+                if ent == "omega" { jsxAppendUtf8(sb, 969); i = semi + 1; continue }
+                if ent == "check" { jsxAppendUtf8(sb, 10003); i = semi + 1; continue }
+                if ent == "cross" { jsxAppendUtf8(sb, 10007); i = semi + 1; continue }
+                if ent == "ensp" { jsxAppendUtf8(sb, 8194); i = semi + 1; continue }
+                if ent == "emsp" { jsxAppendUtf8(sb, 8195); i = semi + 1; continue }
+                if ent == "thinsp" { jsxAppendUtf8(sb, 8201); i = semi + 1; continue }
                 cp = jsxParseNumericEntity(ent)
                 if cp > 0 {
                     jsxAppendUtf8(sb, cp)

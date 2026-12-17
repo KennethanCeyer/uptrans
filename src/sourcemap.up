@@ -8,40 +8,50 @@ func smBase64Char(v: int) -> str {
     return alpha.readN(v, 1).toStr()
 }
 
-func smEncodeVlq(val: int) -> str {
+func smAppendVlq(sb: StrBuf, val: int) -> nil {
+    alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     vlq = 0
     if val < 0 {
         vlq = ((0 - val) << 1) | 1
     } else {
         vlq = val << 1
     }
-    sb = StrBuf()
     while true {
         digit = vlq & 31
         vlq = vlq >> 5
         if vlq > 0 {
             digit = digit | 32
         }
-        sb.append(smBase64Char(digit))
+        sb.appendByte(byte(alpha.byteAt(digit)))
         if vlq == 0 { break }
     }
+}
+
+func smEncodeVlq(val: int) -> str {
+    sb = StrBuf()
+    smAppendVlq(sb, val)
     return sb.str()
 }
 
-func smJsonEscape(s: str) -> str {
-    sb = StrBuf()
-    sb.append("\"")
-    for i in range(len(s)) {
+func smAppendJsonEscape(sb: StrBuf, s: str) -> nil {
+    sb.appendByte(byte(34))
+    n = len(s)
+    for i in range(n) {
         b = s.byteAt(i)
         if b == 34 { sb.append("\\\"") }
         else if b == 92 { sb.append("\\\\") }
         else if b == 10 { sb.append("\\n") }
         else if b == 13 { sb.append("\\r") }
         else if b == 9 { sb.append("\\t") }
-        else if b < 32 { sb.append(" ") }
+        else if b < 32 { sb.appendByte(byte(32)) }
         else { sb.appendByte(byte(b)) }
     }
-    sb.append("\"")
+    sb.appendByte(byte(34))
+}
+
+func smJsonEscape(s: str) -> str {
+    sb = StrBuf()
+    smAppendJsonEscape(sb, s)
     return sb.str()
 }
 
@@ -97,9 +107,8 @@ class SourceMapBuilder {
         this.segs.push(SmSegment(genLine, gc, srcIdx, srcLine, sc))
     }
 
-    func buildMappings() -> str {
-        if len(this.segs) == 0 { return "" }
-        sb = StrBuf()
+    func appendMappings(sb: StrBuf) -> nil {
+        if len(this.segs) == 0 { return }
         curGenLine = 0
         prevGenCol = 0
         prevSrcIdx = 0
@@ -110,44 +119,49 @@ class SourceMapBuilder {
         for i in range(len(this.segs)) {
             seg = this.segs[i]
             while curGenLine < seg.genLine {
-                sb.append(";")
+                sb.appendByte(byte(59))
                 curGenLine += 1
                 prevGenCol = 0
                 firstOnLine = true
             }
             if !firstOnLine {
-                sb.append(",")
+                sb.appendByte(byte(44))
             }
             firstOnLine = false
-            sb.append(smEncodeVlq(seg.genCol - prevGenCol))
-            sb.append(smEncodeVlq(seg.srcIdx - prevSrcIdx))
-            sb.append(smEncodeVlq(seg.srcLine - prevSrcLine))
-            sb.append(smEncodeVlq(seg.srcCol - prevSrcCol))
+            smAppendVlq(sb, seg.genCol - prevGenCol)
+            smAppendVlq(sb, seg.srcIdx - prevSrcIdx)
+            smAppendVlq(sb, seg.srcLine - prevSrcLine)
+            smAppendVlq(sb, seg.srcCol - prevSrcCol)
             prevGenCol = seg.genCol
             prevSrcIdx = seg.srcIdx
             prevSrcLine = seg.srcLine
             prevSrcCol = seg.srcCol
         }
+    }
+
+    func buildMappings() -> str {
+        sb = StrBuf()
+        this.appendMappings(sb)
         return sb.str()
     }
 
     func toJson() -> str {
         sb = StrBuf()
         sb.append("{\n  \"version\": 3,\n  \"file\": ")
-        sb.append(smJsonEscape(this.outFile))
+        smAppendJsonEscape(sb, this.outFile)
         sb.append(",\n  \"sources\": [")
         for i in range(len(this.sources)) {
             if i > 0 { sb.append(", ") }
-            sb.append(smJsonEscape(this.sources[i]))
+            smAppendJsonEscape(sb, this.sources[i])
         }
         sb.append("],\n  \"sourcesContent\": [")
         for i in range(len(this.sourcesContent)) {
             if i > 0 { sb.append(", ") }
-            sb.append(smJsonEscape(this.sourcesContent[i]))
+            smAppendJsonEscape(sb, this.sourcesContent[i])
         }
-        sb.append("],\n  \"names\": [],\n  \"mappings\": ")
-        sb.append(smJsonEscape(this.buildMappings()))
-        sb.append("\n}\n")
+        sb.append("],\n  \"names\": [],\n  \"mappings\": \"")
+        this.appendMappings(sb)
+        sb.append("\"\n}\n")
         return sb.str()
     }
 }

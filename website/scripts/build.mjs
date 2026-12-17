@@ -316,6 +316,31 @@ function injectSeo(templateHtml, route, ssrHtml, meta, routeSet) {
   return html;
 }
 
+function verifyNoLiteralHtmlEntities(dir) {
+  const dblEntRe = /&amp;(?:amp|lt|gt|quot|apos|nbsp|mdash|ndash|middot|copy|rarr|larr|uarr|darr|times|bull|hellip|#x?[0-9a-fA-F]+);/g;
+  const jsxTextEntRe = /children:\s*"[^"\n]*&(?:amp|lt|gt|quot|apos|nbsp|mdash|ndash|rarr|larr|times|middot|hellip|copy);[^"\n]*"/g;
+  const issues = [];
+  function walk(cur) {
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith(".html")) {
+        const html = fs.readFileSync(full, "utf8");
+        const m = html.match(dblEntRe);
+        if (m) issues.push(`${path.relative(dir, full)}: double-escaped HTML entity ${m[0]}`);
+      } else if (ent.name.endsWith(".js")) {
+        const js = fs.readFileSync(full, "utf8");
+        const m = js.match(jsxTextEntRe);
+        if (m) issues.push(`${path.relative(dir, full)}: literal HTML entity in JSX text ${m[0].slice(0, 80)}`);
+      }
+    }
+  }
+  walk(dir);
+  if (issues.length > 0) {
+    throw new Error(`HTML entity leak detected:\n  - ${issues.join("\n  - ")}`);
+  }
+}
+
 async function main() {
   const bundlerBin = await resolveBundlerBinary();
   fs.rmSync(distDir, { recursive: true, force: true });
@@ -374,7 +399,8 @@ async function main() {
   const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapUrls}\n</urlset>\n`;
   fs.writeFileSync(path.join(distDir, "sitemap.xml"), sitemap, "utf8");
 
-  console.log(`[build] pre-rendered ${routes.length} SSR/SEO route(s) + sitemap.xml into dist/`);
+  verifyNoLiteralHtmlEntities(distDir);
+  console.log(`[build] pre-rendered ${routes.length} SSR/SEO route(s) + sitemap.xml into dist/ (0 HTML entity leaks)`);
 }
 
 main().catch((err) => {

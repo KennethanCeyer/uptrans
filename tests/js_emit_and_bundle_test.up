@@ -82,11 +82,11 @@ main()
     }
 }
 
-test "js_emit transforms .usx JSX elements and fragments into React 19 jsx-runtime" {
+test "js_emit transforms .usx JSX elements, attributes, and fragments into React 19 jsx-runtime with decoded HTML entities" {
     src = """
 export func Badge({ label }: { label: str }) {
     return <>
-        <span className="badge" data-id="1">{label}</span>
+        <span className="badge" data-id="1" title=".upgraph &amp; ONNX &rarr; v1">.upgraph &amp; ONNX</span>
         <br />
     </>
 }
@@ -98,6 +98,10 @@ export func Badge({ label }: { label: str }) {
     assertTrue(em.js.contains("react/jsx-runtime"))
     assertTrue(em.js.contains("_Fragment"))
     assertTrue(em.js.contains("\"data-id\": \"1\""))
+    assertTrue(em.js.contains("title: \".upgraph & ONNX → v1\""))
+    assertTrue(em.js.contains("children: \".upgraph & ONNX\""))
+    assertFalse(em.js.contains("&amp;"))
+    assertFalse(em.js.contains("&rarr;"))
 }
 
 test "web_assets plugin processes CSS, fonts, SVG minification, and data-URI inlining" {
@@ -258,6 +262,69 @@ console.log(SNIP)
     assertTrue(outHtml.contains("type=\"module\""))
     outJs = file.readAll(res.outJsPath)
     assertTrue(outJs.contains("line1\nline2\n    line3"))
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+}
+
+test "bundleWeb parallel multi-module worker pool, scope hoisting, and precedence-aware minifier" {
+    tdPar = file.tempDir().replace("\\", "/")
+    if tdPar.endsWith("/") && len(tdPar) > 1 { tdPar = tdPar.slice(0, len(tdPar) - 1) }
+    base = tdPar + "/uptrans_parallel_12_test"
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src")
+    file.writeAll(base + "/upkg.toml", "name = \"par_demo\"\n")
+    file.writeAll(base + "/src/m0.up", """# comment ignored by import scanner
+export func fn0(x: int) -> int {
+    /* block comment */
+    s = "hello + world"
+    a = (x + 1) * 2 - (x % 3)
+    b = (a | 1) ^ (a & 3)
+    c = (b << 1) >> 1
+    ok = (a > 0 && b >= 0) || c == 0
+    return ok ? a + len(s) : 0
+}
+""")
+    for i in range(1, 10) {
+        prev = str(i - 1)
+        cur = str(i)
+        file.writeAll(base + "/src/m" + cur + ".up", "import { fn" + prev + " } from './m" + prev + "'\nexport func fn" + cur + "(x: int) -> int {\n    return fn" + prev + "(x) + " + cur + "\n}\n")
+    }
+    file.writeAll(base + "/src/entry.up", "import { fn9 } from './m9'\nconsole.log(fn9(5))\n")
+
+    opts = BundleOptions(base + "/src/entry.up", base + "/dist/bundle.mjs")
+    opts.minify = true
+    opts.sourceMap = true
+    br = bundleWeb(opts)
+    if !br.ok { throw "parallel bundle failed: " + br.errMsg }
+    assertEq(br.moduleCount, 11)
+    assertTrue(file.exists(br.outJsPath))
+    assertTrue(file.exists(br.outMapPath))
+    js = file.readAll(br.outJsPath)
+    assertTrue(js.startsWith("(()=>{"))
+    out = process.capture("node \"" + br.outJsPath + "\" 2>&1").trim()
+    assertEq(out, "68")
+
+    # Also verify minified fallback to numeric module table when top-level names collide
+    file.writeAll(base + "/src/dupA.up", "export func helper() -> int { return 10 }\n")
+    file.writeAll(base + "/src/dupB.up", "export func helper() -> int { return 32 }\n")
+    file.writeAll(base + "/src/dupEntry.up", "import { helper as hA } from './dupA'\nimport { helper as hB } from './dupB'\nconsole.log(hA() + hB())\n")
+    opts2 = BundleOptions(base + "/src/dupEntry.up", base + "/dist/dup.mjs")
+    opts2.minify = true
+    opts2.sourceMap = true
+    br2 = bundleWeb(opts2)
+    if !br2.ok { throw "dup fallback bundle failed: " + br2.errMsg }
+    js2 = file.readAll(br2.outJsPath)
+    assertTrue(js2.contains("const __m=[]"))
+    out2 = process.capture("node \"" + br2.outJsPath + "\" 2>&1").trim()
+    assertEq(out2, "42")
+
     if os.platform() == "windows" {
         _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
     } else {

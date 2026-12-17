@@ -9,7 +9,7 @@ import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFla
 import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
-import jsxUsesJsx, jsxCleanText, jsxIsIntrinsicTag, jsxEscapeStr from jsx_plugin
+import jsxUsesJsx, jsxCleanText, jsxDecodeEntities, jsxIsIntrinsicTag, jsxEscapeStr from jsx_plugin
 
 class JsEmitResult {
     js: str
@@ -49,6 +49,8 @@ class JsEmitter {
     usedHelpers: bool
     usedJsx: bool
     rewriteUsExt: bool
+    emitSmJson: bool
+    minify: bool
 
     func init(p: UsParser, srcText: str, srcFile: str, outFile: str) {
         this.p = p
@@ -68,6 +70,8 @@ class JsEmitter {
         this.usedHelpers = false
         this.usedJsx = false
         this.rewriteUsExt = true
+        this.emitSmJson = true
+        this.minify = false
         this.pushScope()
     }
 
@@ -86,7 +90,12 @@ class JsEmitter {
 
     func w(s: str) -> nil {
         this.sb.append(s)
-        for i in range(len(s)) {
+        if !s.contains("\n") {
+            this.genCol += len(s)
+            return
+        }
+        n = len(s)
+        for i in range(n) {
             if s.byteAt(i) == 10 {
                 this.genLine += 1
                 this.genCol = 0
@@ -98,11 +107,15 @@ class JsEmitter {
 
     func wLn(s: str) -> nil {
         this.w(s)
-        this.w("\n")
+        this.sb.appendByte(byte(10))
+        this.genLine += 1
+        this.genCol = 0
     }
 
     func wIndent() -> nil {
-        for i in range(this.indent) { this.w("  ") }
+        if this.minify || this.indent <= 0 { return }
+        for i in range(this.indent) { this.sb.append("  ") }
+        this.genCol += this.indent * 2
     }
 
     func mapNode(n: Node) -> nil {
@@ -187,7 +200,11 @@ class JsEmitter {
         if this.srcFile.endsWith(".up") && hasMainDecl && !hasTopExecOrExport {
             this.wLn("main();")
         }
-        return JsEmitResult(this.sb.str(), this.sm.toJson(), this.sm.segs, this.usedConcurrency, this.usedHelpers, this.usedJsx)
+        smJson = ""
+        if this.emitSmJson {
+            smJson = this.sm.toJson()
+        }
+        return JsEmitResult(this.sb.str(), smJson, this.sm.segs, this.usedConcurrency, this.usedHelpers, this.usedJsx)
     }
 
     func preDeclare(nid: int) -> nil {
@@ -1203,6 +1220,17 @@ class JsEmitter {
                 this.w("))")
                 return
             }
+            if this.minify {
+                pPrec = this.binOpPrec(n.s1)
+                this.emitBinOperand(n.a, pPrec, false, n.s1)
+                if n.s1 == "in" || n.s1 == "instanceof" {
+                    this.w(" " + n.s1 + " ")
+                } else {
+                    this.w(n.s1)
+                }
+                this.emitBinOperand(n.b, pPrec, true, n.s1)
+                return
+            }
             this.w("(")
             this.emitExpr(n.a)
             this.w(" " + n.s1 + " ")
@@ -1442,6 +1470,42 @@ class JsEmitter {
         }
     }
 
+    func binOpPrec(op: str) -> int {
+        if op == "||" || op == "??" { return 1 }
+        if op == "&&" { return 2 }
+        if op == "|" { return 3 }
+        if op == "^" { return 4 }
+        if op == "&" { return 5 }
+        if op == "==" || op == "!=" || op == "===" || op == "!==" { return 6 }
+        if op == "<" || op == "<=" || op == ">" || op == ">=" || op == "in" || op == "instanceof" { return 7 }
+        if op == "<<" || op == ">>" || op == ">>>" { return 8 }
+        if op == "+" || op == "-" { return 9 }
+        if op == "*" || op == "/" || op == "%" { return 10 }
+        if op == "**" { return 11 }
+        return 0
+    }
+
+    func emitBinOperand(cid: int, parentPrec: int, isRight: bool, parentOp: str) -> nil {
+        ch = this.p.nodes[cid]
+        ck = ch.kind
+        needP = false
+        if ck == NodeKind.Binary {
+            cPrec = this.binOpPrec(ch.s1)
+            if cPrec < parentPrec {
+                needP = true
+            } else if cPrec == parentPrec && (isRight || parentOp == "??" || ch.s1 == "??" || parentOp == "**") {
+                needP = true
+            } else if (parentOp == "??" && (ch.s1 == "&&" || ch.s1 == "||")) || ((parentOp == "&&" || parentOp == "||") && ch.s1 == "??") {
+                needP = true
+            }
+        } else if ck == UsNode.Ternary || ck == UsNode.AssignExpr || ck == UsNode.SeqExpr || ck == UsNode.ArrowFunc {
+            needP = true
+        }
+        if needP { this.w("(") }
+        this.emitExpr(cid)
+        if needP { this.w(")") }
+    }
+
     func emitJsx(n: Node) -> nil {
         this.mapNode(n)
         attrCnt = n.a
@@ -1486,7 +1550,14 @@ class JsEmitter {
             } else {
                 this.w(at.s1 + ": ")
             }
-            if at.a >= 0 { this.emitExpr(at.a) } else { this.w("true") }
+            if at.a >= 0 {
+                av = this.p.nodes[at.a]
+                if av.kind == NodeKind.StrLit {
+                    this.w(jsxEscapeStr(jsxDecodeEntities(av.s1)))
+                } else {
+                    this.emitExpr(at.a)
+                }
+            } else { this.w("true") }
         }
         if len(childNodes) == 1 {
             if !firstProp { this.w(", ") }
@@ -1555,7 +1626,13 @@ class JsEmitter {
     }
 }
 
-func usEmitJs(p: UsParser, srcText: str, srcFile: str, outFile: str) -> JsEmitResult {
+func usEmitJsWithOpts(p: UsParser, srcText: str, srcFile: str, outFile: str, emitSmJson: bool, minify: bool) -> JsEmitResult {
     em = JsEmitter(p, srcText, srcFile, outFile)
+    em.emitSmJson = emitSmJson
+    em.minify = minify
     return em.emitProgram()
+}
+
+func usEmitJs(p: UsParser, srcText: str, srcFile: str, outFile: str) -> JsEmitResult {
+    return usEmitJsWithOpts(p, srcText, srcFile, outFile, true, false)
 }
