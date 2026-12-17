@@ -174,6 +174,53 @@ class SourceMapBuilder {
     }
 }
 
+# Zero-allocation streaming Base64 VLQ encoder writing directly into a StrBuf without SmSegment heap objects.
+class SmVlqStream {
+    sb: StrBuf
+    curGenLine: int
+    prevGenCol: int
+    prevSrcIdx: int
+    prevSrcLine: int
+    prevSrcCol: int
+    firstOnLine: bool
+
+    func init(sb: StrBuf) {
+        this.sb = sb
+        this.curGenLine = 0
+        this.prevGenCol = 0
+        this.prevSrcIdx = 0
+        this.prevSrcLine = 0
+        this.prevSrcCol = 0
+        this.firstOnLine = true
+    }
+
+    func emit(genLine: int, genCol: int, srcIdx: int, srcLine: int, srcCol: int) -> nil {
+        if srcIdx < 0 || srcLine < 0 { return }
+        gc = genCol
+        if gc < 0 { gc = 0 }
+        sc = srcCol
+        if sc < 0 { sc = 0 }
+        while this.curGenLine < genLine {
+            this.sb.appendByte(byte(59))
+            this.curGenLine += 1
+            this.prevGenCol = 0
+            this.firstOnLine = true
+        }
+        if !this.firstOnLine {
+            this.sb.appendByte(byte(44))
+        }
+        this.firstOnLine = false
+        smAppendVlq(this.sb, gc - this.prevGenCol)
+        smAppendVlq(this.sb, srcIdx - this.prevSrcIdx)
+        smAppendVlq(this.sb, srcLine - this.prevSrcLine)
+        smAppendVlq(this.sb, sc - this.prevSrcCol)
+        this.prevGenCol = gc
+        this.prevSrcIdx = srcIdx
+        this.prevSrcLine = srcLine
+        this.prevSrcCol = sc
+    }
+}
+
 # Normalize source paths for Source Map v3 so local machine absolute paths never leak into bundles.
 func smNormalizeSourcePath(mp: str, projectRoot: str, prefix: str) -> str {
     normMp = mp.replace("\\", "/")

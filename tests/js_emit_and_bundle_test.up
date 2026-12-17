@@ -1,7 +1,7 @@
 import file
 import os
 import process
-import smEncodeVlq, smJsonEscape, SourceMapBuilder from sourcemap
+import smEncodeVlq, smJsonEscape, SourceMapBuilder, SmVlqStream from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
 import usParseSource from upx_parser
 import usEmitJs, usEmitJsWithOpts from js_emit
@@ -262,6 +262,62 @@ console.log(SNIP)
     assertTrue(outHtml.contains("type=\"module\""))
     outJs = file.readAll(res.outJsPath)
     assertTrue(outJs.contains("line1\nline2\n    line3"))
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+}
+
+test "bundleWeb parallel fallback on cross-chunk symbol collisions and streaming VLQ" {
+    # Verify SmVlqStream matches SourceMapBuilder VLQ encoding byte-for-byte
+    sm = SourceMapBuilder("out.js")
+    _ = sm.addSource("a.up", "x = 1\ny = 2\n")
+    sm.addMapping(0, 0, 0, 0, 0)
+    sm.addMapping(0, 6, 0, 0, 4)
+    sm.addMapping(2, 2, 0, 1, 0)
+    sb = StrBuf()
+    vlq = SmVlqStream(sb)
+    vlq.emit(0, 0, 0, 0, 0)
+    vlq.emit(0, 6, 0, 0, 4)
+    vlq.emit(2, 2, 0, 1, 0)
+    assertEq(sb.str(), sm.buildMappings())
+
+    # Verify >=8 parallel modules with cross-chunk duplicate top-level symbol cleanly fall back to module table + valid sourcemap
+    tdPar = file.tempDir().replace("\\", "/")
+    if tdPar.endsWith("/") && len(tdPar) > 1 { tdPar = tdPar.slice(0, len(tdPar) - 1) }
+    base = tdPar + "/uptrans_par_fallback_test"
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src")
+    file.writeAll(base + "/src/m0.up", "export func helper(x: int) -> int { return x + 1 }\n")
+    for i in range(1, 9) {
+        prev = str(i - 1)
+        cur = str(i)
+        if i == 5 {
+            file.writeAll(base + "/src/m" + cur + ".up", "import { f" + prev + " } from './m" + prev + "'\nfunc helper(x: int) -> int { return x + 2 }\nexport func f" + cur + "(x: int) -> int { return helper(f" + prev + "(x)) }\n")
+        } else if i == 1 {
+            file.writeAll(base + "/src/m" + cur + ".up", "import { helper } from './m0'\nexport func f1(x: int) -> int { return helper(x) }\n")
+        } else {
+            file.writeAll(base + "/src/m" + cur + ".up", "import { f" + prev + " } from './m" + prev + "'\nexport func f" + cur + "(x: int) -> int { return f" + prev + "(x) + 1 }\n")
+        }
+    }
+    file.writeAll(base + "/src/entry.up", "import { f8 } from './m8'\nconsole.log(f8(10))\n")
+    opts = BundleOptions(base + "/src/entry.up", base + "/dist/bundle.js")
+    opts.minify = true
+    opts.sourceMap = true
+    res = bundleWeb(opts)
+    assertTrue(res.ok)
+    assertEq(res.moduleCount, 10)
+    js = file.readAll(res.outJsPath)
+    assertTrue(js.contains("__m["))
+    mp = file.readAll(res.outMapPath)
+    assertTrue(mp.contains("\"version\": 3"))
+    assertTrue(mp.contains("\"sourcesContent\":"))
+
     if os.platform() == "windows" {
         _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
     } else {
