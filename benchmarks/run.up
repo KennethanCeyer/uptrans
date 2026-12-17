@@ -379,7 +379,7 @@ export default {
     outDir: __VT_OUT__,
     sourcemap: true,
     minify: 'esbuild',
-    lib: { entry: 'src/entry_css.js', formats: ['es'], fileName: () => 'bundle.js' }
+    lib: { entry: 'src/entry_css.js', formats: ['es'], fileName: () => 'bundle.js', cssFileName: 'style' }
   }
 };
 """
@@ -394,8 +394,8 @@ export default {
             os.exit(1)
         }
         vtSize = file.size(vtOut + "/bundle.js")
-        entries.push(BundlerEntry("Vite 6", vtVer, resVt.medianMs, resVt.rssMb, vtSize, outVt))
-        print("[200-mod DAG + CSS/SVG] " + alignLeft("Vite 6", 20) + ": " + alignRight(resVt.medianMs.toFloat(2), 8) + " ms  RSS=" + resVt.rssMb.toFloat(1) + " MB  (" + str(vtSize) + " B, out=" + outVt + ")")
+        entries.push(BundlerEntry("Vite", vtVer, resVt.medianMs, resVt.rssMb, vtSize, outVt))
+        print("[200-mod DAG + CSS/SVG] " + alignLeft("Vite", 20) + ": " + alignRight(resVt.medianMs.toFloat(2), 8) + " ms  RSS=" + resVt.rssMb.toFloat(1) + " MB  (" + str(vtSize) + " B, out=" + outVt + ")")
         io.flush()
     }
 
