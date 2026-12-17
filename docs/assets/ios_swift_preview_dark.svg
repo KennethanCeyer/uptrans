@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="780" height="456" viewBox="0 0 780 456">
   <style>
-    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #e4e4e7; }
+    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #e4e4e7; }
     .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
     .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #e4e4e7; }
     .kw { fill: #d2a8ff; font-weight: 600; }

@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="780" height="276" viewBox="0 0 780 276">
   <style>
-    .t { font: 700 19px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
-    .h { font: 700 15px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
-    .hi { font: 700 17px 'Gilroy', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; fill: #000000; }
+    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .h { font: 700 15px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #ffffff; }
+    .hi { font: 700 17px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #000000; }
     .his { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #52525b; }
     .m { font: 500 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
     .o { font: 600 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
