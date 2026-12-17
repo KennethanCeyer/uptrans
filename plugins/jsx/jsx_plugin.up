@@ -107,6 +107,24 @@ func jsxDecodeEntities(s: str) -> str {
                 if ent == "copy" { jsxAppendUtf8(sb, 169); i = semi + 1; continue }
                 if ent == "times" { jsxAppendUtf8(sb, 215); i = semi + 1; continue }
                 if ent == "middot" { jsxAppendUtf8(sb, 183); i = semi + 1; continue }
+                if ent == "rarr" { jsxAppendUtf8(sb, 8594); i = semi + 1; continue }
+                if ent == "larr" { jsxAppendUtf8(sb, 8592); i = semi + 1; continue }
+                if ent == "uarr" { jsxAppendUtf8(sb, 8593); i = semi + 1; continue }
+                if ent == "darr" { jsxAppendUtf8(sb, 8595); i = semi + 1; continue }
+                if ent == "harr" { jsxAppendUtf8(sb, 8596); i = semi + 1; continue }
+                if ent == "bull" { jsxAppendUtf8(sb, 8226); i = semi + 1; continue }
+                if ent == "deg" { jsxAppendUtf8(sb, 176); i = semi + 1; continue }
+                if ent == "plusmn" { jsxAppendUtf8(sb, 177); i = semi + 1; continue }
+                if ent == "minus" { jsxAppendUtf8(sb, 8722); i = semi + 1; continue }
+                if ent == "le" { jsxAppendUtf8(sb, 8804); i = semi + 1; continue }
+                if ent == "ge" { jsxAppendUtf8(sb, 8805); i = semi + 1; continue }
+                if ent == "ne" { jsxAppendUtf8(sb, 8800); i = semi + 1; continue }
+                if ent == "trade" { jsxAppendUtf8(sb, 8482); i = semi + 1; continue }
+                if ent == "reg" { jsxAppendUtf8(sb, 174); i = semi + 1; continue }
+                if ent == "lsquo" { jsxAppendUtf8(sb, 8216); i = semi + 1; continue }
+                if ent == "rsquo" { jsxAppendUtf8(sb, 8217); i = semi + 1; continue }
+                if ent == "ldquo" { jsxAppendUtf8(sb, 8220); i = semi + 1; continue }
+                if ent == "rdquo" { jsxAppendUtf8(sb, 8221); i = semi + 1; continue }
                 cp = jsxParseNumericEntity(ent)
                 if cp > 0 {
                     jsxAppendUtf8(sb, cp)
