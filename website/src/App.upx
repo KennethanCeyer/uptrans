@@ -168,7 +168,8 @@ export func App({ initialPath }) {
                 setTimeout(() => {
                     const el = document.getElementById(hash)
                     if el && el.scrollIntoView {
-                        el.scrollIntoView({ behavior: "smooth", block: "start" })
+                        const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                        el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" })
                     }
                 }, 60)
             }
@@ -203,8 +204,9 @@ export func App({ initialPath }) {
     }
 
     return <div>
+        <a className="skip-to-content" href="#main-content">Skip to content</a>
         <Header route={route} navigate={navigate} theme={theme} toggleTheme={toggleTheme} onOpenSearch={() => setSearchOpen(true)} />
-        <main>{page}</main>
+        <main id="main-content" tabIndex={-1}>{page}</main>
         <Footer navigate={navigate} />
         <ScrollToTop />
         <SearchModal

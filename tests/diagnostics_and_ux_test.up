@@ -1,0 +1,294 @@
+import file
+import os
+import process
+import Diag from diag
+import TypeRegistry from upx_d_type
+import SourceMapBuilder, SmVlqStream, smEncodeVlq, smDecodeVlq from sourcemap
+import BundleOptions, bundleWeb from bundler
+import npmFormatMissingSpecError, npmLinkWebApp from npm_linker
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransGenerateAndroidBridge from android_bridge
+import uptransGenerateIosBridge from ios_bridge
+import uptransRunCli, cliFormatBytes, cliFormatWarnings, cliUseColor, cliBuildJsonSummary from cli
+
+func diagUxTmpDir(name: str) -> str {
+    td = file.tempDir().replace("\\", "/")
+    if td.endsWith("/") && len(td) > 1 { td = td.slice(0, len(td) - 1) }
+    dir = td + "/" + name
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
+    file.mkdirAll(dir)
+    return dir
+}
+
+test "sourcemap enforces monotonic ordering, deduplicates segments, and decodes VLQ" {
+    # VLQ round-trip across positive, zero, negative, and multi-byte values
+    vals = [0, 1, -1, 15, -16, 42, -123, 1024, -4096]
+    for i in range(len(vals)) {
+        enc = smEncodeVlq(vals[i])
+        dec = smDecodeVlq(enc)
+        assertEq(len(dec), 1)
+        assertEq(dec[0], vals[i])
+    }
+    assertEq(len(smDecodeVlq("!")), 0)
+
+    # Monotonic (genLine, genCol) guard and same-column refinement in SourceMapBuilder
+    sm = SourceMapBuilder("out.js")
+    idx = sm.addSource("src/app.up", "a\nb\nc\n")
+    sm.addMapping(-1, 0, idx, 0, 0)
+    sm.addMapping(1, 4, idx, 0, 2)
+    sm.addMapping(0, 0, idx, 0, 0) # out-of-order line ignored
+    sm.addMapping(1, 2, idx, 0, 1) # out-of-order col on same line ignored
+    sm.addMapping(1, 4, idx, 0, 6) # same (genLine, genCol) refines in-place
+    sm.addMapping(1, 10, idx, 1, 0)
+    assertEq(len(sm.segs), 2)
+    assertEq(sm.segs[0].genLine, 1)
+    assertEq(sm.segs[0].genCol, 4)
+    assertEq(sm.segs[0].srcCol, 6)
+    assertEq(sm.segs[1].genCol, 10)
+    m = sm.buildMappings()
+    lines = m.split(";")
+    assertEq(len(lines), 2)
+    segsOnLine1 = lines[1].split(",")
+    assertEq(len(segsOnLine1), 2)
+    f0 = smDecodeVlq(segsOnLine1[0])
+    f1 = smDecodeVlq(segsOnLine1[1])
+    assertEq(f0[0], 4)
+    assertEq(f0[3], 6)
+    assertEq(f1[0], 6) # delta 10 - 4
+
+    # Streaming VLQ monotonicity and duplicate suppression
+    sb = StrBuf()
+    vlq = SmVlqStream(sb)
+    vlq.emit(-1, 0, 0, 0, 0)
+    vlq.emit(1, 5, 0, 2, 1)
+    vlq.emit(0, 0, 0, 0, 0)  # earlier line ignored
+    vlq.emit(1, 3, 0, 2, 0)  # earlier col ignored
+    vlq.emit(1, 5, 0, 2, 1)  # exact duplicate suppressed
+    vlq.emit(1, 9, 0, 2, 4)
+    vlqLines = sb.str().split(";")
+    assertEq(len(vlqLines), 2)
+    assertEq(len(vlqLines[1].split(",")), 2)
+}
+
+test "bundler and npm_linker detect circular imports and format clear unresolved module errors" {
+    dir = diagUxTmpDir("uptrans_cycle_diag")
+    file.mkdirAll(dir + "/src")
+    file.writeAll(dir + "/src/a.up", """import { bVal } from './b'
+export const aVal = 10
+export func runA() -> int { return aVal + bVal }
+print(runA())
+""")
+    file.writeAll(dir + "/src/b.up", """import { aVal } from './a'
+export const bVal = 32
+export func peekA() -> int { return aVal }
+""")
+
+    opts = BundleOptions(dir + "/src/a.up", dir + "/dist")
+    opts.minify = true
+    opts.sourceMap = true
+    opts.strictTypes = false
+    br = bundleWeb(opts)
+    assertTrue(br.ok)
+    assertTrue(len(br.warnings) >= 1)
+    assertTrue(br.warnings[0].contains("circular import detected:"))
+    assertTrue(br.warnings[0].contains("a.up"))
+    assertTrue(br.warnings[0].contains("b.up"))
+    # Circular bundle disables scope hoist safely and uses module registry table
+    jsOut = file.readAll(br.outJsPath)
+    assertTrue(jsOut.contains("const __m=[]"))
+
+    # NpmGraph circular import + unresolved bare pkg warning + missing JSX runtime warning
+    npmDir = diagUxTmpDir("uptrans_npm_cycle_diag")
+    file.mkdirAll(npmDir + "/src")
+    file.mkdirAll(npmDir + "/node_modules/mini-ok")
+    file.writeAll(npmDir + "/node_modules/mini-ok/package.json", "{\"name\":\"mini-ok\",\"main\":\"index.js\"}")
+    file.writeAll(npmDir + "/node_modules/mini-ok/index.js", "module.exports = { v: 1 };\n")
+    file.writeAll(npmDir + "/src/c1.upx", """import { v } from 'mini-ok'
+import { c2 } from './c2'
+import { missingPkg } from 'not-installed-pkg'
+export func App() { return <div>{v + c2}</div> }
+""")
+    file.writeAll(npmDir + "/src/c2.up", """import { App } from './c1'
+export const c2 = 2
+""")
+    reg = TypeRegistry()
+    nr = npmLinkWebApp(npmDir + "/src/c1.upx", npmDir + "/dist", npmDir, true, false, false, 4096, "", "", false, reg)
+    assertTrue(nr.ok)
+    assertTrue(len(nr.warnings) >= 2)
+    joinedWarn = nr.warnings.join("\n")
+    assertTrue(joinedWarn.contains("circular import detected:"))
+    assertTrue(joinedWarn.contains("unresolved npm package 'not-installed-pkg'"))
+    assertTrue(joinedWarn.contains("react/jsx-runtime"))
+
+    # Actionable error on unresolved relative local import and relative CSS import
+    file.writeAll(npmDir + "/src/bad_rel.up", "import { x } from './does_not_exist'\nprint(x)\n")
+    nrBadRel = npmLinkWebApp(npmDir + "/src/bad_rel.up", npmDir + "/dist_bad1", npmDir, false, false, false, 4096, "", "", false, reg)
+    assertFalse(nrBadRel.ok)
+    assertTrue(nrBadRel.errMsg.contains("unresolved relative import './does_not_exist'"))
+
+    file.writeAll(npmDir + "/src/bad_css.up", "import './missing.css'\nprint(1)\n")
+    nrBadCss = npmLinkWebApp(npmDir + "/src/bad_css.up", npmDir + "/dist_bad2", npmDir, false, false, false, 4096, "", "", false, reg)
+    assertFalse(nrBadCss.ok)
+    assertTrue(nrBadCss.errMsg.contains("unresolved relative import './missing.css'"))
+
+    file.writeAll(npmDir + "/src/bad_reexp.up", "export { x } from './missing_reexp'\n")
+    nrBadReexp = npmLinkWebApp(npmDir + "/src/bad_reexp.up", npmDir + "/dist_bad3", npmDir, false, false, false, 4096, "", "", false, reg)
+    assertFalse(nrBadReexp.ok)
+    assertTrue(nrBadReexp.errMsg.contains("unresolved relative import './missing_reexp'"))
+
+    emptyNm = List<str>()
+    noNmMsg = npmFormatMissingSpecError(npmDir + "/src/c1.upx", "ghost-pkg", emptyNm, npmDir)
+    assertTrue(noNmMsg.contains("no node_modules directory found"))
+}
+
+test "emit-java, emit-swift, android bridge, and ios bridge report clear errors and skipped-export warnings" {
+    # Parse errors caught cleanly in emit-java and emit-swift
+    badJava = uptransEmitJava("func ( {", "bad.up", "dev.test", "", false)
+    assertFalse(badJava.ok)
+    assertTrue(badJava.errMsg.contains("parse error"))
+    assertTrue(len(badJava.diags) >= 1)
+
+    badSwift = uptransEmitSwift("func ( {", "bad.up", "")
+    assertFalse(badSwift.ok)
+    assertTrue(badSwift.errMsg.contains("parse error"))
+    assertTrue(len(badSwift.diags) >= 1)
+
+    dir = diagUxTmpDir("uptrans_bridge_diag")
+    file.writeAll(dir + "/mixed.up", """
+export func okFn(x: int) -> int {
+    return x + 1
+}
+export func badRet() -> List<int> {
+    return List<int>()
+}
+export func badParam(items: List<str>) -> int {
+    return len(items)
+}
+""")
+    # Android bridge validation errors + boundary warnings
+    abBadPkg = uptransGenerateAndroidBridge(dir + "/mixed.up", dir + "/ab1", "123.bad-pkg", "upapp", false)
+    assertFalse(abBadPkg.ok)
+    assertTrue(abBadPkg.errMsg.contains("invalid Android package name"))
+
+    abBadLib = uptransGenerateAndroidBridge(dir + "/mixed.up", dir + "/ab2", "dev.uplang.ok", "bad lib!", false)
+    assertFalse(abBadLib.ok)
+    assertTrue(abBadLib.errMsg.contains("invalid Android native library name"))
+
+    abOk = uptransGenerateAndroidBridge(dir + "/mixed.up", dir + "/ab_ok", "dev.uplang.ok", "upapp", false)
+    assertTrue(abOk.ok)
+    assertEq(len(abOk.warnings), 2)
+    assertTrue(abOk.warnings[0].contains("badRet"))
+    assertTrue(abOk.warnings[1].contains("badParam"))
+
+    # iOS bridge validation errors + boundary warnings
+    ibBadMod = uptransGenerateIosBridge(dir + "/mixed.up", dir + "/ib1", "9Bad-Mod", false)
+    assertFalse(ibBadMod.ok)
+    assertTrue(ibBadMod.errMsg.contains("invalid Swift module name"))
+
+    ibOk = uptransGenerateIosBridge(dir + "/mixed.up", dir + "/ib_ok", "MixedMod", false)
+    assertTrue(ibOk.ok)
+    assertEq(len(ibOk.warnings), 2)
+    assertTrue(ibOk.warnings[0].contains("badRet"))
+    assertTrue(ibOk.warnings[1].contains("badParam"))
+}
+
+test "CLI supports --json, --no-color, Did-you-mean suggestions, and target build summaries" {
+    assertEq(cliFormatBytes(512), "512 B")
+    assertEq(cliFormatBytes(2560), "2.5 KB")
+    assertEq(cliFormatWarnings(0), "0 warnings")
+    assertEq(cliFormatWarnings(1), "1 warning")
+    assertEq(cliFormatWarnings(3), "3 warnings")
+
+    noColArgs = ["uptrans", "version", "--no-color"]
+    assertFalse(cliUseColor(noColArgs, false))
+    assertFalse(cliUseColor(["uptrans", "version"], true))
+
+    # Build JSON summary directly with Diag + help + hint
+    d = Diag("E_SAMPLE", "sample error", "fix it", "a.up", 2, 5, 10, 12)
+    dl = List<Diag>(); dl.push(d)
+    el = List<str>(); el.push("sample error")
+    wl = List<str>(); wl.push("sample warning")
+    jsum = cliBuildJsonSummary(false, "check", "check", 7, List<str>(), wl, el, dl, "Did you mean '--json'?")
+    assertTrue(jsum.contains("\"ok\":false"))
+    assertTrue(jsum.contains("\"code\":\"E_SAMPLE\""))
+    assertTrue(jsum.contains("\"help\":\"fix it\""))
+    assertTrue(jsum.contains("\"hint\":\"Did you mean '--json'?\""))
+    assertTrue(jsum.contains("\"warningCount\":1"))
+
+    # Unknown command + subcommand typo suggestions (both plain and --json)
+    assertEq(uptransRunCli(["uptrans", "version", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "emti-js", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emti-js", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundl", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "android", "bridg", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridg", "--json"]), 1)
+
+    dir = diagUxTmpDir("uptrans_cli_ux_test")
+    file.mkdirAll(dir + "/src")
+    file.writeAll(dir + "/src/app.up", """export func add(a: int, b: int) -> int {
+    return a + b
+}
+export func skipMe(xs: List<int>) -> int { return len(xs) }
+""")
+    file.writeAll(dir + "/src/broken.up", "func ( {")
+
+    # --json + --no-color across check, emit-js, emit-java, emit-swift, android bridge, ios bridge, web bundle
+    assertEq(uptransRunCli(["uptrans", "check", dir + "/src/app.up", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "check", dir + "/src/broken.up", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "check", dir + "/src", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "check", "--bogus", "--no-color"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/src/app.up", "-o", dir + "/out/app.js", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/src/broken.up", "-o", dir + "/out/bad.js", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/src/app.up", "--sourcemapp", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/src/app.up", "-o"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "-o", dir + "/web/bundle.js", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/broken.up", "-o", dir + "/web/bad.js", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "--minfy", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "-o"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "--html"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "--public-dir"]), 1)
+    assertEq(uptransRunCli(["uptrans", "web", "bundle", dir + "/src/app.up", "--inline-limit"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/app.up", "-o", dir + "/out/App.java", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/broken.up", "-o", dir + "/out/Bad.java", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/broken.up", "-o", dir + "/out/Bad.java", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/app.up", "--androdi", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/app.up", "-o"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/app.up", "--package"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-java", dir + "/src/app.up", "--class"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/app.up", "-o", dir + "/out/App.swift", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/broken.up", "-o", dir + "/out/Bad.swift", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/broken.up", "-o", dir + "/out/Bad.swift", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/app.up", "--modul", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/app.up", "-o"]), 1)
+    assertEq(uptransRunCli(["uptrans", "emit-swift", dir + "/src/app.up", "--module"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "-o", dir + "/ab", "--gradle", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "-o", dir + "/ab_plain", "--no-color"]), 0)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "--package", "999bad", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "--gradl", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "-o"]), 1)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "--package"]), 1)
+    assertEq(uptransRunCli(["uptrans", "android", "bridge", dir + "/src/app.up", "--lib"]), 1)
+
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "-o", dir + "/ib", "--spm", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "-o", dir + "/ib_plain", "--no-color"]), 0)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "--module", "9Bad", "--json"]), 1)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "--spmm", "--no-color"]), 1)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "-o"]), 1)
+    assertEq(uptransRunCli(["uptrans", "ios", "bridge", dir + "/src/app.up", "--module"]), 1)
+
+    # Also test directory emit-js with --json (ok & fail)
+    file.mkdirAll(dir + "/ok_dir")
+    file.writeAll(dir + "/ok_dir/ok.up", "export const v = 42\n")
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/ok_dir", "-o", dir + "/ok_js_dir", "--json"]), 0)
+    assertEq(uptransRunCli(["uptrans", "emit-js", dir + "/src", "-o", dir + "/bad_js_dir", "--json"]), 1)
+}

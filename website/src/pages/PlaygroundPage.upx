@@ -22,8 +22,96 @@ func hasJsxTag(source) {
     return false
 }
 
+const TARGET_TABS = [
+    { id: "js", label: "JS", icon: "ri-javascript-line", ariaLabel: "Emit ES2022 JavaScript" },
+    { id: "ts", label: "TS", icon: "ri-file-code-line", ariaLabel: "Emit TypeScript / JS + Declarations" },
+    { id: "java", label: "Java", icon: "ri-android-line", ariaLabel: "Emit Java 8 / Android SDK" },
+    { id: "swift", label: "Swift", icon: "ri-apple-line", ariaLabel: "Emit Swift 5.9 / iOS SDK" }
+]
+
+const OUTPUT_TABS = ["js", "map", "stdout"]
+
+func parseErrorLine(errText) {
+    const s = String(errText || "")
+    if !s { return 0 }
+    const m1 = new RegExp(":(\\d+):(\\d+)").exec(s)
+    if m1 { return parseInt(m1[1], 10) || 0 }
+    const m2 = new RegExp("\\b(?:line|Ln)\\s+(\\d+)", "i").exec(s)
+    if m2 { return parseInt(m2[1], 10) || 0 }
+    return 0
+}
+
+func mapUpTypeToTs(upTy) {
+    const t = String(upTy || "").trim()
+    if !t || t === "nil" || t === "void" { return "void" }
+    if t === "int" || t === "i32" || t === "i64" || t === "float" || t === "f64" { return "number" }
+    if t === "str" { return "string" }
+    if t === "bool" { return "boolean" }
+    if t.startsWith("List<") && t.endsWith(">") {
+        return mapUpTypeToTs(t.slice(5, t.length - 1)) + "[]"
+    }
+    if t.endsWith("?") {
+        return mapUpTypeToTs(t.slice(0, t.length - 1)) + " | null"
+    }
+    return t
+}
+
+func generateTsDeclarations(source, filename) {
+    const lines = String(source || "").split("\n")
+    const decls = ["// Auto-derived TypeScript declarations for " + (filename || "main.up")]
+    const fnRe = new RegExp("^(?:export\\s+)?func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*([^\\{\\=\\n]+))?")
+    const clsRe = new RegExp("^(?:export\\s+)?class\\s+([A-Za-z_][A-Za-z0-9_]*)")
+    for (let i = 0; i < lines.length; i = i + 1) {
+        const trimmed = lines[i].trim()
+        const fm = fnRe.exec(trimmed)
+        if fm {
+            const rawParams = fm[2].trim()
+            const mappedParams = rawParams
+                ? rawParams.split(",").map((part) => {
+                    const seg = part.trim()
+                    const colIdx = seg.indexOf(":")
+                    if colIdx < 0 { return seg + ": unknown" }
+                    return seg.slice(0, colIdx).trim() + ": " + mapUpTypeToTs(seg.slice(colIdx + 1))
+                }).join(", ")
+                : ""
+            const ret = fm[3] ? mapUpTypeToTs(fm[3].trim()) : "void"
+            decls.push("export declare function " + fm[1] + "(" + mappedParams + "): " + ret + ";")
+            continue
+        }
+        const cm = clsRe.exec(trimmed)
+        if cm {
+            decls.push("export declare class " + cm[1] + " {}")
+        }
+    }
+    return decls.join("\n") + "\n"
+}
+
+func handleTabListKeyDown(e, ids, currentId, onSelect, prefix) {
+    const idx = ids.indexOf(currentId)
+    if idx < 0 { return }
+    let nextIdx = -1
+    if e.key === "ArrowRight" {
+        nextIdx = (idx + 1) % ids.length
+    } else if e.key === "ArrowLeft" {
+        nextIdx = (idx - 1 + ids.length) % ids.length
+    } else if e.key === "Home" {
+        nextIdx = 0
+    } else if e.key === "End" {
+        nextIdx = ids.length - 1
+    }
+    if nextIdx >= 0 && nextIdx !== idx {
+        e.preventDefault()
+        const nextId = ids[nextIdx]
+        onSelect(nextId)
+        if typeof document !== "undefined" {
+            const btn = document.getElementById(prefix + "-" + nextId)
+            if btn && btn.focus { btn.focus() }
+        }
+    }
+}
+
 func inferTarget(source, explicitTarget) {
-    if explicitTarget === "java" || explicitTarget === "swift" || explicitTarget === "js" {
+    if explicitTarget === "java" || explicitTarget === "swift" || explicitTarget === "js" || explicitTarget === "ts" {
         return explicitTarget
     }
     const text = String(source || "")
@@ -304,20 +392,39 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
     const [outTab, setOutTab] = useState("js")
     const [htmlViewMode, setHtmlViewMode] = useState("rendered")
     const [copied, setCopied] = useState(false)
+    const [toastMsg, setToastMsg] = useState("")
     const [loading, setLoading] = useState(false)
     const [result, setResult] = useState(null)
     const reqIdRef = useRef(0)
+    const toastTimerRef = useRef(null)
+
+    const showToast = useCallback((msg) => {
+        setToastMsg(msg)
+        if toastTimerRef.current { clearTimeout(toastTimerRef.current) }
+        toastTimerRef.current = setTimeout(() => {
+            setToastMsg("")
+        }, 2200)
+    }, [])
+
+    useEffect(() => {
+        return () => {
+            if toastTimerRef.current { clearTimeout(toastTimerRef.current) }
+        }
+    }, [])
 
     const runTranspile = useCallback(async (srcCode, targetFile, nextTarget, presetFallback, presetBridge) => {
         const resolvedTarget = inferTarget(srcCode, nextTarget)
-        const resolvedFile = inferFilename(srcCode, targetFile, resolvedTarget)
+        const apiTarget = resolvedTarget === "ts" ? "js" : resolvedTarget
+        const resolvedFile = inferFilename(srcCode, targetFile, apiTarget)
         const reqId = reqIdRef.current + 1
         reqIdRef.current = reqId
         setLoading(true)
 
         const fallbackBridge = presetBridge || (resolvedTarget === "java"
             ? ANDROID_BRIDGE_SUMMARY
-            : (resolvedTarget === "swift" ? IOS_BRIDGE_SUMMARY : ""))
+            : (resolvedTarget === "swift"
+                ? IOS_BRIDGE_SUMMARY
+                : (resolvedTarget === "ts" ? generateTsDeclarations(srcCode, resolvedFile) : "")))
         const fallbackEmitted = presetFallback || (resolvedTarget === "java"
             ? ANDROID_EMITTED_JAVA_FALLBACK
             : (resolvedTarget === "swift" ? IOS_EMITTED_SWIFT_FALLBACK : ""))
@@ -331,7 +438,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             const resp = await fetch("/api/transpile", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ code: srcCode, filename: resolvedFile, target: resolvedTarget })
+                body: JSON.stringify({ code: srcCode, filename: resolvedFile, target: apiTarget })
             })
             if !resp.ok {
                 throw new Error("HTTP " + resp.status)
@@ -341,7 +448,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
 
             const outFilename = data.filename || resolvedFile
             const emittedCode = data.code || data.js || ""
-            const isUpx = resolvedTarget === "js" && (outFilename.endsWith(".upx") || (emittedCode && emittedCode.indexOf("react/jsx-runtime") >= 0))
+            const isUpx = apiTarget === "js" && (outFilename.endsWith(".upx") || (emittedCode && emittedCode.indexOf("react/jsx-runtime") >= 0))
 
             if !data.ok {
                 setFilename(outFilename)
@@ -355,7 +462,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: "",
                     error: data.error || "uptrans transpilation failed.",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || "uptrans emit-" + resolvedTarget,
+                    engine: data.engine || "uptrans emit-" + apiTarget,
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
@@ -390,15 +497,15 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                 const compiled = compileUpxComponent(emittedCode)
                 setResult({
                     ok: true,
-                    target: "js",
+                    target: resolvedTarget,
                     isUpx: true,
                     js: emittedCode,
-                    sourcemap: data.sourcemap || "",
+                    sourcemap: resolvedTarget === "ts" ? generateTsDeclarations(srcCode, outFilename) : (data.sourcemap || ""),
                     output: "",
                     outputError: "",
                     error: "",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || "uptrans emit-js",
+                    engine: resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js"),
                     filename: outFilename,
                     previewComponent: compiled.component,
                     previewName: compiled.name,
@@ -409,15 +516,15 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                 const localRun = runUpInBrowser(srcCode, false)
                 setResult({
                     ok: true,
-                    target: "js",
+                    target: resolvedTarget,
                     isUpx: false,
                     js: emittedCode,
-                    sourcemap: data.sourcemap || "",
+                    sourcemap: resolvedTarget === "ts" ? generateTsDeclarations(srcCode, outFilename) : (data.sourcemap || ""),
                     output: localRun.output || "",
                     outputError: localRun.ok ? "" : localRun.error,
                     error: "",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || "uptrans emit-js",
+                    engine: resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js"),
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
@@ -454,15 +561,15 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                 const fallback = runUpInBrowser(srcCode, false)
                 setResult({
                     ok: fallback.ok,
-                    target: "js",
+                    target: resolvedTarget,
                     isUpx: false,
                     js: fallback.js,
-                    sourcemap: "",
+                    sourcemap: resolvedTarget === "ts" ? generateTsDeclarations(srcCode, resolvedFile) : "",
                     output: fallback.output,
                     outputError: fallback.ok ? "" : fallback.error,
                     error: fallback.error,
                     elapsedMs: fallback.elapsedMs || 0,
-                    engine: "local fallback",
+                    engine: resolvedTarget === "ts" ? "local fallback (.d.ts)" : "local fallback",
                     filename: resolvedFile,
                     previewComponent: null,
                     previewName: "",
@@ -472,7 +579,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             } else {
                 setResult({
                     ok: false,
-                    target: "js",
+                    target: resolvedTarget,
                     isUpx: true,
                     js: "",
                     sourcemap: "",
@@ -534,6 +641,14 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         runTranspile(preset.code, preset.filename, preset.target || "js", preset.fallbackOutput || "", preset.bridgeSummary || "")
     }
 
+    const selectTarget = (nextTarget) => {
+        setTarget(nextTarget)
+        setCopied(false)
+        const nextFile = inferFilename(code, filename, nextTarget === "ts" ? "js" : nextTarget)
+        setFilename(nextFile)
+        runTranspile(code, nextFile, nextTarget, "", "")
+    }
+
     const copyActiveText = () => {
         if !result { return }
         const text = outTab === "map" ? result.sourcemap : (outTab === "stdout" ? result.output : result.js)
@@ -542,16 +657,22 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             navigator.clipboard.writeText(text).catch(() => {})
         }
         setCopied(true)
+        const copiedLabel = outTab === "map" ? mapTabLabel : (outTab === "stdout" ? "Live Output" : codeTabLabel)
+        showToast("Copied " + copiedLabel + " to clipboard")
         setTimeout(() => setCopied(false), 1600)
     }
 
     const activeTarget = result ? result.target : target
     const codeTabLabel = activeTarget === "java"
         ? "Emitted Java 8"
-        : (activeTarget === "swift" ? "Emitted Swift 5.9" : "Emitted ES2022 JS")
+        : (activeTarget === "swift"
+            ? "Emitted Swift 5.9"
+            : (activeTarget === "ts" ? "Emitted ES2022 JS" : "Emitted ES2022 JS"))
     const mapTabLabel = activeTarget === "java"
         ? "JNI & Gradle Bridge"
-        : (activeTarget === "swift" ? "C-ABI & SPM Bridge" : "Source Map v3")
+        : (activeTarget === "swift"
+            ? "C-ABI & SPM Bridge"
+            : (activeTarget === "ts" ? "TypeScript .d.ts" : "Source Map v3"))
 
     const statusLabel = loading
         ? "compiling..."
@@ -559,29 +680,39 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             ? "ready"
             : (result.ok ? result.engine + " | " + result.elapsedMs + " ms" : "error | " + result.elapsedMs + " ms"))
 
-    const canCopy = Boolean(result && result.ok && ((outTab === "js" && result.js) || (outTab === "map" && result.sourcemap)))
+    const activeErrorMsg = result ? (result.error || result.outputError || result.previewError || "") : ""
+    const activeErrorLine = parseErrorLine(activeErrorMsg)
+
+    const canCopy = Boolean(result && result.ok && (
+        (outTab === "js" && result.js)
+        || (outTab === "map" && result.sourcemap)
+        || (outTab === "stdout" && result.output)
+    ))
+
+    const presetIds = PLAYGROUND_PRESETS.map((p) => p.id)
+    const targetIds = TARGET_TABS.map((t) => t.id)
 
     let outputPanel = null
     if !result {
-        outputPanel = <div className="pg-idle">
+        outputPanel = <div className="pg-idle" role="tabpanel" aria-label="Transpiler output">
             <i className="ri-terminal-line" aria-hidden="true" />
-            <span>{loading ? "Compiling with uptrans..." : <>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to inspect emitted JS, Java 8, or Swift 5.9 output live.</>}</span>
+            <span>{loading ? "Compiling with uptrans..." : <>Click <strong>Transpile & Run</strong> or press <code>Ctrl+Enter</code> to inspect emitted JS, TS, Java 8, or Swift 5.9 output live.</>}</span>
         </div>
     } else if outTab === "js" {
         outputPanel = result.ok
-            ? <pre className="pg-output">{highlightCode(result.js, activeTarget)}</pre>
-            : <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+            ? <pre className="pg-output" role="tabpanel" aria-label={codeTabLabel}>{highlightCode(result.js, activeTarget === "ts" ? "js" : activeTarget)}</pre>
+            : <pre className="pg-output" role="tabpanel" aria-label={codeTabLabel}><div className="pg-error" role="alert" aria-live="assertive">Error: {result.error}</div></pre>
     } else if outTab === "map" {
         if !result.ok {
-            outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+            outputPanel = <pre className="pg-output" role="tabpanel" aria-label={mapTabLabel}><div className="pg-error" role="alert" aria-live="assertive">Error: {result.error}</div></pre>
         } else if result.sourcemap {
-            outputPanel = <pre className="pg-output">{result.sourcemap}</pre>
+            outputPanel = <pre className="pg-output" role="tabpanel" aria-label={mapTabLabel}>{result.sourcemap}</pre>
         } else {
-            outputPanel = <pre className="pg-output">Source map unavailable for this run.</pre>
+            outputPanel = <pre className="pg-output" role="tabpanel" aria-label={mapTabLabel}>Source map unavailable for this run.</pre>
         }
     } else {
         if !result.ok {
-            outputPanel = <pre className="pg-output"><div className="pg-error">Error: {result.error}</div></pre>
+            outputPanel = <pre className="pg-output" role="tabpanel" aria-label="Live Output"><div className="pg-error" role="alert" aria-live="assertive">Error: {result.error}</div></pre>
         } else if result.target === "java" {
             outputPanel = <AndroidInteractivePreview onZoomImage={onZoomImage} />
         } else if result.target === "swift" {
@@ -589,7 +720,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         } else if result.isUpx {
             if result.previewComponent {
                 const PreviewComp = result.previewComponent
-                outputPanel = <div className="pg-preview-stage">
+                outputPanel = <div className="pg-preview-stage" role="tabpanel" aria-label="Live Output">
                     <div className="pg-preview-meta">
                         <span className="pg-preview-tag">
                             <i className="ri-reactjs-line" aria-hidden="true" />
@@ -604,9 +735,9 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     </div>
                 </div>
             } else if result.previewError {
-                outputPanel = <pre className="pg-output"><div className="pg-error">Preview error: {result.previewError}</div></pre>
+                outputPanel = <pre className="pg-output" role="tabpanel" aria-label="Live Output"><div className="pg-error" role="alert" aria-live="assertive">Preview error: {result.previewError}</div></pre>
             } else {
-                outputPanel = <div className="pg-preview-stage">
+                outputPanel = <div className="pg-preview-stage" role="tabpanel" aria-label="Live Output">
                     <div className="pg-preview-meta">
                         <span className="pg-preview-tag">
                             <i className="ri-reactjs-line" aria-hidden="true" />
@@ -619,7 +750,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             }
         } else if looksLikeHtml(result.output) && !result.outputError {
             const safeHtml = sanitizePreviewHtml(result.output)
-            outputPanel = <div className="pg-preview-stage">
+            outputPanel = <div className="pg-preview-stage" role="tabpanel" aria-label="Live Output">
                 <div className="pg-preview-meta">
                     <span className="pg-preview-tag">
                         <i className="ri-layout-4-line" aria-hidden="true" />
@@ -647,9 +778,9 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     : <pre className="pg-output pg-output-inline">{result.output}</pre>}
             </div>
         } else {
-            outputPanel = <pre className="pg-output">
+            outputPanel = <pre className="pg-output" role="tabpanel" aria-label="Live Output">
                 {result.output}
-                {result.outputError && <div className="pg-error">{result.output ? "\n" : ""}Error: {result.outputError}</div>}
+                {result.outputError && <div className="pg-error" role="alert" aria-live="assertive">{result.output ? "\n" : ""}Error: {result.outputError}</div>}
             </pre>
         }
     }
@@ -662,21 +793,52 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
 
     return <div className="section-tight">
         <div className="container">
-            <h1 className="section-title" style={{ marginBottom: "18px" }}>Playground</h1>
+            <div className="pg-head-row">
+                <h1 className="section-title" style={{ marginBottom: "0" }}>Playground</h1>
+                <div className="tab-strip tab-strip-compact pg-target-tabs" role="tablist" aria-label="Compilation target">
+                    {TARGET_TABS.map((t) => {
+                        const isSel = target === t.id
+                        return <button
+                            key={t.id}
+                            id={"pg-target-" + t.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSel}
+                            aria-label={t.ariaLabel}
+                            tabIndex={isSel ? 0 : -1}
+                            className={isSel ? "tab-btn is-active" : "tab-btn"}
+                            onClick={() => selectTarget(t.id)}
+                            onKeyDown={(e) => handleTabListKeyDown(e, targetIds, target, selectTarget, "pg-target")}
+                        >
+                            <i className={t.icon} aria-hidden="true" style={{ marginRight: "5px" }} />
+                            <span>{t.label}</span>
+                        </button>
+                    })}
+                </div>
+            </div>
 
             <div className="pg-tabs-bar">
                 <div className="tab-strip" role="tablist" aria-label="Transpiler presets">
-                    {PLAYGROUND_PRESETS.map((p) => <button
-                        key={p.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={presetId === p.id}
-                        className={presetId === p.id ? "tab-btn is-active" : "tab-btn"}
-                        onClick={() => selectPreset(p)}
-                    >
-                        <i className={presetIcon(p)} aria-hidden="true" style={{ marginRight: "6px" }} />
-                        <span>{p.label}</span>
-                    </button>)}
+                    {PLAYGROUND_PRESETS.map((p) => {
+                        const isSel = presetId === p.id
+                        return <button
+                            key={p.id}
+                            id={"pg-preset-" + p.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSel}
+                            tabIndex={isSel ? 0 : -1}
+                            className={isSel ? "tab-btn is-active" : "tab-btn"}
+                            onClick={() => selectPreset(p)}
+                            onKeyDown={(e) => handleTabListKeyDown(e, presetIds, presetId, (nextId) => {
+                                const found = PLAYGROUND_PRESETS.find((item) => item.id === nextId)
+                                if found { selectPreset(found) }
+                            }, "pg-preset")}
+                        >
+                            <i className={presetIcon(p)} aria-hidden="true" style={{ marginRight: "6px" }} />
+                            <span>{p.label}</span>
+                        </button>
+                    })}
                 </div>
             </div>
 
@@ -694,8 +856,16 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                         onChange={(next) => setCode(next)}
                         onRun={handleRun}
                         ariaLabel="uptrans source editor"
+                        errorLine={activeErrorLine}
+                        errorMessage={activeErrorMsg}
                     />
-                    <button type="button" className="pg-run-bar" onClick={handleRun} disabled={loading}>
+                    <button
+                        type="button"
+                        className="pg-run-bar"
+                        onClick={handleRun}
+                        disabled={loading}
+                        aria-label="Transpile and run source code"
+                    >
                         <span className="pg-run-bar-main">
                             <i className={loading ? "ri-loader-4-line" : "ri-play-fill"} aria-hidden="true" />
                             <span>{loading ? "Transpiling..." : "Transpile & Run"}</span>
@@ -708,44 +878,62 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     <div className="pg-bar pg-bar-tabs">
                         <div className="tab-strip tab-strip-compact" role="tablist" aria-label="Output view">
                             <button
+                                id="pg-out-js"
                                 type="button"
                                 role="tab"
                                 aria-selected={outTab === "js"}
+                                tabIndex={outTab === "js" ? 0 : -1}
                                 className={outTab === "js" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("js")}
+                                onKeyDown={(e) => handleTabListKeyDown(e, OUTPUT_TABS, outTab, setOutTab, "pg-out")}
                             >
                                 {codeTabLabel}
                             </button>
                             <button
+                                id="pg-out-map"
                                 type="button"
                                 role="tab"
                                 aria-selected={outTab === "map"}
+                                tabIndex={outTab === "map" ? 0 : -1}
                                 className={outTab === "map" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("map")}
+                                onKeyDown={(e) => handleTabListKeyDown(e, OUTPUT_TABS, outTab, setOutTab, "pg-out")}
                             >
                                 {mapTabLabel}
                             </button>
                             <button
+                                id="pg-out-stdout"
                                 type="button"
                                 role="tab"
                                 aria-selected={outTab === "stdout"}
+                                tabIndex={outTab === "stdout" ? 0 : -1}
                                 className={outTab === "stdout" ? "tab-btn is-active" : "tab-btn"}
                                 onClick={() => setOutTab("stdout")}
+                                onKeyDown={(e) => handleTabListKeyDown(e, OUTPUT_TABS, outTab, setOutTab, "pg-out")}
                             >
                                 Live Output
                             </button>
                         </div>
                         <div className="code-actions">
-                            {canCopy && <button type="button" className="code-action-btn" onClick={copyActiveText} aria-label={"Copy " + (outTab === "map" ? mapTabLabel : codeTabLabel)}>
+                            {canCopy && <button
+                                type="button"
+                                className="code-action-btn"
+                                onClick={copyActiveText}
+                                aria-label={"Copy " + (outTab === "map" ? mapTabLabel : (outTab === "stdout" ? "Live Output" : codeTabLabel))}
+                            >
                                 <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                                 <span>{copied ? "Copied" : "Copy"}</span>
                             </button>}
-                            <span className="chart-unit tnum">{statusLabel}</span>
+                            <span className="chart-unit tnum" role="status" aria-live="polite">{statusLabel}</span>
                         </div>
                     </div>
                     {outputPanel}
                 </div>
             </div>
         </div>
+        {toastMsg && <div className="pg-toast" role="status" aria-live="polite">
+            <i className="ri-check-line" aria-hidden="true" />
+            <span>{toastMsg}</span>
+        </div>}
     </div>
 }

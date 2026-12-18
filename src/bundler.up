@@ -62,6 +62,7 @@ class BundleResult {
     moduleCount: int
     assetCount: int
     diags: List<Diag>
+    warnings: List<str>
     errMsg: str
 
     func init() {
@@ -72,6 +73,7 @@ class BundleResult {
         this.moduleCount = 0
         this.assetCount = 0
         this.diags = List<Diag>()
+        this.warnings = List<str>()
         this.errMsg = ""
     }
 }
@@ -351,6 +353,10 @@ class ModuleGraph {
     cssFiles: List<str>
     externalPkgs: List<str>
     visited: Map<str, int>
+    visiting: Map<str, int>
+    stack: List<str>
+    seenCycles: Map<str, int>
+    warnings: List<str>
     sources: Map<str, str>
     diags: List<Diag>
     errMsg: str
@@ -361,12 +367,41 @@ class ModuleGraph {
         this.cssFiles = List<str>()
         this.externalPkgs = List<str>()
         this.visited = Map<str, int>()
+        this.visiting = Map<str, int>()
+        this.stack = List<str>()
+        this.seenCycles = Map<str, int>()
+        this.warnings = List<str>()
         this.sources = Map<str, str>()
         this.diags = List<Diag>()
         this.errMsg = ""
     }
 
+    func recordCycle(targetPath: str, projectRoot: str) -> nil {
+        startIdx = 0
+        for si in range(len(this.stack)) {
+            if this.stack[si] == targetPath {
+                startIdx = si
+                break
+            }
+        }
+        sb = StrBuf()
+        for si in range(startIdx, len(this.stack)) {
+            sb.append(smNormalizeSourcePath(this.stack[si], projectRoot, ""))
+            sb.append(" -> ")
+        }
+        sb.append(smNormalizeSourcePath(targetPath, projectRoot, ""))
+        cycleKey = sb.str()
+        if !this.seenCycles.has(cycleKey) {
+            this.seenCycles[cycleKey] = 1
+            this.warnings.push("circular import detected: " + cycleKey)
+        }
+    }
+
     func walk(filePath: str, projectRoot: str) -> nil {
+        if this.visiting.has(filePath) && this.visiting[filePath] == 1 {
+            this.recordCycle(filePath, projectRoot)
+            return
+        }
         if this.visited.has(filePath) { return }
         if !file.exists(filePath) {
             this.visited[filePath] = 1
@@ -381,8 +416,14 @@ class ModuleGraph {
     }
 
     func walkExistingDir(filePath: str, baseDir: str, projectRoot: str) -> nil {
+        if this.visiting.has(filePath) && this.visiting[filePath] == 1 {
+            this.recordCycle(filePath, projectRoot)
+            return
+        }
         if this.visited.has(filePath) { return }
         this.visited[filePath] = 1
+        this.visiting[filePath] = 1
+        this.stack.push(filePath)
         src = file.readAll(filePath)
         specs = bundleScanImports(src, filePath.endsWith(".up"))
         for i in range(len(specs)) {
@@ -392,6 +433,10 @@ class ModuleGraph {
             if sp.startsWith("./") && !sp.contains("..") && !sp.endsWith(".css") && !sp.endsWith(".json") {
                 tail = sp.readN(2, len(sp) - 2).toStr()
                 candUp = baseDir + "/" + tail + ".up"
+                if this.visiting.has(candUp) && this.visiting[candUp] == 1 {
+                    this.recordCycle(candUp, projectRoot)
+                    continue
+                }
                 if this.visited.has(candUp) { continue }
                 if file.exists(candUp) {
                     if !tail.contains("/") {
@@ -399,7 +444,11 @@ class ModuleGraph {
                     } else {
                         this.walkExistingDir(candUp, loaderDirOf(candUp), projectRoot)
                     }
-                    if this.errMsg != "" { return }
+                    if this.errMsg != "" {
+                        this.visiting[filePath] = 0
+                        this.stack.pop()
+                        return
+                    }
                     continue
                 }
             }
@@ -414,9 +463,15 @@ class ModuleGraph {
                 this.externalPkgs.push(sp)
             } else if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" || tgt.kind == "js" {
                 this.walk(tgt.resolvedPath, projectRoot)
-                if this.errMsg != "" { return }
+                if this.errMsg != "" {
+                    this.visiting[filePath] = 0
+                    this.stack.pop()
+                    return
+                }
             }
         }
+        this.visiting[filePath] = 0
+        this.stack.pop()
         this.order.push(filePath)
         this.orderSources.push(src)
     }
@@ -1424,6 +1479,9 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     } else {
         useScopeHoist = opts.minify && bundleCheckScopeHoistCollectLines(modJsList, topNames, modLinesList)
     }
+    if len(g.warnings) > 0 {
+        useScopeHoist = false
+    }
 
     wroteMapDirectly = false
     mapSb = StrBuf()
@@ -1944,6 +2002,7 @@ func bundleNativePure(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry) ->
     res.ok = true
     res.outJsPath = outJs
     res.moduleCount = nMods
+    res.warnings = g.warnings
     return res
 }
 
@@ -1985,6 +2044,7 @@ func bundleWeb(opts: BundleOptions) -> BundleResult {
     res.moduleCount = nr.moduleCount
     res.assetCount = nr.assetCount
     res.diags = nr.diags
+    res.warnings = nr.warnings
     res.errMsg = nr.errMsg
     return res
 }

@@ -18,19 +18,40 @@ func computeCaretCoords(code, cursorOffset, scrollTop, scrollLeft) {
     return { top: top, left: left, line: lineIdx + 1, col: colIdx + 1 }
 }
 
-export func PlaygroundEditor({ value, onChange, onRun, ariaLabel }) {
+export func PlaygroundEditor({ value, onChange, onRun, ariaLabel, errorLine, errorMessage }) {
     const [items, setItems] = useState([])
     const [activeIdx, setActiveIdx] = useState(0)
     const [replaceStart, setReplaceStart] = useState(0)
     const [caret, setCaret] = useState({ top: 44, left: 16, line: 1, col: 1 })
+    const [scrollTop, setScrollTop] = useState(0)
     const taRef = useRef(null)
     const hlRef = useRef(null)
 
     const syncScroll = (e) => {
+        const nextTop = e.target.scrollTop
+        setScrollTop(nextTop)
         if hlRef.current {
-            hlRef.current.scrollTop = e.target.scrollTop
+            hlRef.current.scrollTop = nextTop
             hlRef.current.scrollLeft = e.target.scrollLeft
         }
+    }
+
+    const jumpToErrorLine = () => {
+        if !errorLine || errorLine < 1 || !taRef.current { return }
+        const lines = String(value || "").split("\n")
+        const clamped = Math.min(errorLine, lines.length)
+        let offset = 0
+        for (let i = 0; i < clamped - 1; i = i + 1) {
+            offset = offset + lines[i].length + 1
+        }
+        const endOffset = offset + (lines[clamped - 1] ? lines[clamped - 1].length : 0)
+        const targetScroll = Math.max(0, (clamped - 3) * 21.45)
+        taRef.current.focus()
+        taRef.current.scrollTop = targetScroll
+        setScrollTop(targetScroll)
+        if hlRef.current { hlRef.current.scrollTop = targetScroll }
+        taRef.current.setSelectionRange(offset, endOffset)
+        setCaret(computeCaretCoords(value, offset, targetScroll, taRef.current.scrollLeft))
     }
 
     const closePopup = () => {
@@ -245,8 +266,17 @@ export func PlaygroundEditor({ value, onChange, onRun, ariaLabel }) {
         if items.length > 0 { closePopup() }
     }
 
+    const hasErrorLine = Number(errorLine) > 0
+    const errHighlightTop = hasErrorLine ? (16 + (Number(errorLine) - 1) * 21.45 - scrollTop) : -999
+
     return <div className="pg-editor-wrap">
         <div className="pg-editor-stack">
+            {hasErrorLine && errHighlightTop >= -24 && errHighlightTop <= 420 && <div
+                className="pg-error-line-hl"
+                style={{ top: errHighlightTop + "px" }}
+                aria-hidden="true"
+                data-error-line={errorLine}
+            />}
             <pre ref={hlRef} className="pg-editor pg-editor-hl" aria-hidden="true"><code>{highlightCode(value + "\n", "up")}</code></pre>
             <textarea
                 ref={taRef}
@@ -259,6 +289,7 @@ export func PlaygroundEditor({ value, onChange, onRun, ariaLabel }) {
                 onBlur={() => setTimeout(closePopup, 140)}
                 spellCheck={false}
                 aria-label={ariaLabel || "up source editor"}
+                aria-invalid={hasErrorLine ? true : undefined}
                 aria-autocomplete="list"
                 aria-expanded={items.length > 0}
             />
@@ -293,7 +324,18 @@ export func PlaygroundEditor({ value, onChange, onRun, ariaLabel }) {
 
         <div className="pg-editor-foot">
             <span className="tnum">Ln {caret.line}, Col {caret.col}</span>
-            <span className="pg-editor-hints">Ctrl+Space IntelliSense, Tab accept, Ctrl+Enter run</span>
+            {hasErrorLine
+                ? <button
+                    type="button"
+                    className="pg-editor-err-jump"
+                    onClick={jumpToErrorLine}
+                    aria-label={"Jump to error on line " + errorLine}
+                    title={errorMessage || ("Error on line " + errorLine)}
+                >
+                    <i className="ri-error-warning-line" aria-hidden="true" />
+                    <span>Error Ln {errorLine}</span>
+                </button>
+                : <span className="pg-editor-hints">Ctrl+Space IntelliSense, Tab accept, Ctrl+Enter run</span>}
         </div>
     </div>
 }

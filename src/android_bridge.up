@@ -19,6 +19,7 @@ class AndroidBridgeResult {
     manifestPath: str
     kotlinSamplePath: str
     exportedFuncs: List<str>
+    warnings: List<str>
 
     func init(ok: bool, errMsg: str, outDir: str) {
         this.ok = ok
@@ -31,6 +32,7 @@ class AndroidBridgeResult {
         this.manifestPath = ""
         this.kotlinSamplePath = ""
         this.exportedFuncs = List<str>()
+        this.warnings = List<str>()
     }
 }
 
@@ -384,24 +386,56 @@ func androidIsJniBoundaryType(jty: str) -> bool {
     }
 }
 
+func androidIsValidPkg(pkg: str) -> bool {
+    if pkg == "" { return false }
+    segs = pkg.split(".")
+    for si in range(len(segs)) {
+        seg = segs[si]
+        if len(seg) == 0 { return false }
+        b0 = seg.byteAt(0)
+        if !((b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95) { return false }
+        for ci in range(1, len(seg)) {
+            bc = seg.byteAt(ci)
+            if !((bc >= 65 && bc <= 90) || (bc >= 97 && bc <= 122) || (bc >= 48 && bc <= 57) || bc == 95) { return false }
+        }
+    }
+    return true
+}
+
+func androidIsValidLibName(libName: str) -> bool {
+    if libName == "" { return false }
+    for ci in range(len(libName)) {
+        bc = libName.byteAt(ci)
+        if !((bc >= 65 && bc <= 90) || (bc >= 97 && bc <= 122) || (bc >= 48 && bc <= 57) || bc == 95 || bc == 45) { return false }
+    }
+    return true
+}
+
 func uptransGenerateAndroidBridge(srcPath: str, outDir: str, pkg: str, libName: str, withGradle: bool) -> AndroidBridgeResult {
     if !file.exists(srcPath) {
         return AndroidBridgeResult(false, "source file not found: " + srcPath, outDir)
+    }
+    if pkg == "" { pkg = "dev.uplang.android" }
+    if libName == "" { libName = "upapp" }
+    if !androidIsValidPkg(pkg) {
+        return AndroidBridgeResult(false, "invalid Android package name '" + pkg + "' (expected dot-separated Java identifiers like dev.uplang.android)", outDir)
+    }
+    if !androidIsValidLibName(libName) {
+        return AndroidBridgeResult(false, "invalid Android native library name '" + libName + "' (use letters, digits, '_' or '-')", outDir)
     }
     src = file.readAll(srcPath)
     p = UsParser(src, srcPath)
     p.parseProgram()
     if len(p.errs) > 0 {
-        return AndroidBridgeResult(false, "parse error: " + p.errs[0], outDir)
+        return AndroidBridgeResult(false, "parse error in " + srcPath + ": " + p.errs[0], outDir)
     }
 
     clsName = javaClassNameFromPath(srcPath)
-    if pkg == "" { pkg = "dev.uplang.android" }
-    if libName == "" { libName = "upapp" }
 
     hasUiHooks = false
     extraDecls = List<str>()
     expFuncs = List<str>()
+    warnings = List<str>()
     jniFnNames = List<str>()
     jniFnRets = List<str>()
     jniFnParams = List<List<str>>()
@@ -416,8 +450,12 @@ func uptransGenerateAndroidBridge(srcPath: str, outDir: str, pkg: str, libName: 
             } else if fn != "main" && !fn.startsWith("_") {
                 rt = javaMapType(st.s2)
                 if rt == "" { rt = "void" }
-                if !androidIsJniBoundaryType(rt) { continue }
+                if !androidIsJniBoundaryType(rt) {
+                    warnings.push("skipped JNI export '" + fn + "': unsupported return type '" + st.s2 + "' (use primitives, str, or serialize complex types as JSON str)")
+                    continue
+                }
                 allJniSafe = true
+                badParam = ""
                 ps = StrBuf()
                 ptList = List<str>()
                 for pi in range(len(st.kids)) {
@@ -426,6 +464,7 @@ func uptransGenerateAndroidBridge(srcPath: str, outDir: str, pkg: str, libName: 
                     pty = javaMapType(pn.s2)
                     if pty == "" || pty == "void" || !androidIsJniBoundaryType(pty) {
                         allJniSafe = false
+                        badParam = pn.s1 + ": " + pn.s2
                         break
                     }
                     ptList.push(pty)
@@ -437,6 +476,8 @@ func uptransGenerateAndroidBridge(srcPath: str, outDir: str, pkg: str, libName: 
                     jniFnNames.push(fn)
                     jniFnRets.push(rt)
                     jniFnParams.push(ptList)
+                } else {
+                    warnings.push("skipped JNI export '" + fn + "': unsupported parameter '" + badParam + "' (use primitives, str, or serialize complex types as JSON str)")
                 }
             }
         }
@@ -455,6 +496,7 @@ func uptransGenerateAndroidBridge(srcPath: str, outDir: str, pkg: str, libName: 
 
     res = AndroidBridgeResult(true, "", outDir)
     res.exportedFuncs = expFuncs
+    res.warnings = warnings
     res.bridgeJavaPath = javaDir + "/" + clsName + "Bridge.java"
     res.sdkAdapterPath = javaDir + "/" + clsName + "Sdk.java"
     file.writeAll(res.bridgeJavaPath, androidGenerateBridgeJava(pkg, clsName, libName, hasUiHooks, extraDecls))

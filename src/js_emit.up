@@ -5,7 +5,6 @@ import file
 import TokKind from token
 import NodeKind, Node from ast
 import loaderDirOf from loader
-import upCanonBuiltin from types
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagPrivate, usFlagReadonly, usFlagExport, usFlagSide, usFlagRecv from upx_ast
 import UsParser from upx_parser

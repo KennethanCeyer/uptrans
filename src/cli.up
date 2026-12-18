@@ -5,11 +5,12 @@ import os
 import io
 import file
 import process
-import Diag, diagRender from diag
+import Diag, diagColorEnabled, diagAnsi, diagRenderWithColor, diagSuggest from diag
 import loaderDirOf from loader
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import UsNode from upx_ast
+import smAppendJsonEscape from sourcemap
 import BundleOptions, bundleParseAny, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot, bundleCollectSourceFiles from bundler
 import interopLoadTypes from js_interop
 import usLspRun from uptrans_lsp
@@ -18,37 +19,181 @@ import uptransGenerateAndroidBridge from android_bridge
 import uptransEmitSwift from swift_emit
 import uptransGenerateIosBridge from ios_bridge
 
+func uptransVersionStr() -> str {
+    return "0.2.2"
+}
+
 func uptransUsage() -> str {
     return """uptrans 0.2.2 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
 
 Usage:
-  uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--no-check]
-  uptrans emit-java <in.up> -o <out.java|dir> [--package <pkg>] [--class <Name>] [--android]
-  uptrans emit-swift <in.up> -o <out.swift|dir> [--module <Name>]
-  uptrans android bridge <in.up> -o <out_dir> [--package <pkg>] [--lib <name>] [--gradle]
-  uptrans ios bridge <in.up> -o <out_dir> [--module <Name>] [--spm]
-  uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check]
-  uptrans check <file.up|file.upx|dir>          Strict static type-check (.up.d.type + .d.ts)
-  uptrans lsp                                   Start uptrans Language Server (stdio)
-  uptrans version                               Print version"""
+  uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--no-check] [--json] [--no-color]
+  uptrans emit-java <in.up> -o <out.java|dir> [--package <pkg>] [--class <Name>] [--android] [--json] [--no-color]
+  uptrans emit-swift <in.up> -o <out.swift|dir> [--module <Name>] [--json] [--no-color]
+  uptrans android bridge <in.up> -o <out_dir> [--package <pkg>] [--lib <name>] [--gradle] [--json] [--no-color]
+  uptrans ios bridge <in.up> -o <out_dir> [--module <Name>] [--spm] [--json] [--no-color]
+  uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--compress] [--html f] [--public-dir d] [--no-check] [--json] [--no-color]
+  uptrans check <file.up|file.upx|dir> [--json] [--no-color]    Strict static type-check (.up.d.type + .d.ts)
+  uptrans lsp                                                   Start uptrans Language Server (stdio)
+  uptrans version [--json]                                      Print version
+
+Global Flags & Environment:
+  --json       Emit machine-readable JSON diagnostics and build summary
+  --no-color   Disable ANSI terminal colors (also honors NO_COLOR=1)"""
 }
 
-func uptransPrintDiags(diags: List<Diag>, sources: Map<str, str>) -> nil {
+func cliHasFlag(args: List<str>, flag: str) -> bool {
+    for i in range(len(args)) {
+        if args[i] == flag { return true }
+    }
+    return false
+}
+
+func cliUseColor(args: List<str>, jsonMode: bool) -> bool {
+    if jsonMode || cliHasFlag(args, "--no-color") { return false }
+    return diagColorEnabled()
+}
+
+func cliFormatBytes(n: int) -> str {
+    if n < 1024 { return str(n) + " B" }
+    kbWhole = n // 1024
+    kbTenths = ((n % 1024) * 10) // 1024
+    return str(kbWhole) + "." + str(kbTenths) + " KB"
+}
+
+func cliFormatWarnings(n: int) -> str {
+    if n == 1 { return "1 warning" }
+    return str(n) + " warnings"
+}
+
+func cliSafeFileSize(p: str) -> int {
+    if p == "" || !file.exists(p) || file.isDir(p) { return 0 }
+    sz = file.size(p)
+    if sz < 0 { return 0 }
+    return sz
+}
+
+func cliTotalOutBytes(paths: List<str>) -> int {
+    total = 0
+    for i in range(len(paths)) {
+        total += cliSafeFileSize(paths[i])
+    }
+    return total
+}
+
+func cliBuildJsonSummary(ok: bool, command: str, target: str, elapsedMs: int, outPaths: List<str>, warnings: List<str>, errors: List<str>, diags: List<Diag>, hint: str) -> str {
+    sb = StrBuf()
+    sb.append("{\"ok\":")
+    if ok { sb.append("true") } else { sb.append("false") }
+    sb.append(",\"version\":")
+    smAppendJsonEscape(sb, uptransVersionStr())
+    sb.append(",\"command\":")
+    smAppendJsonEscape(sb, command)
+    sb.append(",\"target\":")
+    smAppendJsonEscape(sb, target)
+    sb.append(",\"elapsedMs\":" + str(elapsedMs))
+    totalBytes = cliTotalOutBytes(outPaths)
+    sb.append(",\"totalBytes\":" + str(totalBytes))
+    sb.append(",\"outputs\":[")
+    for i in range(len(outPaths)) {
+        if i > 0 { sb.append(",") }
+        sb.append("{\"path\":")
+        smAppendJsonEscape(sb, outPaths[i])
+        sb.append(",\"bytes\":" + str(cliSafeFileSize(outPaths[i])) + "}")
+    }
+    sb.append("],\"warningCount\":" + str(len(warnings)) + ",\"warnings\":[")
+    for i in range(len(warnings)) {
+        if i > 0 { sb.append(",") }
+        smAppendJsonEscape(sb, warnings[i])
+    }
+    sb.append("],\"errorCount\":" + str(len(errors)) + ",\"errors\":[")
+    for i in range(len(errors)) {
+        if i > 0 { sb.append(",") }
+        smAppendJsonEscape(sb, errors[i])
+    }
+    sb.append("],\"diagnostics\":[")
     for i in range(len(diags)) {
-        io.eprintln(diagRender(diags[i], sources))
+        if i > 0 { sb.append(",") }
+        d = diags[i]
+        sb.append("{\"severity\":\"error\",\"code\":")
+        smAppendJsonEscape(sb, d.code)
+        sb.append(",\"message\":")
+        smAppendJsonEscape(sb, d.msg)
+        sb.append(",\"file\":")
+        smAppendJsonEscape(sb, d.file)
+        sb.append(",\"line\":" + str(d.line) + ",\"col\":" + str(d.col))
+        if d.help != "" {
+            sb.append(",\"help\":")
+            smAppendJsonEscape(sb, d.help)
+        }
+        sb.append("}")
+    }
+    sb.append("]")
+    if hint != "" {
+        sb.append(",\"hint\":")
+        smAppendJsonEscape(sb, hint)
+    }
+    sb.append("}")
+    return sb.str()
+}
+
+func cliPrintError(prefix: str, msg: str, hint: str, useColor: bool) -> nil {
+    io.eprintln(diagAnsi("1;31", prefix, useColor) + ": " + msg)
+    if hint != "" {
+        io.eprintln(diagAnsi("1;36", "hint", useColor) + ": " + hint)
     }
 }
 
-func uptransCheckOneFile(fp: str, reg: TypeRegistry) -> int {
+func cliPrintWarnings(warnings: List<str>, useColor: bool) -> nil {
+    for i in range(len(warnings)) {
+        io.eprintln(diagAnsi("1;33", "warning", useColor) + ": " + warnings[i])
+    }
+}
+
+func cliEmitFailure(command: str, target: str, msg: str, hint: str, diags: List<Diag>, jsonMode: bool, useColor: bool, t0: int) -> int {
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
+    if jsonMode {
+        errs = List<str>()
+        errs.push(msg)
+        print(cliBuildJsonSummary(false, command, target, elapsed, List<str>(), List<str>(), errs, diags, hint))
+        return 1
+    }
+    cliPrintError("uptrans " + command, msg, hint, useColor)
+    return 1
+}
+
+func cliUnknownFlag(command: str, target: str, badFlag: str, allowed: List<str>, jsonMode: bool, useColor: bool, t0: int) -> int {
+    sug = diagSuggest(badFlag, allowed)
+    hint = ""
+    if sug != "" {
+        hint = "Did you mean '" + sug + "'?"
+    }
+    return cliEmitFailure(command, target, "unknown flag '" + badFlag + "'", hint, List<Diag>(), jsonMode, useColor, t0)
+}
+
+func uptransPrintDiags(diags: List<Diag>, sources: Map<str, str>, useColor: bool) -> nil {
+    for i in range(len(diags)) {
+        io.eprintln(diagRenderWithColor(diags[i], sources, useColor))
+    }
+}
+
+func uptransCheckOneFile(fp: str, reg: TypeRegistry, jsonMode: bool, useColor: bool, outDiags: List<Diag>, outErrs: List<str>) -> int {
     if !file.exists(fp) {
-        io.eprintln("uptrans check: file not found: " + fp)
+        msg = "file not found: " + fp
+        outErrs.push(msg)
+        if !jsonMode {
+            io.eprintln("uptrans check: " + msg)
+        }
         return 1
     }
     src = file.readAll(fp)
     p = bundleParseAny(src, fp)
     srcs = Map<str, str>(); srcs[fp] = src
     if len(p.errs) > 0 {
-        uptransPrintDiags(p.diags, srcs)
+        for i in range(len(p.diags)) { outDiags.push(p.diags[i]) }
+        outErrs.push(p.errs[0])
+        if !jsonMode { uptransPrintDiags(p.diags, srcs, useColor) }
         return 1
     }
     projRoot = bundleFindProjectRoot(loaderDirOf(fp))
@@ -60,39 +205,82 @@ func uptransCheckOneFile(fp: str, reg: TypeRegistry) -> int {
     }
     td = usCheckProgram(p, reg)
     if len(td) > 0 {
-        uptransPrintDiags(td, srcs)
+        for i in range(len(td)) { outDiags.push(td[i]) }
+        outErrs.push(td[0].code + ": " + td[0].msg)
+        if !jsonMode { uptransPrintDiags(td, srcs, useColor) }
         return 1
     }
     return 0
 }
 
 func uptransCmdCheck(args: List<str>) -> int {
-    if len(args) < 3 {
-        io.eprintln("uptrans check: specify a .up/.upx file or directory")
-        return 1
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["--json", "--no-color"]
+    target = ""
+    i = 2
+    while i < len(args) {
+        a = args[i]
+        if a == "--json" || a == "--no-color" {
+            i += 1
+            continue
+        } else if a.startsWith("-") {
+            return cliUnknownFlag("check", "check", a, allowed, jsonMode, useColor, t0)
+        } else {
+            target = a
+        }
+        i += 1
     }
-    target = args[2]
+    if target == "" {
+        return cliEmitFailure("check", "check", "specify a .up/.upx file or directory", "", List<Diag>(), jsonMode, useColor, t0)
+    }
     reg = TypeRegistry()
+    allDiags = List<Diag>()
+    allErrs = List<str>()
+    checked = 0
+    errs = 0
     if file.isDir(target) {
         files = List<str>()
         bundleCollectSourceFiles(target, files)
-        checked = 0
-        errs = 0
-        for i in range(len(files)) {
-            fp = files[i]
-            if uptransCheckOneFile(fp, reg) != 0 { errs += 1 }
+        for fi in range(len(files)) {
+            if uptransCheckOneFile(files[fi], reg, jsonMode, useColor, allDiags, allErrs) != 0 { errs += 1 }
             checked += 1
         }
+        elapsed = clockMs() - t0
+        if elapsed < 0 { elapsed = 0 }
+        if jsonMode {
+            print(cliBuildJsonSummary(errs == 0, "check", "check", elapsed, List<str>(), List<str>(), allErrs, allDiags, ""))
+            if errs > 0 { return 1 }
+            return 0
+        }
         if errs > 0 { return 1 }
-        print("uptrans check: " + str(checked) + " file(s) OK")
+        print(diagAnsi("1;32", "uptrans check", useColor) + ": " + str(checked) + " file(s) OK (" + str(elapsed) + "ms, 0 warnings)")
         return 0
     }
-    if uptransCheckOneFile(target, reg) != 0 { return 1 }
-    print("uptrans check: " + target + " OK")
+    if uptransCheckOneFile(target, reg, jsonMode, useColor, allDiags, allErrs) != 0 {
+        elapsed = clockMs() - t0
+        if elapsed < 0 { elapsed = 0 }
+        if jsonMode {
+            print(cliBuildJsonSummary(false, "check", "check", elapsed, List<str>(), List<str>(), allErrs, allDiags, ""))
+        }
+        return 1
+    }
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "check", "check", elapsed, List<str>(), List<str>(), List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    print(diagAnsi("1;32", "uptrans check", useColor) + ": " + target + " OK (" + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
 func uptransCmdEmitJs(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--sourcemap", "--no-sourcemap", "--no-check", "--json", "--no-color"]
     inPath = ""
     outPath = ""
     emitMap = true
@@ -100,39 +288,78 @@ func uptransCmdEmitJs(args: List<str>) -> int {
     i = 2
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
-        else if a == "--sourcemap" { emitMap = true }
+        if a == "-o" {
+            if i + 1 >= len(args) {
+                return cliEmitFailure("emit-js", "js", "flag '-o' requires an output path", "", List<Diag>(), jsonMode, useColor, t0)
+            }
+            i += 1
+            outPath = args[i]
+        } else if a == "--sourcemap" { emitMap = true }
         else if a == "--no-sourcemap" { emitMap = false }
         else if a == "--no-check" { strictTypes = false }
-        else if !a.startsWith("-") { inPath = a }
+        else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("emit-js", "js", a, allowed, jsonMode, useColor, t0)
+        } else { inPath = a }
         i += 1
     }
     if inPath == "" {
-        io.eprintln("uptrans emit-js: missing input file or directory")
-        return 1
+        return cliEmitFailure("emit-js", "js", "missing input file or directory", "", List<Diag>(), jsonMode, useColor, t0)
     }
     if file.isDir(inPath) {
         if outPath == "" { outPath = "dist" }
         r = bundleEmitDir(inPath, outPath, emitMap, strictTypes)
+        elapsed = clockMs() - t0
+        if elapsed < 0 { elapsed = 0 }
         if !r.ok {
+            if jsonMode {
+                errs = List<str>(); errs.push(r.errMsg)
+                print(cliBuildJsonSummary(false, "emit-js", "js", elapsed, List<str>(), r.warnings, errs, r.diags, ""))
+                return 1
+            }
             io.eprintln("uptrans emit-js failed: " + r.errMsg)
             return 1
         }
-        print("uptrans emit-js: emitted " + str(r.moduleCount) + " module(s) to " + outPath)
+        outs = List<str>()
+        if jsonMode {
+            print(cliBuildJsonSummary(true, "emit-js", "js", elapsed, outs, r.warnings, List<str>(), List<Diag>(), ""))
+            return 0
+        }
+        cliPrintWarnings(r.warnings, useColor)
+        print(diagAnsi("1;32", "uptrans emit-js", useColor) + ": emitted " + str(r.moduleCount) + " module(s) to " + outPath + " (" + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
         return 0
     }
     if outPath == "" { outPath = inPath + ".js" }
     reg = TypeRegistry()
     r = bundleEmitSingleFile(inPath, outPath, emitMap, strictTypes, reg)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
     if !r.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(r.errMsg)
+            print(cliBuildJsonSummary(false, "emit-js", "js", elapsed, List<str>(), r.warnings, errs, r.diags, ""))
+            return 1
+        }
         io.eprintln("uptrans emit-js failed: " + r.errMsg)
         return 1
     }
-    print("uptrans emit-js: " + outPath)
+    outs = List<str>()
+    outs.push(outPath)
+    if r.outMapPath != "" { outs.push(r.outMapPath) }
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "emit-js", "js", elapsed, outs, r.warnings, List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    cliPrintWarnings(r.warnings, useColor)
+    print(diagAnsi("1;32", "uptrans emit-js", useColor) + ": " + outPath + " (" + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
     return 0
 }
 
 func uptransCmdWebBundle(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--sourcemap", "--no-sourcemap", "--minify", "--compress", "--inline-limit", "--html", "--public-dir", "--no-check", "--json", "--no-color"]
     entry = ""
     outPath = "dist"
     sourceMap = true
@@ -145,21 +372,31 @@ func uptransCmdWebBundle(args: List<str>) -> int {
     i = 3
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
-        else if a == "--sourcemap" { sourceMap = true }
+        if a == "-o" {
+            if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '-o' requires an output path", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; outPath = args[i]
+        } else if a == "--sourcemap" { sourceMap = true }
         else if a == "--no-sourcemap" { sourceMap = false }
         else if a == "--minify" { minify = true }
         else if a == "--compress" { compress = true }
-        else if a == "--inline-limit" && i + 1 < len(args) { i += 1; inlineLimit = args[i].toInt() }
-        else if a == "--html" && i + 1 < len(args) { i += 1; htmlTpl = args[i] }
-        else if a == "--public-dir" && i + 1 < len(args) { i += 1; pubDir = args[i] }
-        else if a == "--no-check" { strictTypes = false }
-        else if !a.startsWith("-") { entry = a }
+        else if a == "--inline-limit" {
+            if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '--inline-limit' requires a byte size", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; inlineLimit = args[i].toInt()
+        } else if a == "--html" {
+            if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '--html' requires an HTML file path", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; htmlTpl = args[i]
+        } else if a == "--public-dir" {
+            if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '--public-dir' requires a directory path", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; pubDir = args[i]
+        } else if a == "--no-check" { strictTypes = false }
+        else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("web bundle", "web", a, allowed, jsonMode, useColor, t0)
+        } else { entry = a }
         i += 1
     }
     if entry == "" {
-        io.eprintln("uptrans web bundle: missing entry .up/.upx file")
-        return 1
+        return cliEmitFailure("web bundle", "web", "missing entry .up/.upx file", "", List<Diag>(), jsonMode, useColor, t0)
     }
     opts = BundleOptions(entry, outPath)
     opts.sourceMap = sourceMap
@@ -170,17 +407,37 @@ func uptransCmdWebBundle(args: List<str>) -> int {
     opts.publicDir = pubDir
     opts.strictTypes = strictTypes
     r = bundleWeb(opts)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
     if !r.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(r.errMsg)
+            print(cliBuildJsonSummary(false, "web bundle", "web", elapsed, List<str>(), r.warnings, errs, r.diags, ""))
+            return 1
+        }
         io.eprintln("uptrans web bundle failed: " + r.errMsg)
         return 1
     }
-    print("uptrans web bundle: " + r.outJsPath + " (" + str(r.moduleCount) + " module(s))")
-    if r.outMapPath != "" { print("  sourcemap: " + r.outMapPath) }
-    if r.outCssPath != "" { print("  css:       " + r.outCssPath) }
+    outs = List<str>()
+    if r.outJsPath != "" { outs.push(r.outJsPath) }
+    if r.outMapPath != "" { outs.push(r.outMapPath) }
+    if r.outCssPath != "" { outs.push(r.outCssPath) }
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "web bundle", "web", elapsed, outs, r.warnings, List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    cliPrintWarnings(r.warnings, useColor)
+    print(diagAnsi("1;32", "uptrans web bundle", useColor) + ": " + r.outJsPath + " (" + cliFormatBytes(cliSafeFileSize(r.outJsPath)) + ", " + str(r.moduleCount) + " module(s), " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
+    if r.outMapPath != "" { print("  sourcemap: " + r.outMapPath + " (" + cliFormatBytes(cliSafeFileSize(r.outMapPath)) + ")") }
+    if r.outCssPath != "" { print("  css:       " + r.outCssPath + " (" + cliFormatBytes(cliSafeFileSize(r.outCssPath)) + ")") }
     return 0
 }
 
 func uptransCmdEmitJava(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--package", "--class", "--android", "--json", "--no-color"]
     inPath = ""
     outPath = ""
     pkg = ""
@@ -189,23 +446,43 @@ func uptransCmdEmitJava(args: List<str>) -> int {
     i = 2
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
-        else if a == "--package" && i + 1 < len(args) { i += 1; pkg = args[i] }
-        else if a == "--class" && i + 1 < len(args) { i += 1; cls = args[i] }
-        else if a == "--android" { androidMode = true }
-        else if !a.startsWith("-") { inPath = a }
+        if a == "-o" {
+            if i + 1 >= len(args) { return cliEmitFailure("emit-java", "java", "flag '-o' requires an output path", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; outPath = args[i]
+        } else if a == "--package" {
+            if i + 1 >= len(args) { return cliEmitFailure("emit-java", "java", "flag '--package' requires a package name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; pkg = args[i]
+        } else if a == "--class" {
+            if i + 1 >= len(args) { return cliEmitFailure("emit-java", "java", "flag '--class' requires a class name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; cls = args[i]
+        } else if a == "--android" { androidMode = true }
+        else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("emit-java", "java", a, allowed, jsonMode, useColor, t0)
+        } else { inPath = a }
         i += 1
     }
     if inPath == "" {
-        io.eprintln("uptrans emit-java: missing input .up file")
-        return 1
+        return cliEmitFailure("emit-java", "java", "missing input .up file", "", List<Diag>(), jsonMode, useColor, t0)
     }
     if !file.exists(inPath) {
-        io.eprintln("uptrans emit-java: file not found: " + inPath)
-        return 1
+        return cliEmitFailure("emit-java", "java", "file not found: " + inPath, "", List<Diag>(), jsonMode, useColor, t0)
     }
     src = file.readAll(inPath)
     res = uptransEmitJava(src, inPath, pkg, cls, androidMode)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
+    if !res.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(res.errMsg)
+            print(cliBuildJsonSummary(false, "emit-java", "java", elapsed, List<str>(), List<str>(), errs, res.diags, ""))
+            return 1
+        }
+        srcs = Map<str, str>(); srcs[inPath] = src
+        if len(res.diags) > 0 { uptransPrintDiags(res.diags, srcs, useColor) }
+        io.eprintln("uptrans emit-java failed: " + res.errMsg)
+        return 1
+    }
     outPath = outPath.replace("\\", "/")
     if outPath == "" {
         outPath = res.className + ".java"
@@ -219,11 +496,20 @@ func uptransCmdEmitJava(args: List<str>) -> int {
         if parent != "" && parent != "." { file.mkdirAll(parent) }
     }
     file.writeAll(outPath, res.java)
-    print("uptrans emit-java: " + outPath + " (class " + res.className + ")")
+    outs = List<str>(); outs.push(outPath)
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "emit-java", "java", elapsed, outs, List<str>(), List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    print(diagAnsi("1;32", "uptrans emit-java", useColor) + ": " + outPath + " (class " + res.className + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
 func uptransCmdAndroidBridge(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--package", "--lib", "--gradle", "--json", "--no-color"]
     inPath = ""
     outDir = "android-bridge"
     pkg = "dev.uplang.android"
@@ -232,23 +518,52 @@ func uptransCmdAndroidBridge(args: List<str>) -> int {
     i = 3
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outDir = args[i] }
-        else if a == "--package" && i + 1 < len(args) { i += 1; pkg = args[i] }
-        else if a == "--lib" && i + 1 < len(args) { i += 1; libName = args[i] }
-        else if a == "--gradle" { withGradle = true }
-        else if !a.startsWith("-") { inPath = a }
+        if a == "-o" {
+            if i + 1 >= len(args) { return cliEmitFailure("android bridge", "android-bridge", "flag '-o' requires an output directory", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; outDir = args[i]
+        } else if a == "--package" {
+            if i + 1 >= len(args) { return cliEmitFailure("android bridge", "android-bridge", "flag '--package' requires a package name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; pkg = args[i]
+        } else if a == "--lib" {
+            if i + 1 >= len(args) { return cliEmitFailure("android bridge", "android-bridge", "flag '--lib' requires a native library name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; libName = args[i]
+        } else if a == "--gradle" { withGradle = true }
+        else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("android bridge", "android-bridge", a, allowed, jsonMode, useColor, t0)
+        } else { inPath = a }
         i += 1
     }
     if inPath == "" {
-        io.eprintln("uptrans android bridge: missing input .up file")
-        return 1
+        return cliEmitFailure("android bridge", "android-bridge", "missing input .up file", "", List<Diag>(), jsonMode, useColor, t0)
     }
     res = uptransGenerateAndroidBridge(inPath, outDir, pkg, libName, withGradle)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
     if !res.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(res.errMsg)
+            print(cliBuildJsonSummary(false, "android bridge", "android-bridge", elapsed, List<str>(), res.warnings, errs, List<Diag>(), ""))
+            return 1
+        }
         io.eprintln("uptrans android bridge failed: " + res.errMsg)
         return 1
     }
-    print("uptrans android bridge: generated " + res.bridgeJavaPath)
+    outs = List<str>()
+    outs.push(res.bridgeJavaPath)
+    outs.push(res.sdkAdapterPath)
+    if res.jniIrPath != "" { outs.push(res.jniIrPath) }
+    if res.gradlePath != "" {
+        outs.push(res.gradlePath)
+        outs.push(res.manifestPath)
+        outs.push(res.kotlinSamplePath)
+    }
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "android bridge", "android-bridge", elapsed, outs, res.warnings, List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    cliPrintWarnings(res.warnings, useColor)
+    print(diagAnsi("1;32", "uptrans android bridge", useColor) + ": generated " + res.bridgeJavaPath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
     print("  sdk adapter: " + res.sdkAdapterPath)
     if res.jniIrPath != "" {
         print("  native jni:  " + res.jniIrPath)
@@ -262,27 +577,49 @@ func uptransCmdAndroidBridge(args: List<str>) -> int {
 }
 
 func uptransCmdEmitSwift(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--module", "--json", "--no-color"]
     inPath = ""
     outPath = ""
     modName = ""
     i = 2
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outPath = args[i] }
-        else if a == "--module" && i + 1 < len(args) { i += 1; modName = args[i] }
-        else if !a.startsWith("-") { inPath = a }
+        if a == "-o" {
+            if i + 1 >= len(args) { return cliEmitFailure("emit-swift", "swift", "flag '-o' requires an output path", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; outPath = args[i]
+        } else if a == "--module" {
+            if i + 1 >= len(args) { return cliEmitFailure("emit-swift", "swift", "flag '--module' requires a module name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; modName = args[i]
+        } else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("emit-swift", "swift", a, allowed, jsonMode, useColor, t0)
+        } else { inPath = a }
         i += 1
     }
     if inPath == "" {
-        io.eprintln("uptrans emit-swift: missing input .up file")
-        return 1
+        return cliEmitFailure("emit-swift", "swift", "missing input .up file", "", List<Diag>(), jsonMode, useColor, t0)
     }
     if !file.exists(inPath) {
-        io.eprintln("uptrans emit-swift: file not found: " + inPath)
-        return 1
+        return cliEmitFailure("emit-swift", "swift", "file not found: " + inPath, "", List<Diag>(), jsonMode, useColor, t0)
     }
     src = file.readAll(inPath)
     res = uptransEmitSwift(src, inPath, modName)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
+    if !res.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(res.errMsg)
+            print(cliBuildJsonSummary(false, "emit-swift", "swift", elapsed, List<str>(), List<str>(), errs, res.diags, ""))
+            return 1
+        }
+        srcs = Map<str, str>(); srcs[inPath] = src
+        if len(res.diags) > 0 { uptransPrintDiags(res.diags, srcs, useColor) }
+        io.eprintln("uptrans emit-swift failed: " + res.errMsg)
+        return 1
+    }
     outPath = outPath.replace("\\", "/")
     if outPath == "" {
         outPath = res.moduleName + ".swift"
@@ -296,11 +633,20 @@ func uptransCmdEmitSwift(args: List<str>) -> int {
         if parent != "" && parent != "." { file.mkdirAll(parent) }
     }
     file.writeAll(outPath, res.swift)
-    print("uptrans emit-swift: " + outPath + " (module " + res.moduleName + ")")
+    outs = List<str>(); outs.push(outPath)
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "emit-swift", "swift", elapsed, outs, List<str>(), List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    print(diagAnsi("1;32", "uptrans emit-swift", useColor) + ": " + outPath + " (module " + res.moduleName + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
 func uptransCmdIosBridge(args: List<str>) -> int {
+    t0 = clockMs()
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
+    allowed = ["-o", "--module", "--spm", "--json", "--no-color"]
     inPath = ""
     outDir = "ios-bridge"
     modName = ""
@@ -308,22 +654,46 @@ func uptransCmdIosBridge(args: List<str>) -> int {
     i = 3
     while i < len(args) {
         a = args[i]
-        if a == "-o" && i + 1 < len(args) { i += 1; outDir = args[i] }
-        else if a == "--module" && i + 1 < len(args) { i += 1; modName = args[i] }
-        else if a == "--spm" { withSpm = true }
-        else if !a.startsWith("-") { inPath = a }
+        if a == "-o" {
+            if i + 1 >= len(args) { return cliEmitFailure("ios bridge", "ios-bridge", "flag '-o' requires an output directory", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; outDir = args[i]
+        } else if a == "--module" {
+            if i + 1 >= len(args) { return cliEmitFailure("ios bridge", "ios-bridge", "flag '--module' requires a module name", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; modName = args[i]
+        } else if a == "--spm" { withSpm = true }
+        else if a == "--json" || a == "--no-color" { i += 1; continue }
+        else if a.startsWith("-") {
+            return cliUnknownFlag("ios bridge", "ios-bridge", a, allowed, jsonMode, useColor, t0)
+        } else { inPath = a }
         i += 1
     }
     if inPath == "" {
-        io.eprintln("uptrans ios bridge: missing input .up file")
-        return 1
+        return cliEmitFailure("ios bridge", "ios-bridge", "missing input .up file", "", List<Diag>(), jsonMode, useColor, t0)
     }
     res = uptransGenerateIosBridge(inPath, outDir, modName, withSpm)
+    elapsed = clockMs() - t0
+    if elapsed < 0 { elapsed = 0 }
     if !res.ok {
+        if jsonMode {
+            errs = List<str>(); errs.push(res.errMsg)
+            print(cliBuildJsonSummary(false, "ios bridge", "ios-bridge", elapsed, List<str>(), res.warnings, errs, List<Diag>(), ""))
+            return 1
+        }
         io.eprintln("uptrans ios bridge failed: " + res.errMsg)
         return 1
     }
-    print("uptrans ios bridge: generated " + res.swiftBridgePath)
+    outs = List<str>()
+    outs.push(res.swiftBridgePath)
+    outs.push(res.headerPath)
+    outs.push(res.moduleMapPath)
+    if res.iosIrPath != "" { outs.push(res.iosIrPath) }
+    if res.packageSwiftPath != "" { outs.push(res.packageSwiftPath) }
+    if jsonMode {
+        print(cliBuildJsonSummary(true, "ios bridge", "ios-bridge", elapsed, outs, res.warnings, List<str>(), List<Diag>(), ""))
+        return 0
+    }
+    cliPrintWarnings(res.warnings, useColor)
+    print(diagAnsi("1;32", "uptrans ios bridge", useColor) + ": generated " + res.swiftBridgePath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
     print("  header:    " + res.headerPath)
     print("  modulemap: " + res.moduleMapPath)
     if res.iosIrPath != "" {
@@ -336,13 +706,20 @@ func uptransCmdIosBridge(args: List<str>) -> int {
 }
 
 func uptransRunCli(args: List<str>) -> int {
+    t0 = clockMs()
     if len(args) < 2 {
         print(uptransUsage())
         return 0
     }
     cmd = args[1]
+    jsonMode = cliHasFlag(args, "--json")
+    useColor = cliUseColor(args, jsonMode)
     if cmd == "version" || cmd == "--version" || cmd == "-v" {
-        print("uptrans 0.2.2 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)")
+        if jsonMode {
+            print(cliBuildJsonSummary(true, "version", "cli", 0, List<str>(), List<str>(), List<str>(), List<Diag>(), ""))
+            return 0
+        }
+        print("uptrans " + uptransVersionStr() + " (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)")
         return 0
     }
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
@@ -353,10 +730,34 @@ func uptransRunCli(args: List<str>) -> int {
     if cmd == "emit-js" { return uptransCmdEmitJs(args) }
     if cmd == "emit-java" { return uptransCmdEmitJava(args) }
     if cmd == "emit-swift" { return uptransCmdEmitSwift(args) }
-    if cmd == "android" && len(args) >= 3 && args[2] == "bridge" { return uptransCmdAndroidBridge(args) }
-    if cmd == "ios" && len(args) >= 3 && args[2] == "bridge" { return uptransCmdIosBridge(args) }
-    if cmd == "web" && len(args) >= 3 && args[2] == "bundle" { return uptransCmdWebBundle(args) }
+    if cmd == "android" {
+        if len(args) >= 3 && args[2] == "bridge" { return uptransCmdAndroidBridge(args) }
+        sub = ""
+        if len(args) >= 3 { sub = args[2] }
+        return cliEmitFailure("android", "android-bridge", "unknown subcommand '" + sub + "'", "Did you mean 'uptrans android bridge'?", List<Diag>(), jsonMode, useColor, t0)
+    }
+    if cmd == "ios" {
+        if len(args) >= 3 && args[2] == "bridge" { return uptransCmdIosBridge(args) }
+        sub = ""
+        if len(args) >= 3 { sub = args[2] }
+        return cliEmitFailure("ios", "ios-bridge", "unknown subcommand '" + sub + "'", "Did you mean 'uptrans ios bridge'?", List<Diag>(), jsonMode, useColor, t0)
+    }
+    if cmd == "web" {
+        if len(args) >= 3 && args[2] == "bundle" { return uptransCmdWebBundle(args) }
+        sub = ""
+        if len(args) >= 3 { sub = args[2] }
+        return cliEmitFailure("web", "web", "unknown subcommand '" + sub + "'", "Did you mean 'uptrans web bundle'?", List<Diag>(), jsonMode, useColor, t0)
+    }
     if cmd == "lsp" { return usLspRun() }
-    io.eprintln("uptrans: unknown command '" + cmd + "'")
+    topCmds = ["check", "emit-js", "emit-java", "emit-swift", "android", "ios", "web", "lsp", "version", "help"]
+    sug = diagSuggest(cmd, topCmds)
+    hint = ""
+    if sug != "" { hint = "Did you mean '" + sug + "'?" }
+    if jsonMode {
+        errs = List<str>(); errs.push("unknown command '" + cmd + "'")
+        print(cliBuildJsonSummary(false, cmd, "cli", 0, List<str>(), List<str>(), errs, List<Diag>(), hint))
+        return 1
+    }
+    cliPrintError("uptrans", "unknown command '" + cmd + "'", hint, useColor)
     return 1
 }

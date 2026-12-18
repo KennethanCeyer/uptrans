@@ -103,6 +103,12 @@ export func add(a: int, b: int) -> int {
         aWeb = ["uptrans", "web", "bundle", tmpDir + "/src/calc.up", "-o", tmpDir + "/out/web/bundle.js", "--minify"]
         assertEq(uptransRunCli(aWeb), 0)
 
+        aJson = ["uptrans", "emit-js", tmpDir + "/src/calc.up", "-o", tmpDir + "/out/calc_json.js", "--json"]
+        assertEq(uptransRunCli(aJson), 0)
+
+        aTypo = ["uptrans", "emti-js", "--json"]
+        assertEq(uptransRunCli(aTypo), 1)
+
         docs = Map<str, str>()
         uri = "file://" + tmpDir + "/src/calc.up"
         initResp = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", docs)

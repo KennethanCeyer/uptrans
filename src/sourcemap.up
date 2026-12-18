@@ -33,6 +33,40 @@ func smEncodeVlq(val: int) -> str {
     return sb.str()
 }
 
+func smBase64Val(b: int) -> int {
+    if b >= 65 && b <= 90 { return b - 65 }
+    if b >= 97 && b <= 122 { return b - 97 + 26 }
+    if b >= 48 && b <= 57 { return b - 48 + 52 }
+    if b == 43 { return 62 }
+    if b == 47 { return 63 }
+    return -1
+}
+
+# Decode a single VLQ-encoded segment (e.g. "AAAA" or "SAAS") into signed integer fields.
+func smDecodeVlq(seg: str) -> List<int> {
+    out = List<int>()
+    n = len(seg)
+    i = 0
+    while i < n {
+        result = 0
+        shift = 0
+        cont = true
+        while cont && i < n {
+            digit = smBase64Val(seg.byteAt(i))
+            i += 1
+            if digit < 0 { return out }
+            cont = (digit & 32) != 0
+            result = result | ((digit & 31) << shift)
+            shift += 5
+        }
+        isNeg = (result & 1) == 1
+        val = result >> 1
+        if isNeg { val = 0 - val }
+        out.push(val)
+    }
+    return out
+}
+
 func smAppendJsonEscape(sb: StrBuf, s: str) -> nil {
     sb.appendByte(byte(34))
     n = len(s)
@@ -106,12 +140,27 @@ class SourceMapBuilder {
     }
 
     # Record a 0-based generated (genLine, genCol) -> 0-based source (srcIdx, srcLine, srcCol) mapping.
+    # Enforces Source Map v3 monotonic (genLine, genCol) ordering and eliminates duplicate zero-width segments.
     func addMapping(genLine: int, genCol: int, srcIdx: int, srcLine: int, srcCol: int) -> nil {
-        if srcIdx < 0 || srcLine < 0 { return }
+        if genLine < 0 || srcIdx < 0 || srcLine < 0 { return }
         gc = genCol
         if gc < 0 { gc = 0 }
         sc = srcCol
         if sc < 0 { sc = 0 }
+        n = len(this.segs)
+        if n > 0 {
+            last = this.segs[n - 1]
+            if genLine < last.genLine { return }
+            if genLine == last.genLine {
+                if gc < last.genCol { return }
+                if gc == last.genCol {
+                    last.srcIdx = srcIdx
+                    last.srcLine = srcLine
+                    last.srcCol = sc
+                    return
+                }
+            }
+        }
         this.segs.push(SmSegment(genLine, gc, srcIdx, srcLine, sc))
     }
 
@@ -195,7 +244,8 @@ class SmVlqStream {
     }
 
     func emit(genLine: int, genCol: int, srcIdx: int, srcLine: int, srcCol: int) -> nil {
-        if srcIdx < 0 || srcLine < 0 { return }
+        if genLine < 0 || srcIdx < 0 || srcLine < 0 { return }
+        if genLine < this.curGenLine { return }
         gc = genCol
         if gc < 0 { gc = 0 }
         sc = srcCol
@@ -207,6 +257,10 @@ class SmVlqStream {
             this.firstOnLine = true
         }
         if !this.firstOnLine {
+            if gc < this.prevGenCol { return }
+            if gc == this.prevGenCol && srcIdx == this.prevSrcIdx && srcLine == this.prevSrcLine && sc == this.prevSrcCol {
+                return
+            }
             this.sb.appendByte(byte(44))
         }
         this.firstOnLine = false

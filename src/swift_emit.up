@@ -4,16 +4,23 @@
 
 import TokKind from token
 import NodeKind, Node from ast
+import Diag from diag
 import UsNode, usFlagStatic, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
 
 class SwiftEmitResult {
+    ok: bool
+    errMsg: str
+    diags: List<Diag>
     swift: str
     moduleName: str
     iosImports: List<str>
     exportedFuncs: List<str>
 
     func init(swift: str, moduleName: str, iosImports: List<str>, exportedFuncs: List<str>) {
+        this.ok = true
+        this.errMsg = ""
+        this.diags = List<Diag>()
         this.swift = swift
         this.moduleName = moduleName
         this.iosImports = iosImports
@@ -746,6 +753,15 @@ class SwiftEmitter {
 func uptransEmitSwift(srcText: str, srcFile: str, moduleName: str) -> SwiftEmitResult {
     p = UsParser(srcText, srcFile)
     p.parseProgram()
+    if len(p.errs) > 0 {
+        mod = moduleName
+        if mod == "" { mod = swiftModuleNameFromPath(srcFile) }
+        fail = SwiftEmitResult("", mod, List<str>(), List<str>())
+        fail.ok = false
+        fail.errMsg = "parse error: " + p.errs[0]
+        fail.diags = p.diags
+        return fail
+    }
     em = SwiftEmitter(p, srcFile, moduleName)
     return em.emitProgram()
 }

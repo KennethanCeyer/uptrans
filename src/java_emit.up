@@ -4,11 +4,15 @@
 
 import TokKind from token
 import NodeKind, Node from ast
+import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
 
 class JavaEmitResult {
+    ok: bool
+    errMsg: str
+    diags: List<Diag>
     java: str
     className: str
     packageName: str
@@ -16,6 +20,9 @@ class JavaEmitResult {
     exportedFuncs: List<str>
 
     func init(java: str, className: str, packageName: str, androidImports: List<str>, exportedFuncs: List<str>) {
+        this.ok = true
+        this.errMsg = ""
+        this.diags = List<Diag>()
         this.java = java
         this.className = className
         this.packageName = packageName
@@ -1337,6 +1344,15 @@ class JavaEmitter {
 func uptransEmitJava(srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) -> JavaEmitResult {
     p = UsParser(srcText, srcFile)
     p.parseProgram()
+    if len(p.errs) > 0 {
+        cls = className
+        if cls == "" { cls = javaClassNameFromPath(srcFile) }
+        fail = JavaEmitResult("", cls, packageName, List<str>(), List<str>())
+        fail.ok = false
+        fail.errMsg = "parse error: " + p.errs[0]
+        fail.diags = p.diags
+        return fail
+    }
     em = JavaEmitter(p, srcFile, packageName, className, androidMode)
     return em.emitProgram()
 }

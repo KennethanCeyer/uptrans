@@ -17,6 +17,7 @@ class IosBridgeResult {
     iosIrPath: str
     packageSwiftPath: str
     exportedFuncs: List<str>
+    warnings: List<str>
 
     func init(ok: bool, errMsg: str, outDir: str) {
         this.ok = ok
@@ -28,6 +29,7 @@ class IosBridgeResult {
         this.iosIrPath = ""
         this.packageSwiftPath = ""
         this.exportedFuncs = List<str>()
+        this.warnings = List<str>()
     }
 }
 
@@ -268,19 +270,34 @@ let package = Package(
 """
 }
 
+func iosIsValidModuleName(modName: str) -> bool {
+    if modName == "" { return false }
+    b0 = modName.byteAt(0)
+    if !((b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95) { return false }
+    for ci in range(1, len(modName)) {
+        bc = modName.byteAt(ci)
+        if !((bc >= 65 && bc <= 90) || (bc >= 97 && bc <= 122) || (bc >= 48 && bc <= 57) || bc == 95) { return false }
+    }
+    return true
+}
+
 func uptransGenerateIosBridge(srcPath: str, outDir: str, modName: str, withSpm: bool) -> IosBridgeResult {
     if !file.exists(srcPath) {
         return IosBridgeResult(false, "source file not found: " + srcPath, outDir)
+    }
+    if modName == "" { modName = swiftModuleNameFromPath(srcPath) }
+    if !iosIsValidModuleName(modName) {
+        return IosBridgeResult(false, "invalid Swift module name '" + modName + "' (expected Swift identifier starting with a letter or '_', e.g. FocusBridge)", outDir)
     }
     src = file.readAll(srcPath)
     p = UsParser(src, srcPath)
     p.parseProgram()
     if len(p.errs) > 0 {
-        return IosBridgeResult(false, "parse error: " + p.errs[0], outDir)
+        return IosBridgeResult(false, "parse error in " + srcPath + ": " + p.errs[0], outDir)
     }
-    if modName == "" { modName = swiftModuleNameFromPath(srcPath) }
 
     expFuncs = List<str>()
+    warnings = List<str>()
     cDecls = List<str>()
     natNames = List<str>()
     natRets = List<str>()
@@ -292,8 +309,13 @@ func uptransGenerateIosBridge(srcPath: str, outDir: str, modName: str, withSpm: 
             fn = st.s1
             if fn == "upIosInit" || fn == "upIosRender" || fn == "upIosDispatch" || fn == "upAndroidInit" || fn == "upAndroidRender" || fn == "upAndroidDispatch" {
                 expFuncs.push(fn)
-            } else if fn != "main" && !fn.startsWith("_") && iosIsCAbiType(st.s2) {
+            } else if fn != "main" && !fn.startsWith("_") {
+                if !iosIsCAbiType(st.s2) {
+                    warnings.push("skipped iOS C-ABI export '" + fn + "': unsupported return type '" + st.s2 + "' (use primitives, str, or serialize complex types as JSON str)")
+                    continue
+                }
                 ok = true
+                badParam = ""
                 ptList = List<str>()
                 ps = StrBuf()
                 for pi in range(len(st.kids)) {
@@ -301,6 +323,7 @@ func uptransGenerateIosBridge(srcPath: str, outDir: str, modName: str, withSpm: 
                     pn = p.nodes[st.kids[pi]]
                     if !iosIsCAbiType(pn.s2) || pn.s2 == "" || pn.s2 == "nil" {
                         ok = false
+                        badParam = pn.s1 + ": " + pn.s2
                         break
                     }
                     ptList.push(pn.s2)
@@ -317,6 +340,8 @@ func uptransGenerateIosBridge(srcPath: str, outDir: str, modName: str, withSpm: 
                     natNames.push(fn)
                     natRets.push(st.s2)
                     natParams.push(ptList)
+                } else {
+                    warnings.push("skipped iOS C-ABI export '" + fn + "': unsupported parameter '" + badParam + "' (use primitives, str, or serialize complex types as JSON str)")
                 }
             }
         }
@@ -324,6 +349,7 @@ func uptransGenerateIosBridge(srcPath: str, outDir: str, modName: str, withSpm: 
 
     res = IosBridgeResult(true, "", outDir)
     res.exportedFuncs = expFuncs
+    res.warnings = warnings
 
     hdrDir = outDir + "/include"
     swiftDir = outDir
