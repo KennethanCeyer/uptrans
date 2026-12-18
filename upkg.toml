@@ -4,7 +4,7 @@ version = "0.2.2"
 description = "ES2022 transpiler, .upx JSX compiler, and zero-dependency web bundler for up"
 
 [toolchain]
-up = "0.3.0"
+up = "0.4.1"
 
 [dependencies]
 up = ".."
