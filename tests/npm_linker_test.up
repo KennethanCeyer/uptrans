@@ -5,7 +5,7 @@ import os
 import process
 import TypeRegistry from upx_d_type
 import SourceMapBuilder, SmSegment, SmLineCursor, smNormalizeSourcePath, smEmitLineMappings, JsLexState, jsUpdateLexState from sourcemap
-import npmJsonFindStrVal, npmJsonExtractObj, npmResolveExportSubpath, npmResolveSpec, npmScanCjsRequires, npmRewriteDynamicImports, npmLinkWebApp from npm_linker
+import npmJsonFindStrVal, npmJsonExtractObj, npmResolveExportSubpath, npmResolveSpec, npmScanCjsRequires, npmRewriteDynamicImports, npmIsLocalEntryScriptTag, npmLinkWebApp from npm_linker
 
 test "npm_linker resolves package.json exports, wildcards, scoped packages, and CJS requires" {
     tdNpm = file.tempDir().replace("\\", "/")
@@ -197,4 +197,57 @@ console.log(tag + '|' + str(hasFence('```ts')) + '|' + formatBytes(2048) + '|' +
     assert(!st.isInsideMultiline())
     jsUpdateLexState("const c = \"esc\\\"quote\" + (10 / 2) + /abc[\\/\\`]/g.source", st)
     assert(!st.isInsideMultiline())
+}
+
+test "npm_linker preserves external CDN/GA scripts and only replaces local entry scripts" {
+    assert(!npmIsLocalEntryScriptTag("<script>"))
+    assert(!npmIsLocalEntryScriptTag("<script async src=\"https://www.googletagmanager.com/gtag/js?id=G-QQ2JG815GE\">"))
+    assert(!npmIsLocalEntryScriptTag("<script src='http://cdn.example.com/lib.js'>"))
+    assert(!npmIsLocalEntryScriptTag("<script src=\"//cdn.example.com/lib.js\">"))
+    assert(npmIsLocalEntryScriptTag("<script type=\"module\" src=\"/src/main.upx\">"))
+    assert(npmIsLocalEntryScriptTag("<script src=\"./src/entry.up\">"))
+
+    tdGa = file.tempDir().replace("\\", "/")
+    if tdGa.endsWith("/") && len(tdGa) > 1 { tdGa = tdGa.slice(0, len(tdGa) - 1) }
+    dir = tdGa + "/upx_npm_ga_preserve_test"
+    if os.platform() == "windows" {
+        process.exec("rmdir /S /Q \"" + dir.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        process.exec("rm -rf '" + dir + "'")
+    }
+    file.mkdirAll(dir + "/src")
+    file.writeAll(dir + "/src/style.css", "body { margin: 0; }\n")
+    file.writeAll(dir + "/src/entry.up", "import './style.css'\nconsole.log('ga-ok')\n")
+
+    # Case 1: Template with GA4 external gtag/js + inline gtag config and NO local entry script
+    gaTpl = """<!doctype html><html><head>
+  <script>document.documentElement.setAttribute("data-theme", "dark");</script>
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-QQ2JG815GE"></script>
+  <script>window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag("js", new Date()); gtag("config", "G-QQ2JG815GE");</script>
+</head><body><div id="root"></div></body></html>"""
+    file.writeAll(dir + "/index_no_entry.html", gaTpl)
+
+    reg = TypeRegistry()
+    res1 = npmLinkWebApp(dir + "/src/entry.up", dir + "/dist1", dir, false, false, false, 4096, dir + "/index_no_entry.html", "", false, reg)
+    assert(res1.ok)
+    out1 = file.readAll(dir + "/dist1/index.html")
+    assert(out1.contains("https://www.googletagmanager.com/gtag/js?id=G-QQ2JG815GE"))
+    assert(out1.contains("gtag(\"config\", \"G-QQ2JG815GE\")"))
+    assert(out1.contains("data-theme"))
+    assert(out1.contains("<script type=\"module\" crossorigin src=\"/assets/index-"))
+    assert(out1.contains("<link rel=\"stylesheet\" crossorigin href=\"/assets/index-"))
+
+    # Case 2: Template with GA4 external script AND local entry script -> preserves GA4 and replaces only local entry
+    gaTpl2 = """<!doctype html><html><head>
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-QQ2JG815GE"></script>
+  <script type="module" src="/src/entry.up"></script>
+</head><body><div id="root"></div></body></html>"""
+    file.writeAll(dir + "/index_with_entry.html", gaTpl2)
+
+    res2 = npmLinkWebApp(dir + "/src/entry.up", dir + "/dist2", dir, false, false, false, 4096, dir + "/index_with_entry.html", "", false, reg)
+    assert(res2.ok)
+    out2 = file.readAll(dir + "/dist2/index.html")
+    assert(out2.contains("https://www.googletagmanager.com/gtag/js?id=G-QQ2JG815GE"))
+    assert(!out2.contains("/src/entry.up"))
+    assert(out2.contains("<script type=\"module\" crossorigin src=\"/assets/index-"))
 }

@@ -643,6 +643,32 @@ func npmCopyDir(srcDir: str, dstDir: str) -> nil {
     }
 }
 
+func npmIsLocalEntryScriptTag(openTag: str) -> bool {
+    srcIdx = openTag.indexOf("src=")
+    if srcIdx < 0 { return false }
+    pos = srcIdx + 4
+    n = len(openTag)
+    while pos < n && (openTag.byteAt(pos) == 32 || openTag.byteAt(pos) == 9) { pos += 1 }
+    if pos >= n { return false }
+    q = openTag.byteAt(pos)
+    st = pos
+    ed = pos
+    if q == 34 || q == 39 {
+        st = pos + 1
+        ed = st
+        while ed < n && openTag.byteAt(ed) != q { ed += 1 }
+    } else {
+        while ed < n && openTag.byteAt(ed) != 32 && openTag.byteAt(ed) != 9 && openTag.byteAt(ed) != 62 { ed += 1 }
+    }
+    if ed <= st { return false }
+    srcVal = openTag.readN(st, ed - st).toStr().trim()
+    low = srcVal.toLower()
+    if low.startsWith("http://") || low.startsWith("https://") || low.startsWith("//") {
+        return false
+    }
+    return true
+}
+
 func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, compress: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
     res = NpmLinkResult()
     g = NpmGraph(projectRoot, strictTypes, reg)
@@ -944,7 +970,8 @@ function __upxReq(id) {
     }
 
     # Rewrite HTML template to reference content-hashed JS & CSS assets!
-    # Preserve inline <script> blocks (e.g. anti-FOUC theme scripts); only replace an external entry <script ... src="...">.
+    # Preserve inline <script> blocks (e.g. anti-FOUC theme scripts) and external CDN scripts
+    # (e.g. Google Analytics gtag/js https://...); only replace a local entry <script ... src="...">.
     if htmlTemplate != "" && file.exists(htmlTemplate) {
         html = file.readAll(htmlTemplate)
         cssTag = ""
@@ -965,7 +992,7 @@ function __upxReq(id) {
             if relClose < 0 || relEnd < 0 { break }
             openTag = afterOpen.readN(0, relClose + 1).toStr()
             scriptEnd = scriptStart + relEnd
-            if openTag.contains("src=") {
+            if npmIsLocalEntryScriptTag(openTag) {
                 before = html.readN(0, scriptStart).toStr()
                 after = html.readN(scriptEnd + 9, len(html) - scriptEnd - 9).toStr()
                 html = before + bundleTags + after
