@@ -246,7 +246,7 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
     idS = lspExtractId(req, body)
     hasParams = req.has("params") && req.get("params").kind() == "object"
     if method == "initialize" {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.2.0\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.2.1\"}}}"
     }
     if method == "shutdown" {
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
