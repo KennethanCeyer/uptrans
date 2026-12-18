@@ -51,10 +51,10 @@ export func BenchmarksPage() {
         <div className="container">
             <h1 className="section-title">Web & Mobile Benchmarks</h1>
             <p className="section-lead">
-                Auditable measurements on isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) across 6 modern web bundlers (200-module DAG + CSS + SVG + Source Map v3), Android 14 emulator runtime (4 stacks), and iOS Mach-O cross-compile pipeline.
+                Auditable measurements on isolated GCP n2-standard-8 (Intel Ice Lake) across 6 web bundlers (200 module DAG + CSS + SVG + Source Map v3), Android 14 emulator runtime (4 stacks), and iOS Mach-O cross-compile pipeline.
             </p>
 
-            <h2 className="section-title" style={{ fontSize: "22px", marginTop: "32px" }}>Web Bundler (Cold 200-Module DAG)</h2>
+            <h2 className="section-title" style={{ fontSize: "22px", marginTop: "32px" }}>Web Bundler (Cold 200 Module DAG)</h2>
             <BundlerBenchmarkChart compact={false} />
 
             <div style={{ marginTop: "36px", overflowX: "auto" }}>
@@ -134,7 +134,7 @@ export func BenchmarksPage() {
                                 <th>Cold Start</th>
                                 <th>Idle PSS</th>
                                 <th>N-Body 500k</th>
-                                <th>UI 100-Frame Median</th>
+                                <th>UI 100 Frame Median</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -186,7 +186,7 @@ export func BenchmarksPage() {
             <div style={{ marginTop: "48px" }}>
                 <h2 className="section-title" style={{ fontSize: "22px" }}>Reproduce Locally</h2>
                 <p className="section-lead" style={{ marginBottom: "16px" }}>
-                    Both the web bundler harness and the isolated Android 4-stack benchmark harness live in the repositories.
+                    Both the web bundler harness and the isolated Android 4 stack benchmark harness live in the repositories.
                 </p>
                 <CodeBlock
                     title="shell"

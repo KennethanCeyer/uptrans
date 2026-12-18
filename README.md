@@ -21,7 +21,7 @@
   <img src="./docs/assets/demo_light.svg#gh-light-mode-only" width="680" alt="uptrans transpiler and web bundler demo" />
 </p>
 
-`uptrans` compiles `.up` and `.upx` codebases into production **Web** bundles (ES2022, React 19 JSX, Source Map v3), **Android** Java 8 Activities and native JNI bridges, and **iOS** Swift 5.9 controllers and Mach-O C-ABI packages. For running `.up` scripts directly on a JIT/Bytecode VM, see [`upx`](https://upx.uplang.dev).
+`uptrans` compiles `.up` and `.upx` codebases into **Web** bundles (ES2022, React 19 JSX, Source Map v3), **Android** Java 8 Activities and JNI bridges, and **iOS** Swift 5.9 controllers and Mach-O C-ABI packages. For running `.up` scripts directly on a JIT/Bytecode VM, see [`upx`](https://upx.uplang.dev).
 
 ## Install
 
@@ -103,7 +103,7 @@ Browse live Android 14, iOS 18 Simulator, React 19, and Next.js demos at **[uptr
 
 ## Web Bundler Benchmarks
 
-Measured on an isolated ephemeral **GCP `n2-standard-8` (Intel Ice Lake Xeon @ 2.60 GHz, 8 vCPU, 31.3 GiB RAM, Ubuntu 24.04.5 LTS, OS page caches dropped; [run 50139539527](https://github.com/KennethanCeyer/up/actions/runs/50139539527))** across a realistic 200-module multi-edge DAG with runtime seed (no static constant-folding cheat), CSS + inline SVG assets, Source Map v3, and minification (median of 7 cold runs after 2 warmups, identical Node.js verified output `144151`):
+Measured on an isolated **GCP `n2-standard-8` (Intel Ice Lake Xeon @ 2.60 GHz, 8 vCPU, 31.3 GiB RAM, Ubuntu 24.04.5 LTS, OS page caches dropped; [run 50139539527](https://github.com/KennethanCeyer/up/actions/runs/50139539527))** across a 200 module multi-edge DAG with a runtime seed, CSS + inline SVG assets, Source Map v3, and minification (median of 7 cold runs after 2 warmups, identical Node.js verified output `144151`):
 
 <p align="center">
   <img src="./docs/assets/bench_bundler_dark.svg#gh-dark-mode-only" width="820" alt="uptrans web bundler vs Bun, esbuild, Vite, Rollup, and Webpack on GCP n2-standard-8" />

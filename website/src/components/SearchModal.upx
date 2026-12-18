@@ -38,7 +38,7 @@ func buildIndex() {
             icon: "ri-bar-chart-horizontal-line",
             title: "Benchmarks",
             crumb: "Page",
-            excerpt: "Cold 50-module web bundle speed: 17.10 ms vs Webpack 5 (864.5 ms) and Vite 6 (1,145.5 ms).",
+            excerpt: "Cold 50 module web bundle speed: 17.10 ms vs Webpack 5 (864.5 ms) and Vite 6 (1,145.5 ms).",
             searchText: "benchmarks speed webpack vite bundle cold latency",
             path: "/benchmarks",
             hash: ""

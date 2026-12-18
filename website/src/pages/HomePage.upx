@@ -69,9 +69,9 @@ const ADVANTAGES = [
         icon: "ri-archive-stack-line",
         title: "Zero-dependency native web bundler",
         meta: "14.29 ms cold build",
-        body: "uptrans compiles and bundles .up, .upx React 19 components, node_modules, CSS, fonts, and inline SVG assets in a single native binary with no esbuild, Webpack, Rollup, or Babel.",
+        body: "uptrans compiles and bundles .up, .upx React 19 components, node_modules, CSS, fonts, and inline SVG assets in a single binary with no esbuild, Webpack, Rollup, or Babel.",
         bullets: [
-            "2.01x faster than esbuild (28.74 ms), 15.6x faster than Vite 8 (223.15 ms), and 65.2x faster than Webpack 5 (931.59 ms) on 200-module DAG",
+            "2.01x faster than esbuild (28.74 ms), 15.6x faster than Vite 8 (223.15 ms), and 65.2x faster than Webpack 5 (931.59 ms) on a 200 module DAG",
             "5.9 MB peak RSS (3.5x lower than esbuild/Bun) and smallest bundle size (19,215 B)"
         ]
     },
@@ -286,7 +286,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
 
         <section className="container">
             <div className="impact-head">
-                <span className="impact-caption">Measured cold 200-module web bundle impact (GCP n2-standard-8)</span>
+                <span className="impact-caption">Cold 200 module web bundle benchmarks (GCP n2-standard-8)</span>
                 <button type="button" className="code-action-btn" onClick={replayMetrics} aria-label="Replay metric bars">
                     <i className="ri-restart-line" aria-hidden="true" />
                     <span>Replay</span>
@@ -298,7 +298,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
                         <span className="impact-num tnum">65.2x</span>
                         <span className="impact-tag">faster than Webpack 5</span>
                     </div>
-                    <p className="impact-sub">200-module DAG + CSS + SVG + Source Map v3</p>
+                    <p className="impact-sub">200 module DAG, CSS, SVG, and Source Map v3</p>
                     <div className="mini-bars">
                         <div className="mini-bar-row">
                             <span className="mini-bar-lbl is-up">up</span>
@@ -597,7 +597,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
             <div className="container">
                 <h2 className="section-title">14.3 ms cold bundles.</h2>
                 <p className="section-lead">
-                    200-module DAG, CSS, inline SVG, minification, and Source Map v3 on GCP n2-standard-8.
+                    200 module DAG, CSS, inline SVG, minification, and Source Map v3 on GCP n2-standard-8.
                 </p>
                 <BundlerBenchmarkChart compact={false} />
                 <div style={{ marginTop: "24px" }}>

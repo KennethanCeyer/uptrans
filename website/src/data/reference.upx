@@ -8,7 +8,7 @@ export const UPTRANS_REF_MODULES = [
         name: "CLI commands",
         group: "CLI & Bundler",
         source: "src/cli.up, src/main.up",
-        summary: "Zero-dependency native CLI for ES2022/JSX web bundling, Android Java 8 and JNI bridge generation, iOS Swift 5.9 and Mach-O C-ABI bridge generation, static checking, and LSP.",
+        summary: "Standalone CLI for ES2022/JSX web bundling, Android Java 8 and JNI bridge generation, iOS Swift 5.9 and Mach-O C-ABI bridge generation, static checking, and LSP.",
         symbols: [
             {
                 kind: "func",

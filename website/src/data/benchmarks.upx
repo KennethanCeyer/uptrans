@@ -1,10 +1,10 @@
 // Measured cold web bundler benchmarks from isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) run 50139539527.
 
 export const BUNDLER_BENCH = {
-    title: "Cold Bundle: 200-Module DAG + CSS + Inline SVG + Source Map v3 + Minify",
+    title: "Cold Bundle: 200 Module DAG, CSS, Inline SVG, Source Map v3, and Minify",
     environment: "GCP n2-standard-8 (Intel Ice Lake Xeon @ 2.60 GHz, 8 vCPU, 31.3 GiB RAM, Ubuntu 24.04.5 LTS, OS page caches dropped)",
     runUrl: "https://github.com/KennethanCeyer/up/actions/runs/50139539527",
-    methodology: "Median of 7 cold runs after 2 warmups on an isolated ephemeral GCP n2-standard-8 VM across a realistic 200-module multi-edge DAG (m[i] imports m[i-1] and m[i/2]) with runtime seed (preventing static constant folding), CSS + inline SVG, Source Map v3, and minification. Every bundle is executed on Node.js and verified for identical stdout (144151).",
+    methodology: "Median of 7 cold runs after 2 warmups on an isolated GCP n2-standard-8 VM across a 200 module multi-edge DAG (m[i] imports m[i-1] and m[i/2]) with runtime seed (preventing static constant folding), CSS + inline SVG, Source Map v3, and minification. Every bundle is executed on Node.js and verified for identical stdout (144151).",
     rows: [
         {
             name: "uptrans web bundle",
@@ -81,7 +81,7 @@ export const BUNDLER_BENCH = {
     ],
     caveats: [
         "Collected on an isolated ephemeral GCP n2-standard-8 (Intel Ice Lake, 8 vCPU, 31.3 GiB RAM) VM with OS page caches dropped before timing (GitHub Actions run 50139539527).",
-        "The 200-module DAG uses a runtime seed (Math.floor(Date.now() * 0) + 10) so no bundler can statically constant-fold away the module graph.",
+        "The 200 module DAG uses a runtime seed (Math.floor(Date.now() * 0) + 10) so no bundler can statically constant-fold away the module graph.",
         "uptrans parses, type-checks, and transpiles typed .up source modules to ES2022 in addition to scope-hoisting minification, CSS/inline SVG bundling, and streaming VLQ Source Map v3, whereas esbuild, Bun, Vite, Rollup, and Webpack consume pre-authored JavaScript.",
         "Peak RSS is measured via /usr/bin/time -f '%M' across every cold trial; uptrans leads all peers at 5.9 MB (3.5x lower than esbuild, 3.7x lower than Bun, 27.4x lower than Vite 8, 33.7x lower than Webpack 5) while also emitting the smallest bundle (19,215 B).",
         "Every build is executed under Node.js and verified against the exact expected checksum stdout (144151)."
