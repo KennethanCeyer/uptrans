@@ -19,6 +19,7 @@ import UsParser, usParseSource from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import JsEmitResult, usEmitJs, usEmitJsWithOpts from js_emit
+import webIsUpStdMod from web_runtime
 import SourceMapBuilder, SmSegment, SmLineCursor, SmVlqStream, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, smAppendJsonEscape, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import InteropTarget, interopResolveImport, interopLoadTypes, interopNormalizePath, interopStripJsExt, interopIsDriveAbs from js_interop
@@ -308,12 +309,34 @@ func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
                                 i = k + 1
                                 foundFrom = true
                                 break
+                            } else if isUpMode && k < n && bundleIsIdentChar(src.byteAt(k)) {
+                                st = k
+                                while k < n && (bundleIsIdentChar(src.byteAt(k)) || src.byteAt(k) == 46) { k += 1 }
+                                if k > st { specs.push(src.readN(st, k - st).toStr()) }
+                                i = k
+                                foundFrom = true
+                                break
                             }
                         }
                     }
                     j += 1
                 }
                 if foundFrom { continue }
+                # `up` bare `import foo` / `import hub.mod` (no `from` clause on same line)
+                if isUpMode {
+                    k = i + 6
+                    while k < n && (src.byteAt(k) == 32 || src.byteAt(k) == 9) { k += 1 }
+                    st = k
+                    while k < n && (bundleIsIdentChar(src.byteAt(k)) || src.byteAt(k) == 46) { k += 1 }
+                    if k > st {
+                        cand = src.readN(st, k - st).toStr()
+                        if cand != "type" && cand != "from" && !webIsUpStdMod(cand) {
+                            specs.push(cand)
+                        }
+                        i = k
+                        continue
+                    }
+                }
             }
         }
         i += 1
@@ -364,6 +387,7 @@ class ModuleGraph {
         specs = bundleScanImports(src, filePath.endsWith(".up"))
         for i in range(len(specs)) {
             sp = specs[i]
+            if filePath.endsWith(".up") && webIsUpStdMod(sp) { continue }
             # Fast-path relative local imports (`./foo` -> `<baseDir>/foo.up`) avoiding redundant stat/dir syscalls
             if sp.startsWith("./") && !sp.contains("..") && !sp.endsWith(".css") && !sp.endsWith(".json") {
                 tail = sp.readN(2, len(sp) - 2).toStr()

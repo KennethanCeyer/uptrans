@@ -269,6 +269,135 @@ console.log(SNIP)
     }
 }
 
+test "js_emit and bundleWeb transpile pure .up libraries with callable classes, stdlib shims, receivers, int-div, and LCG parity" {
+    tdUp = file.tempDir().replace("\\", "/")
+    if tdUp.endsWith("/") && len(tdUp) > 1 { tdUp = tdUp.slice(0, len(tdUp) - 1) }
+    base = tdUp + "/uptrans_up_lib_parity"
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+    file.mkdirAll(base + "/src")
+    file.mkdirAll(base + "/out")
+    file.writeAll(base + "/out/package.json", "{\"type\":\"module\"}\n")
+    file.writeAll(base + "/upkg.toml", "name = \"uplib_demo\"\n")
+
+    # Pure .up library module 1: callable class, enum, Map, StrBuf, Bytes/Ptr, stdlib shims, int div, LCG
+    file.writeAll(base + "/src/core.up", """import math
+import bytes
+import c
+import os
+import file
+import time
+import json
+import process
+import sync
+
+enum Mode { Fast, Exact }
+
+class Vec2 {
+    x: float
+    y: float
+    dim: int
+
+    func init(x: float, y: float) {
+        this.x = x
+        this.y = y
+        this.dim = 2
+    }
+
+    func halfDim() -> int {
+        return this.dim / 2
+    }
+}
+
+func Vec2.dot(other: Vec2) -> float {
+    return this.x * other.x + this.y * other.y
+}
+
+func runCoreChecks(seed: int) -> str {
+    v1 = Vec2(3.0, 4.0)
+    v2 = Vec2(2.0, -1.0)
+    st = (seed * 1103515245 + 12345) & 2147483647
+    q = 7 / 2
+    m = Map<str, int>()
+    m["a"] = q + v1.halfDim()
+    m["b"] = len(m.keys())
+    sb = StrBuf()
+    sb.append(formatFloat(v1.dot(v2), 2))
+    sb.append("|")
+    sb.append(str(m["a"]))
+    sb.append("|")
+    sb.append(str(st))
+    # Exercise bytes, c, os, file, time, json, process shims
+    buf = bytes.alloc(8)
+    buf.ptr().writeF32(0, 1.5)
+    buf.writeU32Le(4, 99)
+    f32v = buf.ptr().readF32(0)
+    u32v = buf.readU32Le(4)
+    c.setGlobal(245, c.null().offset(7))
+    gval = c.getGlobal(245).addr()
+    os.setEnv("UPTRANS_TEST_K", "ok")
+    ev = os.env("UPTRANS_TEST_K")
+    _ = file.writeAll("/v/a.txt", "hi")
+    fv = file.readAll("/v/a.txt")
+    _ = file.remove("/v/a.txt")
+    t0 = time.nowMs()
+    jo = json.object()
+    _ = jo.set("k", 5)
+    _ = process.exec("noop")
+    arr = [1, 2].clone()
+    arr.extend([3])
+    return sb.str() + "|" + formatFloat(f32v, 1) + "|" + str(u32v) + "|" + str(gval) + "|" + ev + "|" + fv + "|" + str(t0 > 0) + "|" + str(jo.get("k").asInt()) + "|" + str(len(arr)) + "|" + formatFloat(math.sqrt(9.0), 1)
+}
+""")
+
+    # Pure .up library module 2 importing sibling `core` via bare `up` import
+    file.writeAll(base + "/src/consumer.up", """import { Vec2, Mode, runCoreChecks } from core
+
+func runAll() -> str {
+    a = Vec2(1.0, 2.0)
+    b = Vec2(3.0, 4.0)
+    return str(Mode.Exact) + ":" + formatFloat(a.dot(b), 1) + ":" + runCoreChecks(42)
+}
+""")
+
+    # Emit both modules as ESM and execute in Node.js
+    rDir = bundleEmitDir(base + "/src", base + "/out", false, false)
+    assertTrue(rDir.ok)
+    coreJs = file.readAll(base + "/out/core.js")
+    assertTrue(coreJs.contains("__upxClass("))
+    assertTrue(coreJs.contains("__upxAttachRecv(Vec2, \"dot\""))
+    assertTrue(coreJs.contains("Math.trunc("))
+    assertTrue(coreJs.contains("Math.imul("))
+    file.writeAll(base + "/out/run.mjs", "import { runAll } from './consumer.js';\nconsole.log(runAll());\n")
+    out = process.capture("node \"" + base + "/out/run.mjs\" 2>&1").trim()
+    assertEq(out, "1:11.0:2.00|4|1250496027|1.5|99|7|ok|hi|true|5|3|3.0")
+
+    # Also test npm_linker bundling a .upx entry importing bare `.up` library modules + an npm package
+    file.mkdirAll(base + "/node_modules/tiny-pkg")
+    file.writeAll(base + "/node_modules/tiny-pkg/package.json", "{\"name\":\"tiny-pkg\",\"main\":\"index.js\"}\n")
+    file.writeAll(base + "/node_modules/tiny-pkg/index.js", "module.exports = { tag: 'NPM' };\n")
+    file.writeAll(base + "/src/web_entry.upx", """import pkg from 'tiny-pkg'
+import { runAll } from './consumer.up'
+console.log(pkg.tag + "|" + runAll())
+""")
+    bOpts = BundleOptions(base + "/src/web_entry.upx", base + "/dist")
+    bOpts.sourceMap = false
+    bOpts.strictTypes = false
+    bRes = bundleWeb(bOpts)
+    assertTrue(bRes.ok)
+    bOut = process.capture("node \"" + bRes.outJsPath + "\" 2>&1").trim()
+    assertEq(bOut, "NPM|1:11.0:2.00|4|1250496027|1.5|99|7|ok|hi|true|5|3|3.0")
+
+    if os.platform() == "windows" {
+        _ = process.exec("rmdir /S /Q \"" + base.replace("/", "\\") + "\" >NUL 2>&1")
+    } else {
+        _ = process.exec("rm -rf '" + base + "'")
+    }
+}
+
 test "bundleWeb parallel fallback on cross-chunk symbol collisions and streaming VLQ" {
     # Verify SmVlqStream matches SourceMapBuilder VLQ encoding byte-for-byte
     sm = SourceMapBuilder("out.js")

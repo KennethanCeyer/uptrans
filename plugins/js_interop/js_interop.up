@@ -115,6 +115,13 @@ func interopResolveImport(fromFile: str, spec: str, projectRoot: str) -> Interop
         return InteropTarget(spec, "json", "", false)
     }
     if !spec.startsWith(".") && !spec.startsWith("/") && !interopIsDriveAbs(spec) {
+        if fromFile.endsWith(".up") && !spec.startsWith("@") {
+            slashed = spec.replace(".", "/")
+            sib = interopNormalizePath(loaderDirOf(fromFile), slashed + ".up")
+            if file.exists(sib) {
+                return InteropTarget(sib, "up", "", false)
+            }
+        }
         return InteropTarget(spec, "pkg", "", false)
     }
     baseDir = loaderDirOf(fromFile)

@@ -1,14 +1,16 @@
 # upx core: UpScript (.us / .usx) -> clean, zero-bloat ES2022 JavaScript emitter
 # with exact Source Map v3 line/column tracking and on-demand runtime helper emission.
 
+import file
 import TokKind from token
 import NodeKind, Node from ast
+import loaderDirOf from loader
 import upCanonBuiltin from types
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagPrivate, usFlagReadonly, usFlagExport, usFlagSide, usFlagRecv from upx_ast
 import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
-import webConcurrencyRuntimeJs, webHelpersRuntimeJs from web_runtime
+import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webIsUpStdMod, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webUpStdModJs from web_runtime
 import jsxCleanText, jsxDecodeEntities, jsxIsIntrinsicTag, jsxEscapeStr from jsx_plugin
 
 class JsEmitResult {
@@ -42,13 +44,27 @@ class JsEmitter {
     indent: int
     # Flat zero-alloc lexical scope stack so implicit `up` `x = 1` emits `let x = 1` once without Map allocations!
     varNames: List<str>
+    varTypes: List<str>
     scopeMarks: List<int>
     # Receiver registry for this module: "methodName" -> list of "Type|__recv_Type__method"
     recvMethods: Map<str, List<str>>
     hasReceivers: bool
+    hasPrimReceivers: bool
     usedConcurrency: bool
     usedHelpers: bool
     usedJsx: bool
+    isUpFile: bool
+    hasExplicitExport: bool
+    hasMainDecl: bool
+    isUpLib: bool
+    usedUpCore: bool
+    usedUpMathBuiltins: bool
+    usedUpBytes: bool
+    inBitMask32: bool
+    stdModNames: List<str>
+    stdModAliases: List<str>
+    classFieldTypes: Map<str, str>
+    funcRetTypes: Map<str, str>
     rewriteUsExt: bool
     emitSmJson: bool
     minify: bool
@@ -65,12 +81,26 @@ class JsEmitter {
         this.genCol = 0
         this.indent = 0
         this.varNames = List<str>()
+        this.varTypes = List<str>()
         this.scopeMarks = List<int>()
         this.recvMethods = Map<str, List<str>>()
         this.hasReceivers = false
+        this.hasPrimReceivers = false
         this.usedConcurrency = false
         this.usedHelpers = false
         this.usedJsx = false
+        this.isUpFile = srcFile.endsWith(".up")
+        this.hasExplicitExport = false
+        this.hasMainDecl = false
+        this.isUpLib = false
+        this.usedUpCore = false
+        this.usedUpMathBuiltins = false
+        this.usedUpBytes = false
+        this.inBitMask32 = false
+        this.stdModNames = List<str>()
+        this.stdModAliases = List<str>()
+        this.classFieldTypes = Map<str, str>()
+        this.funcRetTypes = Map<str, str>()
         this.rewriteUsExt = true
         this.emitSmJson = true
         this.minify = false
@@ -81,15 +111,131 @@ class JsEmitter {
     func popScope() -> nil {
         if len(this.scopeMarks) > 1 {
             mark = this.scopeMarks.pop()
-            while len(this.varNames) > mark { this.varNames.pop() }
+            while len(this.varNames) > mark {
+                this.varNames.pop()
+                this.varTypes.pop()
+            }
         }
     }
-    func markDeclared(name: str) -> nil { this.varNames.push(name) }
-
-    func isDeclared(name: str) -> bool {
+    func markDeclared(name: str) -> nil {
+        this.varNames.push(name)
+        this.varTypes.push("")
+    }
+    func markDeclaredTyped(name: str, ty: str) -> nil {
+        this.varNames.push(name)
+        this.varTypes.push(ty)
+    }
+    func lookupVarType(name: str) -> str {
         i = len(this.varNames) - 1
         while i >= 0 {
-            if this.varNames[i] == name { return true }
+            if this.varNames[i] == name { return this.varTypes[i] }
+            i -= 1
+        }
+        return ""
+    }
+    func canonScalarType(raw: str) -> str {
+        if raw == "int" || raw == "i64" || raw == "i32" || raw == "u32" || raw == "u64" || raw == "byte" || raw == "u8" || raw == "i8" { return "int" }
+        if raw == "float" || raw == "f64" || raw == "f32" { return "float" }
+        if raw == "List<int>" { return "List<int>" }
+        if raw == "List<float>" { return "List<float>" }
+        return ""
+    }
+    func isUpMathBuiltinName(s: str) -> bool {
+        return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "formatFloat"
+    }
+    func isUpperIdent(s: str) -> bool {
+        if len(s) == 0 { return false }
+        b0 = s.byteAt(0)
+        return b0 >= 65 && b0 <= 90
+    }
+    func isIntLit32(nid: int) -> bool {
+        if nid < 0 || nid >= len(this.p.nodes) { return false }
+        nd = this.p.nodes[nid]
+        if nd.kind != NodeKind.IntLit { return false }
+        if len(nd.s1) > 10 { return false }
+        if len(nd.s1) == 10 && nd.s1 > "4294967295" { return false }
+        return true
+    }
+    func inferExprType(nid: int) -> str {
+        if nid < 0 || nid >= len(this.p.nodes) { return "" }
+        nd = this.p.nodes[nid]
+        k = nd.kind
+        if k == NodeKind.IntLit { return "int" }
+        if k == NodeKind.FloatLit { return "float" }
+        if k == NodeKind.Ident { return this.lookupVarType(nd.s1) }
+        if k == NodeKind.Field {
+            if nd.a >= 0 && this.p.nodes[nd.a].kind == NodeKind.Ident && this.p.nodes[nd.a].s1 == "this" {
+                if this.classFieldTypes.has(nd.s1) { return this.classFieldTypes[nd.s1] }
+            }
+            if nd.s1 == "size" || nd.s1 == "len" || nd.s1 == "length" || nd.s1 == "rows" || nd.s1 == "cols" || nd.s1 == "dim" || nd.s1 == "inDim" || nd.s1 == "outDim" || nd.s1 == "hidDim" || nd.s1 == "numHeads" || nd.s1 == "numKvHeads" || nd.s1 == "headDim" || nd.s1 == "vocabSize" || nd.s1 == "hiddenSize" || nd.s1 == "intermediateSize" || nd.s1 == "numLayers" || nd.s1 == "step" || nd.s1 == "count" || nd.s1 == "stride" || nd.s1 == "pad" || nd.s1 == "rank" || nd.s1 == "flatDim" || nd.s1 == "groupSize" || nd.s1 == "pos" || nd.s1 == "total" {
+                return "int"
+            }
+            return ""
+        }
+        if k == NodeKind.Index {
+            bt = this.inferExprType(nd.a)
+            if bt == "List<int>" { return "int" }
+            if bt == "List<float>" { return "float" }
+            if nd.a >= 0 && this.p.nodes[nd.a].kind == NodeKind.Field {
+                fnm = this.p.nodes[nd.a].s1
+                if fnm == "shape" || fnm == "strides" || fnm == "auxInts" { return "int" }
+                if fnm == "data" || fnm == "grad" { return "float" }
+            }
+            return ""
+        }
+        if k == NodeKind.Unary {
+            if nd.s1 == "-" || nd.s1 == "+" || nd.s1 == "~" { return this.inferExprType(nd.a) }
+            return ""
+        }
+        if k == NodeKind.Binary {
+            lt = this.inferExprType(nd.a)
+            rt = this.inferExprType(nd.b)
+            if lt == "float" || rt == "float" { return "float" }
+            if lt == "int" && rt == "int" {
+                if nd.s1 == "+" || nd.s1 == "-" || nd.s1 == "*" || nd.s1 == "/" || nd.s1 == "%" || nd.s1 == "&" || nd.s1 == "|" || nd.s1 == "^" || nd.s1 == "<<" || nd.s1 == ">>" {
+                    return "int"
+                }
+            }
+            return ""
+        }
+        if k == NodeKind.Call {
+            fn = nd.s1
+            if fn == "len" || fn == "int" || fn == "byte" { return "int" }
+            if fn == "float" || fn == "sqrt" || fn == "exp" || fn == "log" || fn == "sin" || fn == "cos" || fn == "tanh" || fn == "pow" { return "float" }
+            if (fn == "max" || fn == "min" || fn == "abs") && len(nd.kids) > 0 {
+                t0 = this.inferExprType(nd.kids[0])
+                if t0 == "int" {
+                    if len(nd.kids) == 1 || this.inferExprType(nd.kids[1]) == "int" { return "int" }
+                }
+                if t0 == "float" { return "float" }
+            }
+            if this.funcRetTypes.has(fn) { return this.funcRetTypes[fn] }
+            return ""
+        }
+        if k == NodeKind.MethodCall {
+            if nd.s1 == "len" || nd.s1 == "readU8" || nd.s1 == "readI8" || nd.s1 == "readU16" || nd.s1 == "readU32" || nd.s1 == "readU16Le" || nd.s1 == "readU32Le" { return "int" }
+            if nd.s1 == "readF32" || nd.s1 == "readF64" { return "float" }
+        }
+        if k == UsNode.Ternary {
+            bt = this.inferExprType(nd.b)
+            ct = this.inferExprType(nd.c)
+            if bt == "float" || ct == "float" { return "float" }
+            if bt == "int" && ct == "int" { return "int" }
+        }
+        return ""
+    }
+
+    func isDeclared(name: str) -> bool {
+        inLocal = len(this.scopeMarks) > 1
+        i = len(this.varNames) - 1
+        while i >= 0 {
+            if this.varNames[i] == name {
+                if inLocal && this.varTypes[i] == "__top_ro__" {
+                    i -= 1
+                    continue
+                }
+                return true
+            }
             i -= 1
         }
         return false
@@ -150,10 +296,29 @@ class JsEmitter {
         if spec.endsWith(".upx") { return spec.readN(0, len(spec) - 4).toStr() + ".js" }
         if spec.endsWith(".us") { return spec.readN(0, len(spec) - 3).toStr() + ".js" }
         if spec.endsWith(".usx") { return spec.readN(0, len(spec) - 4).toStr() + ".js" }
+        if this.isUpFile && !spec.startsWith(".") && !spec.startsWith("/") && !spec.startsWith("@") && !webIsUpStdMod(spec) {
+            slashed = spec.replace(".", "/")
+            baseDir = loaderDirOf(this.srcFile)
+            cand = baseDir + "/" + slashed + ".up"
+            if baseDir == "" || baseDir == "." { cand = slashed + ".up" }
+            if file.exists(cand) {
+                return "./" + slashed + ".js"
+            }
+        }
         return spec
     }
 
     func scanFeatures() -> nil {
+        for si in range(len(this.p.stmts)) {
+            st = this.p.nodes[this.p.stmts[si]]
+            if st.kind == UsNode.ExportDecl { this.hasExplicitExport = true }
+            else if (st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl) && st.s1 == "main" { this.hasMainDecl = true }
+            if (st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl) && st.s1 != "" && st.s2 != "" {
+                rt = this.canonScalarType(st.s2)
+                if rt != "" { this.funcRetTypes[st.s1] = rt }
+            }
+        }
+        this.isUpLib = this.isUpFile && !this.hasExplicitExport && !this.hasMainDecl
         for i in range(len(this.p.nodes)) {
             nd = this.p.nodes[i]
             nk = nd.kind
@@ -167,15 +332,36 @@ class JsEmitter {
                     this.usedConcurrency = true
                 } else if s == "len" || s == "range" || s == "print" || s == "println" {
                     this.usedHelpers = true
+                } else if this.isUpFile {
+                    if s == "StrBuf" { this.usedUpCore = true }
+                    else if this.isUpMathBuiltinName(s) { this.usedUpMathBuiltins = true }
+                }
+            } else if nk == NodeKind.NewGen && this.isUpFile && nd.s1 == "Map" {
+                this.usedUpCore = true
+            } else if nk == UsNode.UsClassDecl && this.isUpFile && !this.hasExplicitExport {
+                this.usedUpCore = true
+            } else if nk == NodeKind.MethodCall && this.isUpFile {
+                ms = nd.s1
+                if ms == "clone" || ms == "extend" || ms == "append" || ms == "clear" || ms == "isEmpty" || ms == "byteAt" || ms == "readN" {
+                    this.usedUpCore = true
                 }
             } else if nk == UsNode.UsFuncDecl && (nd.i1 & usFlagRecv()) != 0 && nd.b >= 0 {
                 this.hasReceivers = true
                 rn = this.p.nodes[nd.b]
-                mname = rn.s2
-                if !this.recvMethods.has(mname) {
-                    this.recvMethods[mname] = List<str>()
+                if this.isUpFile && this.isUpperIdent(rn.s1) {
+                    this.usedUpCore = true
+                } else {
+                    this.hasPrimReceivers = true
+                    mname = rn.s2
+                    if !this.recvMethods.has(mname) {
+                        this.recvMethods[mname] = List<str>()
+                    }
+                    this.recvMethods[mname].push(rn.s1 + "|" + nd.s1)
                 }
-                this.recvMethods[mname].push(rn.s1 + "|" + nd.s1)
+            } else if nk == NodeKind.ImportDecl && this.isUpFile && webIsUpStdMod(nd.s1) {
+                if nd.s1 == "bytes" || nd.s1 == "c" || nd.s1 == "file" {
+                    this.usedUpBytes = true
+                }
             }
         }
     }
@@ -205,20 +391,93 @@ class JsEmitter {
         if this.usedHelpers {
             this.wMulti(webHelpersRuntimeJs())
         }
-        if this.hasReceivers {
+        if this.usedUpCore {
+            this.wMulti(webUpCoreRuntimeJs())
+        }
+        if this.usedUpMathBuiltins {
+            this.wMulti(webUpMathBuiltinsJs())
+        }
+        if this.usedUpBytes {
+            this.wMulti(webUpBytesHelperJs())
+        }
+        for si in range(len(this.stdModNames)) {
+            this.wMulti(webUpStdModJs(this.stdModNames[si], this.stdModAliases[si]))
+        }
+        if this.hasPrimReceivers {
             this.wLn("function __upxRecv(r, fn, ...a) { return fn(r, ...a); }")
         }
         hasMainDecl = false
         hasTopExecOrExport = false
         for i in range(len(this.p.stmts)) {
-            st = this.p.nodes[this.p.stmts[i]]
+            sid = this.p.stmts[i]
+            st = this.p.nodes[sid]
             if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl { continue }
             if st.kind == UsNode.UsFuncDecl && st.s1 == "main" {
                 hasMainDecl = true
             } else if st.kind != UsNode.UsFuncDecl && st.kind != UsNode.UsClassDecl && st.kind != NodeKind.EnumDecl && st.kind != UsNode.InterfaceDecl && st.kind != UsNode.TypeAliasDecl {
                 hasTopExecOrExport = true
             }
-            this.emitStmt(this.p.stmts[i])
+            if this.isUpLib {
+                if st.kind == UsNode.UsClassDecl && st.s1 != "" {
+                    this.wIndent()
+                    this.mapNode(st)
+                    this.w("export const " + st.s1 + " = __upxClass(")
+                    this.emitClassDeclInner(st, false)
+                    this.wLn(");")
+                    continue
+                }
+                if st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl {
+                    isRecv = (st.i1 & usFlagRecv()) != 0
+                    this.wIndent()
+                    this.mapNode(st)
+                    this.w("export ")
+                    this.emitFuncDeclInner(st, false)
+                    this.wNl()
+                    if isRecv && st.b >= 0 {
+                        rn = this.p.nodes[st.b]
+                        if this.isUpperIdent(rn.s1) {
+                            recvT = rn.s1
+                            if recvT == "List" || recvT.startsWith("List<") { recvT = "Array" }
+                            if !recvT.contains("<") && !recvT.contains("[") {
+                                this.wLn("if (typeof " + recvT + " !== \"undefined\") __upxAttachRecv(" + recvT + ", " + jsxEscapeStr(rn.s2) + ", " + st.s1 + ");")
+                            }
+                        }
+                    }
+                    continue
+                }
+                if st.kind == NodeKind.EnumDecl {
+                    this.wIndent()
+                    this.mapNode(st)
+                    this.w("export ")
+                    this.emitEnumInner(st)
+                    continue
+                }
+            } else if this.isUpFile && !this.hasExplicitExport {
+                if st.kind == UsNode.UsClassDecl && st.s1 != "" {
+                    this.wIndent()
+                    this.mapNode(st)
+                    this.w("const " + st.s1 + " = __upxClass(")
+                    this.emitClassDeclInner(st, false)
+                    this.wLn(");")
+                    continue
+                }
+                if (st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl) && (st.i1 & usFlagRecv()) != 0 && st.b >= 0 {
+                    rn = this.p.nodes[st.b]
+                    if this.isUpperIdent(rn.s1) {
+                        this.wIndent()
+                        this.mapNode(st)
+                        this.emitFuncDeclInner(st, false)
+                        this.wNl()
+                        recvT2 = rn.s1
+                        if recvT2 == "List" || recvT2.startsWith("List<") { recvT2 = "Array" }
+                        if !recvT2.contains("<") && !recvT2.contains("[") {
+                            this.wLn("if (typeof " + recvT2 + " !== \"undefined\") __upxAttachRecv(" + recvT2 + ", " + jsxEscapeStr(rn.s2) + ", " + st.s1 + ");")
+                        }
+                        continue
+                    }
+                }
+            }
+            this.emitStmt(sid)
         }
         if this.srcFile.endsWith(".up") && hasMainDecl && !hasTopExecOrExport {
             this.wLn("main();")
@@ -235,13 +494,13 @@ class JsEmitter {
         n = this.p.nodes[nid]
         if n.kind == UsNode.ExportDecl && n.a >= 0 { this.preDeclare(n.a); return }
         if n.kind == UsNode.UsFuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl {
-            this.markDeclared(n.s1)
+            this.markDeclaredTyped(n.s1, "__top_ro__")
             return
         }
         if n.kind == UsNode.UsImportDecl {
-            if n.s2.startsWith("*:") { this.markDeclared(n.s2.readN(2, len(n.s2) - 2).toStr()) }
-            else if n.s2.startsWith("def:") { this.markDeclared(n.s2.readN(4, len(n.s2) - 4).toStr()) }
-            for i in range(len(n.tlist)) { this.markDeclared(n.tlist[i]) }
+            if n.s2.startsWith("*:") { this.markDeclaredTyped(n.s2.readN(2, len(n.s2) - 2).toStr(), "__top_ro__") }
+            else if n.s2.startsWith("def:") { this.markDeclaredTyped(n.s2.readN(4, len(n.s2) - 4).toStr(), "__top_ro__") }
+            for i in range(len(n.tlist)) { this.markDeclaredTyped(n.tlist[i], "__top_ro__") }
         }
     }
 
@@ -311,11 +570,20 @@ class JsEmitter {
             return
         }
         if k == NodeKind.ImportDecl {
+            if this.isUpFile && webIsUpStdMod(n.s1) {
+                alias = n.s2
+                if alias == "" { alias = n.s1 }
+                this.stdModNames.push(n.s1)
+                this.stdModAliases.push(alias)
+                this.markDeclaredTyped(alias, "__top_ro__")
+                return
+            }
             alias = n.s2
-            if alias == "" { alias = n.s1 }
+            if alias == "" { alias = n.s1.replace(".", "_").replace("/", "_") }
+            slashed = n.s1.replace(".", "/")
             this.wIndent()
             this.mapNode(n)
-            this.wLn("import * as " + alias + " from " + jsxEscapeStr("./" + n.s1 + ".js") + ";")
+            this.wLn("import * as " + alias + " from " + jsxEscapeStr("./" + slashed + ".js") + ";")
             return
         }
         if k == UsNode.ExportDecl {
@@ -433,7 +701,7 @@ class JsEmitter {
             this.wIndent()
             this.mapNode(n)
             if n.i1 == TokKind.Assign && !this.isDeclared(n.s1) {
-                this.markDeclared(n.s1)
+                this.markDeclaredTyped(n.s1, this.inferExprType(n.a))
                 if this.minify { this.w("let " + n.s1 + "=") } else { this.w("let " + n.s1 + " = ") }
             } else {
                 if this.minify { this.w(n.s1 + this.assignOpStr(n.i1)) } else { this.w(n.s1 + " " + this.assignOpStr(n.i1) + " ") }
@@ -563,7 +831,7 @@ class JsEmitter {
             this.mapNode(n)
             this.pushScope()
             if n.i1 == 0 {
-                this.markDeclared(n.s1)
+                this.markDeclaredTyped(n.s1, "int")
                 if this.minify {
                     this.w("for(let " + n.s1 + "=")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
@@ -1088,7 +1356,7 @@ class JsEmitter {
                 this.w(pn.s1)
                 rawN = pn.s1
                 if rawN.startsWith("...") { rawN = rawN.readN(3, len(rawN) - 3).toStr() }
-                this.markDeclared(rawN)
+                this.markDeclaredTyped(rawN, this.canonScalarType(pn.s2))
             }
             if pn.b >= 0 {
                 if this.minify { this.w("=") } else { this.w(" = ") }
@@ -1127,6 +1395,17 @@ class JsEmitter {
     }
 
     func emitClassDeclInner(n: Node, isExpr: bool) -> nil {
+        prevFields = this.classFieldTypes
+        this.classFieldTypes = Map<str, str>()
+        if this.isUpFile {
+            for fi in range(len(n.kids)) {
+                fm = this.p.nodes[n.kids[fi]]
+                if fm.kind == UsNode.ClassField {
+                    ft = this.canonScalarType(fm.s2)
+                    if ft != "" { this.classFieldTypes[fm.s1] = ft }
+                }
+            }
+        }
         this.w("class")
         if n.s1 != "" { this.w(" " + n.s1) }
         if n.s2 != "" { this.w(" extends " + n.s2) }
@@ -1155,6 +1434,7 @@ class JsEmitter {
         this.indent -= 1
         this.wIndent()
         this.w("}")
+        this.classFieldTypes = prevFields
     }
 
     func emitPattern(pid: int) -> nil {
@@ -1287,6 +1567,33 @@ class JsEmitter {
                 this.w("))")
                 return
             }
+            if this.isUpFile && n.s1 == "/" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
+                this.w("Math.trunc((")
+                this.emitExpr(n.a)
+                this.w(") / (")
+                this.emitExpr(n.b)
+                this.w("))")
+                return
+            }
+            if this.isUpFile && n.s1 == "&" && this.isIntLit32(n.b) {
+                prevM = this.inBitMask32
+                this.inBitMask32 = true
+                this.w("(")
+                this.emitExpr(n.a)
+                this.inBitMask32 = prevM
+                this.w(" & ")
+                this.emitExpr(n.b)
+                this.w(")")
+                return
+            }
+            if this.isUpFile && this.inBitMask32 && n.s1 == "*" {
+                this.w("Math.imul(")
+                this.emitExpr(n.a)
+                this.w(", ")
+                this.emitExpr(n.b)
+                this.w(")")
+                return
+            }
             if this.minify {
                 pPrec = this.binOpPrec(n.s1)
                 this.emitBinOperand(n.a, pPrec, false, n.s1)
@@ -1311,6 +1618,19 @@ class JsEmitter {
             if fn == "weak" && len(n.kids) == 1 {
                 this.w("new WeakRef(")
                 this.emitExpr(n.kids[0])
+                this.w(")")
+                return
+            }
+            if fn == "StrBuf" && this.isUpFile && len(n.kids) == 0 {
+                this.w("new __UpxStrBuf()")
+                return
+            }
+            if fn == "Error" && this.isUpFile {
+                this.w("new Error(")
+                for i in range(len(n.kids)) {
+                    if i > 0 { this.w(", ") }
+                    this.emitExpr(n.kids[i])
+                }
                 this.w(")")
                 return
             }
@@ -1431,6 +1751,7 @@ class JsEmitter {
         }
         if k == NodeKind.NewGen {
             if n.s1 == "List" { this.w("[]") }
+            else if n.s1 == "Map" && this.isUpFile { this.w("__upxMap()") }
             else { this.w("new " + n.s1 + "()") }
             return
         }

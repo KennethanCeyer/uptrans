@@ -16,6 +16,7 @@ import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
 import JsEmitResult, usEmitJs from js_emit
+import webIsUpStdMod from web_runtime
 import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import interopNormalizePath, interopStripJsExt, interopLoadTypes from js_interop
@@ -169,6 +170,11 @@ func npmResolveSpec(fromFile: str, spec: str, nmDirs: List<str>) -> str {
             if hit2 != "" { return hit2 }
         }
         return ""
+    }
+    # Bare sibling `.up` import (e.g. `import { Tensor } from tensor` or `import hub.mod`)
+    if fromFile.endsWith(".up") && !spec.startsWith("@") && !webIsUpStdMod(spec) {
+        sib = interopNormalizePath(loaderDirOf(fromFile), spec.replace(".", "/") + ".up")
+        if file.exists(sib) { return sib }
     }
     # Bare npm package specifier: split `@scope/name/sub` or `name/sub`
     pkgName = spec
@@ -467,11 +473,26 @@ class NpmGraph {
                     deps["react/jsx-runtime"] = jrId
                 }
             }
-            # Walk static imports
+            # Walk static imports (including bare `.up` module imports)
             for ii in range(len(p.imports)) {
                 imp = p.nodes[p.imports[ii]]
+                if imp.kind == NodeKind.ImportDecl {
+                    spec = imp.s1
+                    if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
+                    rp = npmResolveSpec(filePath, spec, this.nmDirs)
+                    if rp != "" {
+                        did = this.walk(rp)
+                        if this.errMsg != "" { return -1 }
+                        slashed = spec.replace(".", "/")
+                        deps[spec] = did
+                        deps["./" + slashed] = did
+                        deps["./" + slashed + ".js"] = did
+                    }
+                    continue
+                }
                 if imp.kind != UsNode.UsImportDecl || imp.i1 == 1 { continue }
                 spec = imp.s1
+                if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
                 if spec.endsWith(".css") {
                     cp = npmResolveSpec(filePath, spec, this.nmDirs)
                     if cp != "" { this.addCss(cp) }
@@ -483,6 +504,11 @@ class NpmGraph {
                     if this.errMsg != "" { return -1 }
                     deps[spec] = did
                     deps[interopStripJsExt(spec)] = did
+                    if filePath.endsWith(".up") && !spec.startsWith(".") && !spec.startsWith("/") && !spec.startsWith("@") {
+                        slashed = spec.replace(".", "/")
+                        deps["./" + slashed] = did
+                        deps["./" + slashed + ".js"] = did
+                    }
                 }
             }
             # Walk static re-exports (`export { a } from './b'` and `export * from './b'`)
