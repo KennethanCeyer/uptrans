@@ -1,0 +1,345 @@
+# Strict E2E tests for production bundler features:
+# 1. AST-based Tree-shaking (unused export elimination rate + package.json sideEffects + Node execution)
+# 2. Code Splitting (dynamic import() async chunks + shared common chunk extraction + Node execution)
+# 3. Source Map v3 100% VLQ reverse-mapping accuracy (multi-file + minified + node --enable-source-maps)
+# 4. CSS @import inlining, duplicate rule deduplication, content-hashed filenames, manifest.json, and Watch/HMR graph
+
+import file
+import os
+import json
+import process
+import smDecodeVlq from sourcemap
+import BundleOptions, WatchGraph from bundle_graph
+import bundleWeb, bundleWatchBuild from bundler
+import uptransRunCli from cli
+
+func prodTmpRoot(name: str) -> str {
+    base = "/tmp/" + name
+    if os.platform() == "windows" { base = "C:/Windows/Temp/" + name }
+    return base
+}
+
+func prodRunNode(jsPath: str, enableSm: bool) -> str {
+    smFlag = ""
+    if enableSm { smFlag = "--enable-source-maps " }
+    if os.platform() == "windows" {
+        return process.capture("node " + smFlag + "\"" + jsPath + "\" 2>&1").trim()
+    }
+    return process.capture("node " + smFlag + "\"" + jsPath + "\" 2>&1 || true").trim()
+}
+
+test "tree-shaking removes unused exports and sideEffects:false modules with measured size reduction and Node parity" {
+    root = prodTmpRoot("uptrans_prod_ts")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/package.json", "{\"name\":\"ts-demo\",\"sideEffects\":false}\n")
+    file.writeAll(root + "/src/math.up", """
+export func usedAdd(a: int, b: int) -> int {
+    return helperScale(a + b)
+}
+func helperScale(v: int) -> int {
+    return v * 10
+}
+export func unusedSub(a: int, b: int) -> int {
+    return a - b
+}
+export func unusedBigPayload() -> str {
+    return "DEAD_CODE_MARKER_NEVER_SHIPPED_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+}
+export const UNUSED_CONST = "DEAD_CONST_MARKER_999"
+""")
+    file.writeAll(root + "/src/unused_mod.up", """
+export func ghostExport() -> str {
+    return "GHOST_MODULE_SHOULD_BE_DROPPED"
+}
+""")
+    file.writeAll(root + "/src/main.up", """
+import { usedAdd } from "./math"
+import { ghostExport } from "./unused_mod"
+if false {
+    print("DEAD_BRANCH_MARKER")
+}
+print("TS_OK:" + str(usedAdd(3, 4)))
+""")
+
+    optsOff = BundleOptions(root + "/src/main.up", root + "/dist_off/bundle.js")
+    optsOff.treeShake = false
+    optsOff.strictTypes = false
+    rOff = bundleWeb(optsOff)
+    assert(rOff.ok)
+    rawOff = file.readAll(rOff.outJsPath)
+    assert(rawOff.contains("DEAD_CODE_MARKER_NEVER_SHIPPED"))
+    assert(rawOff.contains("GHOST_MODULE_SHOULD_BE_DROPPED"))
+
+    optsOn = BundleOptions(root + "/src/main.up", root + "/dist_on/bundle.js")
+    optsOn.treeShake = true
+    optsOn.strictTypes = false
+    rOn = bundleWeb(optsOn)
+    assert(rOn.ok)
+    rawOn = file.readAll(rOn.outJsPath)
+
+    assert(rOn.totalExports >= 5)
+    assert(rOn.removedExports >= 4)
+    assert(rOn.droppedModules >= 1)
+    assert(len(rawOn) < len(rawOff))
+    assert(!rawOn.contains("DEAD_CODE_MARKER_NEVER_SHIPPED"))
+    assert(!rawOn.contains("DEAD_CONST_MARKER_999"))
+    assert(!rawOn.contains("GHOST_MODULE_SHOULD_BE_DROPPED"))
+    assert(!rawOn.contains("DEAD_BRANCH_MARKER"))
+    assert(rawOn.contains("helperScale"))
+
+    nodeOut = prodRunNode(rOn.outJsPath, false)
+    assert(nodeOut == "TS_OK:70")
+
+    rc = uptransRunCli(["uptrans", "web", "bundle", root + "/src/main.up", "-o", root + "/dist_cli/bundle.js", "--tree-shake", "--no-check", "--no-color"])
+    assert(rc == 0)
+    cliOut = file.readAll(root + "/dist_cli/bundle.js")
+    assert(!cliOut.contains("DEAD_CODE_MARKER_NEVER_SHIPPED"))
+}
+
+test "code splitting separates dynamic import chunks, extracts shared common chunk, and executes in Node" {
+    root = prodTmpRoot("uptrans_prod_split")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/package.json", "{\"name\":\"split-demo\"}\n")
+    file.writeAll(root + "/src/shared.up", """
+export func sharedTag(v: str) -> str {
+    return "[SHARED:" + v + "]"
+}
+""")
+    file.writeAll(root + "/src/lazy_a.up", """
+import { sharedTag } from "./shared"
+export func runA() -> str {
+    return sharedTag("A")
+}
+""")
+    file.writeAll(root + "/src/lazy_b.up", """
+import { sharedTag } from "./shared"
+export func runB() -> str {
+    return sharedTag("B")
+}
+""")
+    file.writeAll(root + "/src/main.up", """
+async func boot() {
+    const modA = await import("./lazy_a")
+    const modB = await import("./lazy_b")
+    print(modA.runA() + "+" + modB.runB())
+}
+boot()
+""")
+
+    opts = BundleOptions(root + "/src/main.up", root + "/dist/bundle.js")
+    opts.splitting = true
+    opts.hashNames = true
+    opts.manifest = true
+    opts.strictTypes = false
+    r = bundleWeb(opts)
+    assert(r.ok)
+    assert(len(r.chunkPaths) == 3)
+    assert(r.manifestPath != "" && file.exists(r.manifestPath))
+    mf = json.parse(file.readAll(r.manifestPath))
+    assert(mf.kind() == "object")
+    assert(mf.has("entry.js"))
+    assert(mf.has("chunks/common.js"))
+    assert(mf.has("chunks/lazy_a.js"))
+    assert(mf.has("chunks/lazy_b.js"))
+
+    entryJs = file.readAll(r.outJsPath)
+    assert(entryJs.contains("__upxImport("))
+    assert(!entryJs.contains("[SHARED:"))
+
+    nodeOut = prodRunNode(r.outJsPath, false)
+    assert(nodeOut == "[SHARED:A]+[SHARED:B]")
+}
+
+test "Source Map v3 VLQ reverse mapping is 100% accurate across multi-file normal and minified bundles and Node stack traces" {
+    root = prodTmpRoot("uptrans_prod_sm")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/src/boom.up", """
+export func computeStep(x: int) -> int {
+    y = x + 1
+    return y * 2
+}
+export func triggerCrash(flag: bool) -> int {
+    if flag {
+        throw Error("EXACT_SM_BOOM")
+    }
+    return 0
+}
+""")
+    file.writeAll(root + "/src/entry.up", """
+import { computeStep, triggerCrash } from "./boom"
+v = computeStep(5)
+if v == 12 {
+    triggerCrash(true)
+}
+""")
+
+    opts1 = BundleOptions(root + "/src/entry.up", root + "/dist1/bundle.js")
+    opts1.sourceMap = true
+    opts1.minify = false
+    opts1.strictTypes = false
+    r1 = bundleWeb(opts1)
+    assert(r1.ok && r1.outMapPath != "")
+    sm1 = json.parse(file.readAll(r1.outMapPath))
+    assert(sm1.get("version").asInt() == 3)
+    assert(sm1.get("sources").len() == 2)
+    assert(sm1.get("sourcesContent").len() == 2)
+
+    mappings = sm1.get("mappings").asStr()
+    mLines = mappings.split(";")
+    prevSrcIdx = 0
+    prevSrcLine = 0
+    prevSrcCol = 0
+    validSegs = 0
+    for li in range(len(mLines)) {
+        ml = mLines[li]
+        if ml == "" { continue }
+        segs = ml.split(",")
+        prevGenCol = 0
+        for si in range(len(segs)) {
+            fields = smDecodeVlq(segs[si])
+            assert(len(fields) >= 4)
+            genCol = prevGenCol + fields[0]
+            srcIdx = prevSrcIdx + fields[1]
+            srcLine = prevSrcLine + fields[2]
+            srcCol = prevSrcCol + fields[3]
+            assert(genCol >= prevGenCol)
+            assert(srcIdx >= 0 && srcIdx < 2)
+            assert(srcLine >= 0 && srcCol >= 0)
+            prevGenCol = genCol
+            prevSrcIdx = srcIdx
+            prevSrcLine = srcLine
+            prevSrcCol = srcCol
+            validSegs += 1
+        }
+    }
+    assert(validSegs >= 6)
+
+    errOut1 = prodRunNode(r1.outJsPath, true)
+    assert(errOut1.contains("EXACT_SM_BOOM"))
+    assert(errOut1.contains("boom.up:8"))
+    assert(errOut1.contains("entry.up:5"))
+
+    opts2 = BundleOptions(root + "/src/entry.up", root + "/dist2/bundle.js")
+    opts2.sourceMap = true
+    opts2.minify = true
+    opts2.strictTypes = false
+    r2 = bundleWeb(opts2)
+    assert(r2.ok && r2.outMapPath != "")
+    errOut2 = prodRunNode(r2.outJsPath, true)
+    assert(errOut2.contains("EXACT_SM_BOOM"))
+    assert(errOut2.contains("boom.up:"))
+}
+
+test "CSS @import inlining, duplicate rule deduplication, content hashing, manifest.json, and Watch/HMR graph" {
+    root = prodTmpRoot("uptrans_prod_css_watch")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/src/tokens.css", """
+:root { --ink: #0a0a0a; }
+.dup { color: #0a0a0a; }
+""")
+    file.writeAll(root + "/src/app.css", """
+@import "./tokens.css";
+.dup { color: #0a0a0a; }
+.card { border: 1px solid var(--ink); }
+""")
+    file.writeAll(root + "/src/leaf.up", """
+export func greeting() -> str { return "v1" }
+""")
+    file.writeAll(root + "/src/main.up", """
+import "./app.css"
+import { greeting } from "./leaf"
+print(greeting())
+""")
+
+    opts = BundleOptions(root + "/src/main.up", root + "/dist/app.js")
+    opts.hashNames = true
+    opts.manifest = true
+    opts.minify = true
+    opts.strictTypes = false
+
+    wg = WatchGraph()
+    r = bundleWatchBuild(opts, wg)
+    assert(r.ok)
+    assert(r.outJsPath.contains("/app.") && r.outJsPath != root + "/dist/app.js")
+    assert(r.outCssPath.contains("/bundle.") && r.outCssPath != root + "/dist/bundle.css")
+    assert(r.manifestPath == root + "/dist/manifest.json")
+
+    cssOut = file.readAll(r.outCssPath)
+    assert(cssOut.contains("--ink:#0a0a0a") || cssOut.contains("--ink: #0a0a0a"))
+    assert(!cssOut.contains("@import"))
+    firstDup = cssOut.indexOf(".dup")
+    assert(firstDup >= 0)
+    tailAfterDup = cssOut.readN(firstDup + 4, len(cssOut) - firstDup - 4).toStr()
+    assert(!tailAfterDup.contains(".dup"))
+
+    mf = json.parse(file.readAll(r.manifestPath))
+    assert(mf.has("entry.js") && mf.has("bundle.css") && mf.has("entry.js.map"))
+
+    assert(len(wg.detectChangedFiles()) == 0)
+    file.writeAll(root + "/src/leaf.up", "export func greeting() -> str { return \"v2\" }\n")
+    changed = wg.detectChangedFiles()
+    assert(len(changed) == 1 && changed[0].endsWith("leaf.up"))
+    affected = wg.affectedModules(changed)
+    assert(len(affected) == 2)
+
+    r2 = bundleWatchBuild(opts, wg)
+    assert(r2.ok && r2.outJsPath != r.outJsPath)
+    assert(prodRunNode(r2.outJsPath, false) == "v2")
+}
+
+test "tree-shaking handles sideEffects array patterns, re-exports, default/namespace imports, and dead-if true/else folding" {
+    root = prodTmpRoot("uptrans_prod_ts_edge")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/package.json", "{\"name\":\"ts-edge\",\"sideEffects\":[\"*.css\",\"./src/polyfill.up\",\"**/*.side.up\"]}\n")
+    file.writeAll(root + "/src/polyfill.up", """
+print("POLYFILL_RAN")
+export func unusedPoly() -> int { return 1 }
+""")
+    file.writeAll(root + "/src/ns_mod.up", """
+export const A = 10
+export const B = 20
+""")
+    file.writeAll(root + "/src/def_mod.up", """
+export default func makeVal() -> int { return 7 }
+export const DEAD_PURE = !false ? [1, 2] : { k: -1 }
+""")
+    file.writeAll(root + "/src/reexp.up", """
+export { A } from "./ns_mod"
+""")
+    file.writeAll(root + "/src/star_mod.up", """
+export const STAR_V = 3
+""")
+    file.writeAll(root + "/src/reexp_star.up", """
+export * from "./star_mod"
+""")
+    file.writeAll(root + "/src/main.up", """
+import "./polyfill"
+import * as ns from "./ns_mod"
+import makeVal from "./def_mod"
+import { A } from "./reexp"
+import { STAR_V } from "./reexp_star"
+if true {
+    print("LIVE:" + str(ns.A + ns.B + makeVal() + A + STAR_V))
+}
+if false {
+    print("NEVER")
+} else {
+    print("ELSE_LIVE")
+}
+""")
+
+    opts = BundleOptions(root + "/src/main.up", root + "/dist/bundle.js")
+    opts.treeShake = true
+    opts.strictTypes = false
+    r = bundleWeb(opts)
+    assert(r.ok)
+    raw = file.readAll(r.outJsPath)
+    assert(!raw.contains("DEAD_PURE"))
+    assert(!raw.contains("unusedPoly"))
+    assert(!raw.contains("NEVER"))
+    assert(raw.contains("POLYFILL_RAN"))
+    out = prodRunNode(r.outJsPath, false)
+    assert(out.contains("POLYFILL_RAN"))
+    assert(out.contains("LIVE:50"))
+    assert(out.contains("ELSE_LIVE"))
+}

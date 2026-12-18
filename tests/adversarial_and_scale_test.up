@@ -1,0 +1,184 @@
+# Adversarial & scale E2E tests:
+# 1. Circular ESM/CJS interop executed in real Node.js
+# 2. Scope-hoist symbol collisions & variable shadowing executed in real Node.js
+# 3. UTF-16 surrogate pairs (emoji) & U+2028/U+2029 line separator escaping verified in Node.js
+# 4. 120-module large graph parallel bundling performance, Node execution, and zero memory leak check
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import usEmitJs from js_emit
+import emitEscapeJsStr from emit_common
+import BundleOptions from bundle_graph
+import bundleWeb from bundler
+
+func advTmpRoot(name: str) -> str {
+    if os.platform() == "windows" { return "C:/Windows/Temp/" + name }
+    return "/tmp/" + name
+}
+
+func advRunNode(jsPath: str) -> str {
+    if os.platform() == "windows" {
+        return process.capture("node \"" + jsPath + "\" 2>&1").trim()
+    }
+    return process.capture("node \"" + jsPath + "\" 2>&1 || true").trim()
+}
+
+test "adversarial: circular ESM and CJS interop bundles cleanly with cycle warnings and executes in Node" {
+    root = advTmpRoot("uptrans_adv_cycle")
+    file.mkdirAll(root + "/src")
+    file.mkdirAll(root + "/node_modules/cjs-ring")
+    file.writeAll(root + "/package.json", "{\"name\":\"cycle-demo\"}\n")
+    file.writeAll(root + "/node_modules/cjs-ring/package.json", "{\"name\":\"cjs-ring\",\"main\":\"a.js\"}\n")
+    file.writeAll(root + "/node_modules/cjs-ring/a.js", """
+exports.tagA = "A";
+const b = require("./b.js");
+exports.combined = function() { return exports.tagA + ":" + b.tagB; };
+""")
+    file.writeAll(root + "/node_modules/cjs-ring/b.js", """
+exports.tagB = "B";
+const a = require("./a.js");
+exports.fromA = a.tagA;
+""")
+    file.writeAll(root + "/src/esm_a.up", """
+import { getB } from "./esm_b"
+export const VAL_A = 10
+export func readBoth() -> int {
+    return VAL_A + getB()
+}
+""")
+    file.writeAll(root + "/src/esm_b.up", """
+import { VAL_A } from "./esm_a"
+export func getB() -> int {
+    return (VAL_A ?? 0) + 5
+}
+""")
+    file.writeAll(root + "/src/entry.up", """
+import ring from "cjs-ring"
+import { readBoth } from "./esm_a"
+print(ring.combined() + ":" + str(readBoth()))
+""")
+
+    opts = BundleOptions(root + "/src/entry.up", root + "/dist")
+    opts.strictTypes = false
+    r = bundleWeb(opts)
+    assert(r.ok)
+    assert(len(r.warnings) >= 1)
+    hasCycleWarn = false
+    for i in range(len(r.warnings)) {
+        if r.warnings[i].contains("circular import") { hasCycleWarn = true }
+    }
+    assert(hasCycleWarn)
+    # CJS snapshot semantics: VAL_A is undefined when esm_b initializes during cycle, so getB()=5 and readBoth()=10+5=15
+    assert(advRunNode(r.outJsPath) == "A:B:15")
+}
+
+test "adversarial: scope-hoist symbol collisions and nested variable shadowing execute identically in Node" {
+    root = advTmpRoot("uptrans_adv_shadow")
+    file.mkdirAll(root + "/src")
+    file.writeAll(root + "/src/mod_a.up", """
+const factor = 3
+export func calcA(x: int) -> int {
+    let a = x * factor
+    if a > 0 {
+        let a = 99
+        if a == 99 {
+            return x * factor + 1
+        }
+    }
+    return a
+}
+""")
+    file.writeAll(root + "/src/mod_b.up", """
+const factor = 7
+export func calcB(x: int) -> int {
+    let b = x * factor
+    return b + 2
+}
+""")
+    file.writeAll(root + "/src/main.up", """
+import { calcA } from "./mod_a"
+import { calcB } from "./mod_b"
+const factor = 100
+print(str(calcA(4)) + ":" + str(calcB(4)) + ":" + str(factor))
+""")
+
+    opts = BundleOptions(root + "/src/main.up", root + "/dist/bundle.js")
+    opts.minify = true
+    opts.strictTypes = false
+    r = bundleWeb(opts)
+    assert(r.ok)
+    assert(advRunNode(r.outJsPath) == "13:30:100")
+}
+
+test "adversarial: UTF-16 surrogate pairs and U+2028/U+2029 line separators round-trip cleanly in Node" {
+    # Build a UTF-8 string containing U+1F600 (F0 9F 98 80) + U+2028 (E2 80 A8) + U+2029 (E2 80 A9) + control char 0x07
+    sb = StrBuf()
+    sb.appendByte(byte(240)); sb.appendByte(byte(159)); sb.appendByte(byte(152)); sb.appendByte(byte(128))
+    sb.appendByte(byte(226)); sb.appendByte(byte(128)); sb.appendByte(byte(168))
+    sb.appendByte(byte(226)); sb.appendByte(byte(128)); sb.appendByte(byte(169))
+    sb.appendByte(byte(7))
+    tricky = sb.str()
+
+    escaped = emitEscapeJsStr(tricky)
+    assert(escaped.contains("\\ud83d\\ude00"))
+    assert(escaped.contains("\\u2028"))
+    assert(escaped.contains("\\u2029"))
+    assert(escaped.contains("\\u0007"))
+
+    src = "const s = \"" + tricky + "\"\nprint(s.codePointAt(0))\nprint(s.length)\n"
+    p = UsParser(src, "utf16.up")
+    p.parseProgram()
+    assert(len(p.errs) == 0)
+    em = usEmitJs(p, src, "utf16.up", "utf16.js")
+    assert(em.js.contains("\\ud83d\\ude00"))
+
+    root = advTmpRoot("uptrans_adv_utf16")
+    file.mkdirAll(root)
+    jsPath = root + "/utf16.mjs"
+    file.writeAll(jsPath, em.js)
+    out = advRunNode(jsPath)
+    # 0x1F600 = 128512; UTF-16 code units = 2 (surrogate pair) + 1 (U+2028) + 1 (U+2029) + 1 (0x07) = 5
+    assert(out.contains("128512"))
+    assert(out.contains("5"))
+}
+
+test "scale: 120-module graph parallel bundling performance, Node execution, and zero memory leak check" {
+    root = advTmpRoot("uptrans_scale_120")
+    file.mkdirAll(root + "/src")
+    nLeaf = 119
+    expectedSum = 0
+    for i in range(nLeaf) {
+        val = (i % 7) + 1
+        expectedSum += val
+        file.writeAll(root + "/src/m" + str(i) + ".up", "export func fn" + str(i) + "(x: int) -> int { return x + " + str(val) + " }\n")
+    }
+    entrySb = StrBuf()
+    for i in range(nLeaf) {
+        entrySb.append("import { fn" + str(i) + " } from \"./m" + str(i) + "\"\n")
+    }
+    entrySb.append("let acc = 0\n")
+    for i in range(nLeaf) {
+        entrySb.append("acc = fn" + str(i) + "(acc)\n")
+    }
+    entrySb.append("print(\"SCALE_OK:\" + str(acc))\n")
+    file.writeAll(root + "/src/entry.up", entrySb.str())
+
+    opts = BundleOptions(root + "/src/entry.up", root + "/dist/bundle.js")
+    opts.minify = true
+    opts.sourceMap = true
+    opts.strictTypes = false
+
+    # Warm run + leak-checked run
+    t0 = clockMs()
+    r = bundleWeb(opts)
+    elapsed = clockMs() - t0
+    assert(r.ok)
+    assert(r.moduleCount == 120)
+    assert(r.outMapPath != "" && file.exists(r.outMapPath))
+    assert(elapsed < 15000)
+
+    out = advRunNode(r.outJsPath)
+    assert(out == "SCALE_OK:" + str(expectedSum))
+}

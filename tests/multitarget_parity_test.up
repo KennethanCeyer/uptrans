@@ -1,0 +1,436 @@
+# Multi-target semantic parity matrix across JS (with real Node V8 execution),
+# TypeScript `.d.ts`, Java 8+ / Android, and Swift 5.9+ / iOS (50+ language construct combinations).
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import usEmitJs from js_emit
+import uptransEmitDts from dts_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransRunCli from cli
+
+func mtTmpRoot(name: str) -> str {
+    if os.platform() == "windows" { return "C:/Windows/Temp/" + name }
+    return "/tmp/" + name
+}
+
+test "multi-target parity matrix (50+ constructs): generics, async/await, enum/match, ?./??, try/throw, interpolation, collections" {
+    # 50+ combined language constructs exercised across JS, .d.ts, Java, and Swift
+    src = """
+## Status codes for task lifecycle.
+export enum Status {
+    Pending = 0
+    Active = 1
+    Done = 2
+}
+
+/** Named entity interface. */
+export interface Named {
+    name: str
+    tag?: str
+}
+
+## Generic container holding a typed value.
+export class Box<T> {
+    public value: T
+    private secret: int = 0
+    public readonly label: str = "box"
+    public static count: int = 1
+
+    func init(v: T) {
+        this.value = v
+    }
+
+    func get() -> T {
+        return this.value
+    }
+}
+
+## Generic identity function with optional fallback.
+export func identity<T>(x: T) -> T {
+    return x
+}
+
+export func constrained<T extends Named>(item: T, suffix?: str, level: int = 1) -> str | int {
+    s = suffix ?? "ok"
+    return `${item.name}:${s}:${level}`
+}
+
+export async func fetchScore(base: int) -> int {
+    return base + 10
+}
+
+export async func loadTotal(x: int) -> int {
+    v = await fetchScore(x)
+    return v * 2
+}
+
+export func classifyStatus(code: int) -> str {
+    res = "unknown"
+    match code {
+        0 => { res = "pending" }
+        1, 2 => { res = "active_or_done" }
+        _ => { res = "other" }
+    }
+    return res
+}
+
+export func safeRead(a: str?, fallback: str) -> str {
+    return a ?? fallback
+}
+
+export func riskyDivide(a: int, b: int) -> int {
+    if b == 0 {
+        throw "division_by_zero"
+    }
+    return a / b
+}
+
+export func handleError(a: int, b: int) -> str {
+    out = ""
+    try {
+        r = riskyDivide(a, b)
+        out = `ok=${r}`
+    } catch err {
+        out = "caught"
+    } finally {
+        out = out + ":done"
+    }
+    return out
+}
+
+export func collectionsDemo() -> int {
+    xs = [10, 20, 30]
+    m = { a: 1, b: 2 }
+    s = Set()
+    total = 0
+    for i in range(0, 3) {
+        total += xs[i]
+    }
+    while total < 65 {
+        total += 1
+    }
+    fn = (k: int) => k * 2
+    return fn(total) + (total > 60 ? 1 : 0)
+}
+
+export func optionalAccess(obj: any) -> any {
+    f = obj?.title
+    m = obj?.format()
+    idx = obj?.[0]
+    return f ?? m ?? idx ?? "none"
+}
+
+export type MaybeStr = str?
+export type IdOrName = int | str
+export const API_VERSION: str = "2.0"
+"""
+
+    # 1. JS Target + Real Node V8 Execution
+    p = UsParser(src, "parity.up")
+    p.parseProgram()
+    assert(len(p.errs) == 0)
+    jsRes = usEmitJs(p, src, "parity.up", "parity.js")
+    assert(jsRes.js.contains("const Status = Object.freeze("))
+    assert(jsRes.js.contains("class Box"))
+    assert(jsRes.js.contains("async function fetchScore"))
+    assert(jsRes.js.contains("(await fetchScore(x))"))
+    assert(jsRes.js.contains("??"))
+    assert(jsRes.js.contains("?.title"))
+    assert(jsRes.js.contains("?.format("))
+    assert(jsRes.js.contains("?.[0]"))
+    assert(jsRes.js.contains("try {"))
+    assert(jsRes.js.contains("finally {"))
+    assert(jsRes.js.contains("throw "))
+
+    # Execute JS in real Node.js (as ESM .mjs) and verify runtime semantics of every construct!
+    root = mtTmpRoot("uptrans_parity_mt")
+    file.mkdirAll(root)
+    modPath = root + "/parity.mjs"
+    file.writeAll(modPath, jsRes.js)
+    runner = root + "/run.mjs"
+    file.writeAll(runner, """
+import { Status, Box, identity, constrained, loadTotal, classifyStatus, safeRead, handleError, collectionsDemo, optionalAccess, API_VERSION } from "./parity.mjs";
+const b = new Box(42);
+const total = await loadTotal(5);
+const out = [
+  Status.Done,
+  b.get(),
+  identity("hi"),
+  constrained({ name: "uptrans" }),
+  total,
+  classifyStatus(0),
+  classifyStatus(2),
+  safeRead(null, "fb"),
+  handleError(10, 2),
+  handleError(10, 0),
+  collectionsDemo(),
+  optionalAccess(null),
+  optionalAccess({ title: "T", format: () => "F" }),
+  optionalAccess({ format: () => "FMT" }),
+  API_VERSION
+].join("|");
+console.log(out);
+""")
+    nodeOut = process.capture("node \"" + runner + "\" 2>&1").trim()
+    assert(nodeOut == "2|42|hi|uptrans:ok:1|30|pending|active_or_done|fb|ok=5:done|caught:done|131|none|T|FMT|2.0")
+
+    # 2. TypeScript `.d.ts` Target (generics, constraints, unions, optional/default params, async Promise, JSDoc)
+    dts = uptransEmitDts(p, src)
+    assert(dts.contains("/** Status codes for task lifecycle. */"))
+    assert(dts.contains("export declare enum Status"))
+    assert(dts.contains("/** Named entity interface. */"))
+    assert(dts.contains("export interface Named"))
+    assert(dts.contains("/** Generic container holding a typed value. */"))
+    assert(dts.contains("export declare class Box<T>"))
+    assert(dts.contains("readonly label: string;"))
+    assert(dts.contains("static count: number;"))
+    assert(!dts.contains("secret:"))
+    assert(dts.contains("export declare function identity<T>(x: T): T;"))
+    assert(dts.contains("export declare function constrained<T extends Named>(item: T, suffix?: string, level?: number): string | number;"))
+    assert(dts.contains("export declare function fetchScore(base: number): Promise<number>;"))
+    assert(dts.contains("export type MaybeStr = string | null;"))
+    assert(dts.contains("export type IdOrName = number | string;"))
+    assert(dts.contains("export declare const API_VERSION: string;"))
+
+    # Also test CLI `emit-js --dts`
+    srcFile = root + "/lib.up"
+    file.writeAll(srcFile, "/** Adds two ints. */\nexport func add(a: int, b?: int) -> int { return a + (b ?? 0) }\n")
+    rc = uptransRunCli(["uptrans", "emit-js", srcFile, "-o", root + "/lib.js", "--dts", "--no-check", "--no-color"])
+    assert(rc == 0)
+    assert(file.exists(root + "/lib.d.ts"))
+    cliDts = file.readAll(root + "/lib.d.ts")
+    assert(cliDts.contains("/** Adds two ints. */"))
+    assert(cliDts.contains("export declare function add(a: number, b?: number): number;"))
+
+    # 3. Java 8+ Target Parity
+    jRes = uptransEmitJava(src, "parity.up", "dev.uplang.parity", "ParityMod", false)
+    assert(jRes.ok)
+    j = jRes.java
+    assert(j.contains("import java.util.concurrent.CompletableFuture;"))
+    assert(j.contains("public static enum Status { Pending, Active, Done }"))
+    assert(j.contains("public static class Box<T>"))
+    assert(j.contains("public static <T> T identity(T x)"))
+    assert(j.contains("public static <T extends Named>"))
+    assert(j.contains("CompletableFuture<Integer> fetchScore(int base)"))
+    assert(j.contains("CompletableFuture.supplyAsync("))
+    assert(j.contains(".join()"))
+    assert(j.contains("!= null ?"))
+    assert(j.contains("throw new RuntimeException("))
+    assert(j.contains("try {"))
+    assert(j.contains("catch (Exception err)"))
+    assert(j.contains("finally {"))
+    assert(j.contains("new ArrayList<>(Arrays.asList(10, 20, 30))"))
+    assert(j.contains("new LinkedHashMap<String, Object>()"))
+    assert(j.contains("new LinkedHashSet<>()"))
+
+    # 4. Swift 5.9+ Target Parity
+    sRes = uptransEmitSwift(src, "parity.up", "ParityMod")
+    assert(sRes.ok)
+    sw = sRes.swift
+    assert(sw.contains("public struct UpRuntimeError: Error"))
+    assert(sw.contains("public enum Status: Int, CaseIterable"))
+    assert(sw.contains("public class Box<T>"))
+    assert(sw.contains("public func identity<T>(_ x: T) -> T"))
+    assert(sw.contains("public func constrained<T: Named>("))
+    assert(sw.contains("public func fetchScore(_ base: Int) async -> Int"))
+    assert(sw.contains("await fetchScore(x)"))
+    assert(sw.contains("??"))
+    assert(sw.contains("?.title"))
+    assert(sw.contains("?.format()"))
+    assert(sw.contains("?[0]"))
+    assert(sw.contains("throws -> Int"))
+    assert(sw.contains("throw UpRuntimeError("))
+    assert(sw.contains("defer {"))
+    assert(sw.contains("do {"))
+    assert(sw.contains("catch let err"))
+    assert(sw.contains("switch code"))
+    assert(sw.contains("\\(item.name)"))
+    assert(sw.contains("Set()"))
+}
+
+test "real javac compiles emitted Java class when javac is installed on host" {
+    root = mtTmpRoot("uptrans_javac_smoke")
+    file.mkdirAll(root)
+    src = """
+enum Level {
+    Low = 0
+    High = 1
+}
+
+class Counter<T> {
+    public value: T
+    func init(v: T) {
+        this.value = v
+    }
+    func get() -> T {
+        return this.value
+    }
+}
+
+func compute(x: int, label: str?) -> str {
+    tag = label ?? "default"
+    r = "low"
+    match x {
+        0 => { r = "zero" }
+        1, 2 => { r = "small" }
+        _ => { r = "big" }
+    }
+    return `${tag}:${r}`
+}
+
+async func asyncDouble(n: int) -> int {
+    return n * 2
+}
+
+func main() {
+    c = Counter(7)
+    print(compute(2, nil) + ":" + str(c.get()) + ":" + str(await asyncDouble(5)))
+}
+"""
+    jRes = uptransEmitJava(src, "Smoke.up", "", "Smoke", false)
+    assert(jRes.ok)
+    javaFile = root + "/Smoke.java"
+    file.writeAll(javaFile, jRes.java)
+
+    # Verify with real javac + java if available on this machine / CI runner
+    hasJavac = process.capture("javac -version 2>&1 || true")
+    if hasJavac.contains("javac ") {
+        compileOut = process.capture("javac \"" + javaFile + "\" 2>&1")
+        assert(compileOut.trim() == "")
+        runOut = process.capture("java -cp \"" + root + "\" Smoke 2>&1").trim()
+        assert(runOut == "default:small:7:10")
+    }
+
+    # Verify with real swiftc -typecheck if available (e.g. macOS arm64 CI)
+    sRes = uptransEmitSwift(src, "Smoke.up", "Smoke")
+    assert(sRes.ok)
+    swiftFile = root + "/Smoke.swift"
+    file.writeAll(swiftFile, sRes.swift)
+    if os.platform() != "windows" {
+        hasSwiftc = process.capture("swiftc --version 2>&1 || true")
+        if hasSwiftc.contains("Swift version") {
+            sOut = process.capture("swiftc -typecheck \"" + swiftFile + "\" 2>&1")
+            assert(!sOut.contains("error:"))
+        }
+    }
+}
+
+test "dts_emit, emit_common, java_emit, and swift_emit cover generics defaults, multi-line JSDoc, unions, MatchExpr, and collections" {
+    # 1. Non-explicit-export `.up` library with multi-line ##/### doc comments, generic defaults, unions, List/Map/Set/UpFlow, string enum, inheritance
+    libSrc = """
+## Line one of doc
+## Line two of doc
+enum Color {
+    Red = "red"
+    Blue = "blue"
+}
+
+/// Single triple-slash doc
+interface Base {
+    id: int
+}
+
+interface Child extends Base {
+    tags: List<int | str>
+    lookup: Map<str, bool>
+    uniq: Set<str>
+    task: UpFlow<int>
+    items: str[]
+    mixed: (int | str)[]
+    raw: unknown
+}
+
+class Holder<T: Base = Base> extends Base {
+    public flag = true
+    public title = "ok"
+    public empty = nil
+    public arr = [1, 2]
+    func init(val: T) {
+        this.flag = true
+    }
+    func run(a = 1, b = "x", c = false, d = nil, e = [1], ...rest: str[]) -> T {
+        return val
+    }
+}
+
+const DEFAULT_NUM = 42
+let mutableFlag = false
+
+func matchExprDemo(x: int) -> str {
+    v = match x {
+        1, 2 => "low"
+        _ => "high"
+    }
+    return v
+}
+
+func tryNoCatch() -> int {
+    try {
+        return 1
+    } finally {
+        print("fin")
+    }
+}
+"""
+    p = UsParser(libSrc, "edge_lib.upx")
+    p.parseProgram()
+    assert(len(p.errs) == 0)
+
+    dts = uptransEmitDts(p, libSrc)
+    assert(dts.contains(" * Line one of doc"))
+    assert(dts.contains(" * Line two of doc"))
+    assert(dts.contains("/** Single triple-slash doc */"))
+    assert(dts.contains("Red = \"red\""))
+    assert(dts.contains("export interface Child extends Base"))
+    assert(dts.contains("Array<number | string>"))
+    assert(dts.contains("Map<string, boolean>"))
+    assert(dts.contains("Set<string>"))
+    assert(dts.contains("Promise<number>"))
+    assert(dts.contains("string[]"))
+    assert(dts.contains("export declare class Holder<T extends Base = Base> extends Base"))
+    assert(dts.contains("flag: boolean;"))
+    assert(dts.contains("title: string;"))
+    assert(dts.contains("empty: null;"))
+    assert(dts.contains("arr: unknown[];"))
+    assert(dts.contains("export declare const DEFAULT_NUM: number;"))
+    assert(dts.contains("export declare let mutableFlag: boolean;"))
+
+    # Also cover `export default` expression & function & class in dts_emit
+    defSrc = """
+export default func mainEntry(a: int) -> int { return a }
+"""
+    pd1 = UsParser(defSrc, "def1.up"); pd1.parseProgram()
+    assert(uptransEmitDts(pd1, defSrc).contains("export default function mainEntry(a: number): number;"))
+
+    defExprSrc = "/** Default export value */\nexport default 123\n"
+    pd2 = UsParser(defExprSrc, "def2.up"); pd2.parseProgram()
+    d2 = uptransEmitDts(pd2, defExprSrc)
+    assert(d2.contains("declare const _default: number;"))
+    assert(d2.contains("export default _default;"))
+
+    # Multi-line /** ... */ JSDoc preservation
+    mlJsdoc = """/**
+ * Multi-line JSDoc
+ * @param n input
+ */
+export func doubleIt(n: int) -> int { return n * 2 }
+"""
+    pd3 = UsParser(mlJsdoc, "ml.up"); pd3.parseProgram()
+    d3 = uptransEmitDts(pd3, mlJsdoc)
+    assert(d3.contains("Multi-line JSDoc"))
+
+    # Java & Swift MatchExpr + try/finally + ObjLit/MapLit/Set + UpFlow/DownFlow
+    jRes = uptransEmitJava(libSrc, "edge_lib.upx", "", "EdgeLib", false)
+    assert(jRes.ok)
+    assert(jRes.java.contains("== 1") && jRes.java.contains("? (\"low\") : \"high\""))
+    assert(jRes.java.contains("finally {"))
+
+    sRes = uptransEmitSwift(libSrc, "edge_lib.upx", "EdgeLib")
+    assert(sRes.ok)
+    assert(sRes.swift.contains("({ switch x { case 1, 2: return \"low\"; default: return \"high\"; } }())"))
+    assert(sRes.swift.contains("defer {"))
+    assert(sRes.swift.contains("catch {}"))
+}

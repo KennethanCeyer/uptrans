@@ -180,3 +180,64 @@ export func run(u: User, r: Role, c: Cfg, id: Id) -> int { return customFn(id) }
     rCust = usLspResolveSymbol(umUri, useModelsSrc, 2, 68)
     assertTrue(rCust.found && rCust.defUri.endsWith("custom-types/types/api.d.ts"))
 }
+
+test "upx LSP diagnoses JSX prop types, missing/unknown props, unused imports, and context-aware completions" {
+    dir = "/tmp/uptrans_lsp_deep"
+    if os.platform() == "windows" { dir = "C:/Windows/Temp/uptrans_lsp_deep" }
+    file.mkdirAll(dir + "/src")
+    file.writeAll(dir + "/package.json", "{\"name\":\"lsp-deep\"}\n")
+    file.writeAll(dir + "/src/Card.upx", """
+export interface CardProps {
+    title: str
+    count: int
+    active?: bool
+}
+export func Card(props: CardProps) {
+    return <div>{props.title}</div>
+}
+""")
+    file.writeAll(dir + "/src/util.up", """
+export func helper() -> int { return 1 }
+export default func defHelper() -> int { return 2 }
+""")
+
+    appPath = dir + "/src/Page.upx"
+    appSrc = """import { Card } from "./Card.upx"
+import { helper } from "./util"
+import defHelper from "./util"
+import * as utilNs from "./util"
+
+export func Page() {
+    return <Card title={123} bogus="x" />
+}
+"""
+    file.writeAll(appPath, appSrc)
+    appUri = "file://" + appPath
+
+    # 1. Diagnostics: unused imports + JSX prop type mismatch + unknown prop + missing required prop
+    diagMsg = usLspFormatDiags(appUri, appSrc)
+    assertTrue(diagMsg.contains("W_UNUSED_IMPORT"))
+    assertTrue(diagMsg.contains("unused import 'helper'"))
+    assertTrue(diagMsg.contains("unused import 'defHelper'"))
+    assertTrue(diagMsg.contains("unused namespace import 'utilNs'"))
+    assertTrue(diagMsg.contains("E_JSX_PROP_TYPE"))
+    assertTrue(diagMsg.contains("E_JSX_UNKNOWN_PROP"))
+    assertTrue(diagMsg.contains("E_JSX_MISSING_PROP"))
+    assertTrue(diagMsg.contains("missing required prop 'count'"))
+
+    # 2. Context-aware JSX prop completion inside `<Card ...` + local/imported symbols
+    docs = Map<str, str>()
+    docs[appUri] = appSrc
+    compReq = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"" + appUri + "\"},\"position\":{\"line\":6,\"character\":17}}}"
+    compResp = usLspHandleMessage(compReq, docs)
+    assertTrue(compResp.contains("\"label\":\"title\""))
+    assertTrue(compResp.contains("\"label\":\"count\""))
+    assertTrue(compResp.contains("\"label\":\"active\""))
+    assertTrue(compResp.contains("\"label\":\"Page\""))
+    assertTrue(compResp.contains("\"label\":\"Card\""))
+
+    # 3. Go-to-definition from JSX component tag `<Card ... />`
+    rCard = usLspResolveSymbol(appUri, appSrc, 6, 13)
+    assertTrue(rCard.found && rCard.defUri.endsWith("/Card.upx"))
+}
+

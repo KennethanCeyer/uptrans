@@ -7,7 +7,8 @@ import TypeRegistry from upx_d_type
 import assetHexNibble, assetFindCloseParen, assetProcessCss from asset_pipeline
 import dtsLoadSource, dtsFindByte, dtsResolvePackage from dts_provider
 import interopNormalizePath, interopFindDeclForJs, interopResolveImport from js_interop
-import ModuleGraph, BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
+import ModuleGraph, BundleOptions from bundle_graph
+import bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
 import npmPickExportCond, npmResolveExportSubpath, npmTryFile, npmResolveSpec, npmLookupDepId, npmRewriteDynamicImports, npmLinkWebApp from npm_linker
 import usLspFindDeclInFile, usLspFindDtsDeclLine, usLspResolveSymbol, usLspFormatDiags, usLspHandleMessage from uptrans_lsp
 import uptransRunCli from cli

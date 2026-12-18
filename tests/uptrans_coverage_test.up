@@ -11,7 +11,8 @@ import dtsLoadFile, dtsResolvePackage, dtsLoadPackage from dts_provider
 import jsxParse from jsx_plugin
 import interopResolveImport, interopLoadTypes, interopNormalizePath from js_interop
 import assetMimeType, assetMinifyCss, assetProcessFile, assetProcessCss from asset_pipeline
-import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
+import BundleOptions from bundle_graph
+import bundleEmitSingleFile, bundleEmitDir, bundleWeb from bundler
 import usLspResolveSymbol, usLspFormatDiags, usLspHandleMessage from uptrans_lsp
 import uptransRunCli from cli
 

@@ -1,0 +1,347 @@
+# uptrans core: Shared emitter utilities (scope tracking, UTF-16/UTF-8 safe string escaping,
+# operator mapping, generic type-parameter extraction, and JSDoc comment extraction)
+# reused across JS, TypeScript `.d.ts`, Java/Android, and Swift/iOS backends.
+
+import TokKind from token
+import UsTok from upx_tok
+
+# Flat lexical scope stack shared across emitters.
+class EmitScope {
+    varNames: List<str>
+    varTypes: List<str>
+    marks: List<int>
+
+    func init() {
+        this.varNames = List<str>()
+        this.varTypes = List<str>()
+        this.marks = List<int>()
+        this.push()
+    }
+
+    func push() -> nil {
+        this.marks.push(len(this.varNames))
+    }
+
+    func pop() -> nil {
+        if len(this.marks) > 1 {
+            m = this.marks.pop()
+            while len(this.varNames) > m {
+                this.varNames.pop()
+                this.varTypes.pop()
+            }
+        }
+    }
+
+    func declare(name: str, ty: str) -> nil {
+        this.varNames.push(name)
+        this.varTypes.push(ty)
+    }
+
+    func isDeclared(name: str) -> bool {
+        i = len(this.varNames) - 1
+        while i >= 0 {
+            if this.varNames[i] == name { return true }
+            i -= 1
+        }
+        return false
+    }
+
+    func lookupType(name: str) -> str {
+        i = len(this.varNames) - 1
+        while i >= 0 {
+            if this.varNames[i] == name { return this.varTypes[i] }
+            i -= 1
+        }
+        return ""
+    }
+}
+
+func emitHexDigit(v: int) -> byte {
+    d = v & 15
+    if d < 10 { return byte(48 + d) }
+    return byte(87 + d)
+}
+
+func emitAppendHex4(sb: StrBuf, code: int) -> nil {
+    sb.append("\\u")
+    sb.appendByte(emitHexDigit(code >> 12))
+    sb.appendByte(emitHexDigit(code >> 8))
+    sb.appendByte(emitHexDigit(code >> 4))
+    sb.appendByte(emitHexDigit(code))
+}
+
+# Escape a string into a JavaScript/JSON-safe double-quoted literal, preserving ASCII
+# and escaping control chars, U+2028/U+2029 line separators, and UTF-8 4-byte astral
+# codepoints into valid UTF-16 surrogate pairs (`\uD83D\uDE00`) so JS/Node/V8 always
+# decodes exact UTF-16 code units regardless of transport encoding.
+func emitEscapeJsStr(s: str) -> str {
+    sb = StrBuf()
+    sb.appendByte(byte(34))
+    n = len(s)
+    i = 0
+    while i < n {
+        b = s.byteAt(i)
+        if b == 34 { sb.append("\\\""); i += 1; continue }
+        if b == 92 { sb.append("\\\\"); i += 1; continue }
+        if b == 10 { sb.append("\\n"); i += 1; continue }
+        if b == 13 { sb.append("\\r"); i += 1; continue }
+        if b == 9 { sb.append("\\t"); i += 1; continue }
+        if b == 8 { sb.append("\\b"); i += 1; continue }
+        if b == 12 { sb.append("\\f"); i += 1; continue }
+        if b < 32 {
+            emitAppendHex4(sb, b)
+            i += 1
+            continue
+        }
+        # UTF-8 U+2028 (E2 80 A8) and U+2029 (E2 80 A9) break pre-ES2019 JS string literals
+        if b == 226 && i + 2 < n && s.byteAt(i + 1) == 128 && (s.byteAt(i + 2) == 168 || s.byteAt(i + 2) == 169) {
+            cp = 8232
+            if s.byteAt(i + 2) == 169 { cp = 8233 }
+            emitAppendHex4(sb, cp)
+            i += 3
+            continue
+        }
+        # 4-byte UTF-8 sequence (astral plane U+10000..U+10FFFF) -> UTF-16 surrogate pair
+        if b >= 240 && b <= 244 && i + 3 < n {
+            b1 = s.byteAt(i + 1)
+            b2 = s.byteAt(i + 2)
+            b3 = s.byteAt(i + 3)
+            if (b1 & 192) == 128 && (b2 & 192) == 128 && (b3 & 192) == 128 {
+                cp = ((b & 7) << 18) | ((b1 & 63) << 12) | ((b2 & 63) << 6) | (b3 & 63)
+                sub = cp - 65536
+                hi = 55296 + (sub >> 10)
+                lo = 56320 + (sub & 1023)
+                emitAppendHex4(sb, hi)
+                emitAppendHex4(sb, lo)
+                i += 4
+                continue
+            }
+        }
+        sb.appendByte(byte(b))
+        i += 1
+    }
+    sb.appendByte(byte(34))
+    return sb.str()
+}
+
+# Escape a string into a Java/Swift-safe double-quoted literal.
+func emitEscapeQuotedStr(s: str) -> str {
+    sb = StrBuf()
+    sb.appendByte(byte(34))
+    n = len(s)
+    for i in range(n) {
+        b = s.byteAt(i)
+        if b == 34 { sb.append("\\\"") }
+        else if b == 92 { sb.append("\\\\") }
+        else if b == 10 { sb.append("\\n") }
+        else if b == 13 { sb.append("\\r") }
+        else if b == 9 { sb.append("\\t") }
+        else if b < 32 { emitAppendHex4(sb, b) }
+        else { sb.appendByte(byte(b)) }
+    }
+    sb.appendByte(byte(34))
+    return sb.str()
+}
+
+func emitCapitalize(s: str, fallback: str) -> str {
+    if len(s) == 0 { return fallback }
+    sb = StrBuf()
+    capNext = true
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        isAlnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if !isAlnum {
+            capNext = true
+            continue
+        }
+        if capNext && b >= 97 && b <= 122 {
+            sb.appendByte(byte(b - 32))
+            capNext = false
+        } else {
+            sb.appendByte(byte(b))
+            capNext = false
+        }
+    }
+    out = sb.str()
+    if len(out) == 0 { return fallback }
+    return out
+}
+
+func emitStemFromPath(path: str, fallback: str) -> str {
+    j = len(path) - 1
+    while j >= 0 && path.byteAt(j) != 47 && path.byteAt(j) != 92 { j -= 1 }
+    base = path.slice(j + 1, len(path))
+    dot = base.indexOf(".")
+    if dot > 0 { base = base.slice(0, dot) }
+    return emitCapitalize(base, fallback)
+}
+
+func emitIsUpperStart(s: str) -> bool {
+    if len(s) == 0 { return false }
+    b = s.byteAt(0)
+    return b >= 65 && b <= 90
+}
+
+func emitAssignOpStr(op: int) -> str {
+    if op == TokKind.AddAssign { return "+=" }
+    if op == TokKind.SubAssign { return "-=" }
+    if op == TokKind.MulAssign { return "*=" }
+    if op == TokKind.DivAssign { return "/=" }
+    if op == TokKind.ModAssign { return "%=" }
+    return "="
+}
+
+func emitBinOpStr(op: int) -> str {
+    if op == TokKind.Plus { return "+" }
+    if op == TokKind.Minus { return "-" }
+    if op == TokKind.Star { return "*" }
+    if op == TokKind.Slash || op == TokKind.FloorDiv { return "/" }
+    if op == TokKind.Percent { return "%" }
+    if op == TokKind.Eq || op == UsTok.StrictEq { return "==" }
+    if op == TokKind.Ne || op == UsTok.StrictNe { return "!=" }
+    if op == TokKind.Lt { return "<" }
+    if op == TokKind.Le { return "<=" }
+    if op == TokKind.Gt { return ">" }
+    if op == TokKind.Ge { return ">=" }
+    if op == TokKind.And { return "&&" }
+    if op == TokKind.Or { return "||" }
+    if op == UsTok.Nullish { return "??" }
+    if op == TokKind.Amp { return "&" }
+    if op == TokKind.Pipe { return "|" }
+    if op == TokKind.Caret { return "^" }
+    if op == TokKind.Shl { return "<<" }
+    if op == TokKind.Shr { return ">>" }
+    return "+"
+}
+
+# Extract generic type parameter clause `<T, U extends Base>` from source line around `declName`.
+func emitExtractTypeParams(srcLines: List<str>, line1: int, declName: str) -> str {
+    idx = line1 - 1
+    if idx < 0 || idx >= len(srcLines) || declName == "" { return "" }
+    ln = srcLines[idx]
+    needle = declName + "<"
+    pos = ln.indexOf(needle)
+    if pos < 0 { return "" }
+    start = pos + len(declName)
+    depth = 0
+    i = start
+    n = len(ln)
+    while i < n {
+        b = ln.byteAt(i)
+        if b == 60 { depth += 1 }
+        else if b == 62 {
+            depth -= 1
+            if depth == 0 {
+                return ln.readN(start, i - start + 1).toStr()
+            }
+        }
+        i += 1
+    }
+    return ""
+}
+
+# Convert `<T extends Foo, U: Bar = Baz>` into Swift `<T: Foo, U: Bar>` syntax.
+func emitFormatSwiftTypeParams(rawTp: str) -> str {
+    if len(rawTp) < 3 || !rawTp.startsWith("<") || !rawTp.endsWith(">") { return "" }
+    inner = rawTp.readN(1, len(rawTp) - 2).toStr()
+    parts = inner.split(",")
+    sb = StrBuf()
+    sb.append("<")
+    for i in range(len(parts)) {
+        if i > 0 { sb.append(", ") }
+        pt = parts[i].trim()
+        eq = pt.indexOf("=")
+        if eq > 0 { pt = pt.readN(0, eq).toStr().trim() }
+        extIdx = pt.indexOf(" extends ")
+        if extIdx > 0 {
+            nm = pt.readN(0, extIdx).toStr().trim()
+            bd = pt.readN(extIdx + 9, len(pt) - extIdx - 9).toStr().trim()
+            sb.append(nm + ": " + bd)
+        } else {
+            sb.append(pt)
+        }
+    }
+    sb.append(">")
+    return sb.str()
+}
+
+# Convert `<T: Foo, U extends Bar = Baz>` into Java `<T extends Foo, U extends Bar>` syntax.
+func emitFormatJavaTypeParams(rawTp: str) -> str {
+    if len(rawTp) < 3 || !rawTp.startsWith("<") || !rawTp.endsWith(">") { return "" }
+    inner = rawTp.readN(1, len(rawTp) - 2).toStr()
+    parts = inner.split(",")
+    sb = StrBuf()
+    sb.append("<")
+    for i in range(len(parts)) {
+        if i > 0 { sb.append(", ") }
+        pt = parts[i].trim()
+        eq = pt.indexOf("=")
+        if eq > 0 { pt = pt.readN(0, eq).toStr().trim() }
+        colIdx = pt.indexOf(":")
+        if colIdx > 0 && !pt.contains(" extends ") {
+            nm = pt.readN(0, colIdx).toStr().trim()
+            bd = pt.readN(colIdx + 1, len(pt) - colIdx - 1).toStr().trim()
+            sb.append(nm + " extends " + bd)
+        } else {
+            sb.append(pt)
+        }
+    }
+    sb.append(">")
+    return sb.str()
+}
+
+# Extract contiguous leading doc comments (`## ...`, `/// ...`, or `/** ... */`) immediately
+# preceding 1-based `line1` and format them as a normalized JSDoc block for `.d.ts` output.
+func emitExtractDocComment(srcLines: List<str>, line1: int) -> str {
+    idx = line1 - 2
+    if idx < 0 || idx >= len(srcLines) { return "" }
+    tLast = srcLines[idx].trim()
+    if tLast == "" { return "" }
+    # Case 1: Block JSDoc `/** ... */`
+    if tLast.endsWith("*/") {
+        start = idx
+        while start >= 0 {
+            tl = srcLines[start].trim()
+            if tl.startsWith("/**") {
+                sb = StrBuf()
+                for k in range(start, idx + 1) {
+                    if k > start { sb.append("\n") }
+                    sb.append(srcLines[k].trim())
+                }
+                return sb.str()
+            }
+            if tl.startsWith("/*") { return "" }
+            start -= 1
+        }
+        return ""
+    }
+    # Case 2: Up-style `## ...` or `/// ...` doc comment lines
+    if tLast.startsWith("##") || tLast.startsWith("///") {
+        start = idx
+        while start > 0 {
+            prev = srcLines[start - 1].trim()
+            if prev.startsWith("##") || prev.startsWith("///") {
+                start -= 1
+            } else {
+                break
+            }
+        }
+        if start == idx {
+            body = tLast
+            if body.startsWith("///") { body = body.readN(3, len(body) - 3).toStr().trim() }
+            else { body = body.readN(2, len(body) - 2).toStr().trim() }
+            return "/** " + body + " */"
+        }
+        sb = StrBuf()
+        sb.append("/**\n")
+        for k in range(start, idx + 1) {
+            raw = srcLines[k].trim()
+            if raw.startsWith("///") { raw = raw.readN(3, len(raw) - 3).toStr().trim() }
+            else if raw.startsWith("##") { raw = raw.readN(2, len(raw) - 2).toStr().trim() }
+            sb.append(" * " + raw + "\n")
+        }
+        sb.append(" */")
+        return sb.str()
+    }
+    return ""
+}

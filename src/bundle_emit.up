@@ -1,0 +1,982 @@
+# uptrans bundler (layer 3): Parallel worker compilation, scope-hoist emission,
+# module-table emission, dynamic `import()` code-splitting chunks + common chunk extraction,
+# Source Map v3 streaming VLQ, CSS bundling, content hashing, and `manifest.json` output.
+
+import file
+import os
+import process
+import crypto
+import loaderDirOf from loader
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgram from upx_types
+import usEmitJsWithOpts from js_emit
+import SourceMapBuilder, SmSegment, SmLineCursor, SmVlqStream, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, smAppendJsonEscape, jsUpdateLexState from sourcemap
+import jsxEscapeStr from jsx_plugin
+import interopNormalizePath, interopStripJsExt from js_interop
+import assetProcessCss, assetBaseName, assetDedupeCssRules, assetMinifyCss from asset_pipeline
+import BundleOptions, BundleResult, ModuleGraph, bgParseAny from bundle_graph
+import TreeShakeResult, SplitPlan, SplitChunk, ModHoistMeta, bundleTreeShakeGraph, bundlePlanChunks, bundleMinifyJsLine, boIsJsReserved, boBase54Name, bundleCollectUsedIdentsFast, bundleMangleScopeHoistFast, boTryFuncToArrow, bundleAnalyzeModForHoist, bundleCheckScopeHoistCollectLines from bundle_opt
+
+func bundleAppendInt(sb: StrBuf, v: int) -> nil {
+    if v == 0 { sb.appendByte(byte(48)); return }
+    x = v
+    if x < 0 { sb.appendByte(byte(45)); x = 0 - x }
+    if x < 10 { sb.appendByte(byte(48 + x)); return }
+    if x < 100 { sb.appendByte(byte(48 + (x / 10))); sb.appendByte(byte(48 + (x % 10))); return }
+    sb.append(str(x))
+}
+
+func bundlePackSegs(segs: List<SmSegment>) -> str {
+    if len(segs) == 0 { return "" }
+    sb = StrBuf()
+    for i in range(len(segs)) {
+        if i > 0 { sb.appendByte(byte(59)) }
+        sg = segs[i]
+        bundleAppendInt(sb, sg.genLine); sb.appendByte(byte(44))
+        bundleAppendInt(sb, sg.genCol); sb.appendByte(byte(44))
+        bundleAppendInt(sb, sg.srcLine); sb.appendByte(byte(44))
+        bundleAppendInt(sb, sg.srcCol)
+    }
+    return sb.str()
+}
+
+func bundleParseIntSlice(s: str, st: int, en: int) -> int {
+    val = 0
+    neg = false
+    i = st
+    if i < en && s.byteAt(i) == 45 { neg = true; i += 1 }
+    while i < en {
+        b = s.byteAt(i)
+        if b < 48 || b > 57 { break }
+        val = val * 10 + (b - 48)
+        i += 1
+    }
+    if neg { return 0 - val }
+    return val
+}
+
+func bundleUnpackSegs(raw: str) -> List<SmSegment> {
+    out = List<SmSegment>()
+    n = len(raw)
+    if n == 0 { return out }
+    i = 0
+    while i < n {
+        c1 = i; while c1 < n && raw.byteAt(c1) != 44 { c1 += 1 }
+        c2 = c1 + 1; while c2 < n && raw.byteAt(c2) != 44 { c2 += 1 }
+        c3 = c2 + 1; while c3 < n && raw.byteAt(c3) != 44 { c3 += 1 }
+        en = c3 + 1; while en < n && raw.byteAt(en) != 59 { en += 1 }
+        out.push(SmSegment(bundleParseIntSlice(raw, i, c1), bundleParseIntSlice(raw, c1 + 1, c2), 0, bundleParseIntSlice(raw, c2 + 1, c3), bundleParseIntSlice(raw, c3 + 1, en)))
+        i = en + 1
+    }
+    return out
+}
+
+func bundleStreamListSegsVlq(vlq: SmVlqStream, modSegs: List<SmSegment>, cur: SmLineCursor, emittedLine: int, genLine: int, colDelta: int, srcIdx: int, fallbackSrcLine: int, maxSrcLine: int) -> nil {
+    nSegs = len(modSegs)
+    while cur.pos < nSegs && modSegs[cur.pos].genLine < emittedLine { cur.pos += 1 }
+    matched = false
+    while cur.pos < nSegs && modSegs[cur.pos].genLine == emittedLine {
+        seg = modSegs[cur.pos]; cur.pos += 1
+        gc = seg.genCol + colDelta; if gc < 0 { gc = 0 }
+        sl = seg.srcLine; if sl < 0 { sl = 0 }; if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        sc = seg.srcCol; if sc < 0 { sc = 0 }
+        vlq.emit(genLine, gc, srcIdx, sl, sc)
+        matched = true
+    }
+    if !matched {
+        sl = fallbackSrcLine; if sl < 0 { sl = 0 }; if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        vlq.emit(genLine, 0, srcIdx, sl, 0)
+    }
+}
+
+func bundleStreamRawSegsVlq(vlq: SmVlqStream, raw: str, cur: SmLineCursor, emittedLine: int, genLine: int, colDelta: int, srcIdx: int, fallbackSrcLine: int, maxSrcLine: int) -> nil {
+    n = len(raw)
+    matched = false
+    while cur.pos < n {
+        i = cur.pos
+        c1 = i; while c1 < n && raw.byteAt(c1) != 44 { c1 += 1 }
+        gl = bundleParseIntSlice(raw, i, c1)
+        if gl > emittedLine { break }
+        c2 = c1 + 1; while c2 < n && raw.byteAt(c2) != 44 { c2 += 1 }
+        c3 = c2 + 1; while c3 < n && raw.byteAt(c3) != 44 { c3 += 1 }
+        en = c3 + 1; while en < n && raw.byteAt(en) != 59 { en += 1 }
+        cur.pos = en + 1
+        if gl < emittedLine { continue }
+        gc = bundleParseIntSlice(raw, c1 + 1, c2) + colDelta; if gc < 0 { gc = 0 }
+        sl = bundleParseIntSlice(raw, c2 + 1, c3); if sl < 0 { sl = 0 }; if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        sc = bundleParseIntSlice(raw, c3 + 1, en); if sc < 0 { sc = 0 }
+        vlq.emit(genLine, gc, srcIdx, sl, sc)
+        matched = true
+    }
+    if !matched {
+        sl = fallbackSrcLine; if sl < 0 { sl = 0 }; if maxSrcLine >= 0 && sl > maxSrcLine { sl = maxSrcLine }
+        vlq.emit(genLine, 0, srcIdx, sl, 0)
+    }
+}
+
+func bundleCompileChunkMemEx(payload: str, outBase: str, rootSlash: str, projectRoot: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
+    reg = TypeRegistry()
+    rootSlashLen = len(rootSlash)
+    sourcesSb = StrBuf()
+    contentsSb = StrBuf()
+    modsSb = StrBuf()
+    seenNames = Map<str, int>()
+    topNames = List<str>()
+    used1 = List<int>()
+    for _ in range(128) { used1.push(0) }
+    used2 = Map<str, int>()
+    chunkHoistOk = minify
+    chunkHasEval = false
+    modCount = 0
+
+    pos = 0
+    pLen = len(payload)
+    while pos < pLen {
+        nl = pos; while nl < pLen && payload.byteAt(nl) != 10 { nl += 1 }
+        col = pos; while col < nl && payload.byteAt(col) != 58 { col += 1 }
+        pathLen = bundleParseIntSlice(payload, pos, col)
+        srcLen = bundleParseIntSlice(payload, col + 1, nl)
+        pos = nl + 1
+        mp = payload.readN(pos, pathLen).toStr(); pos += pathLen
+        src = payload.readN(pos, srcLen).toStr(); pos += srcLen
+        p = bgParseAny(src, mp)
+        if len(p.errs) > 0 { return "ERR\n" + p.errs[0] }
+        if strictTypes {
+            td = usCheckProgram(p, reg)
+            if len(td) > 0 { return "ERR\n" + td[0].code + ": " + td[0].msg }
+        }
+        em = usEmitJsWithOpts(p, src, mp, outBase, false, minify)
+        segStr = ""
+        maxSrcLine = 0
+        if needMap {
+            if modCount > 0 { sourcesSb.append(", "); contentsSb.append(", ") }
+            relMp = smNormalizeSourcePath(mp, projectRoot, "")
+            if rootSlashLen > 0 && mp.startsWith(rootSlash) { relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr() }
+            smAppendJsonEscape(sourcesSb, relMp)
+            smAppendJsonEscape(contentsSb, src)
+            segStr = bundlePackSegs(em.smSegs)
+            maxSrcLine = smCountLines(src) - 1
+        }
+        fastFlag = 0; emittedLine = 0; hoistText = ""
+        if chunkHoistOk {
+            meta = bundleAnalyzeModForHoist(em.js, seenNames, topNames, used1, used2)
+            if !meta.hoistOk { chunkHoistOk = false }
+            else {
+                if meta.hasEval { chunkHasEval = true }
+                fastFlag = meta.fastFlag; emittedLine = meta.emittedLine; hoistText = meta.hoistText
+            }
+        }
+        bundleAppendInt(modsSb, fastFlag); modsSb.appendByte(byte(58))
+        bundleAppendInt(modsSb, emittedLine); modsSb.appendByte(byte(58))
+        bundleAppendInt(modsSb, maxSrcLine); modsSb.appendByte(byte(58))
+        bundleAppendInt(modsSb, len(em.js)); modsSb.appendByte(byte(58))
+        bundleAppendInt(modsSb, len(hoistText)); modsSb.appendByte(byte(58))
+        bundleAppendInt(modsSb, len(segStr)); modsSb.appendByte(byte(10))
+        modsSb.append(em.js); modsSb.append(hoistText); modsSb.append(segStr)
+        modCount += 1
+    }
+    sourcesStr = sourcesSb.str(); contentsStr = contentsSb.str()
+    topNamesStr = topNames.join("\n"); used2Str = used2.keys().join("\n")
+    hoistFlag = 0; if chunkHoistOk { hoistFlag = 1 }
+    evalFlag = 0; if chunkHasEval { evalFlag = 1 }
+    out = StrBuf()
+    out.append("OK\n")
+    bundleAppendInt(out, hoistFlag); out.appendByte(byte(58))
+    bundleAppendInt(out, evalFlag); out.appendByte(byte(58))
+    bundleAppendInt(out, len(sourcesStr)); out.appendByte(byte(58))
+    bundleAppendInt(out, len(contentsStr)); out.appendByte(byte(58))
+    bundleAppendInt(out, len(topNamesStr)); out.appendByte(byte(58))
+    bundleAppendInt(out, len(used2Str)); out.appendByte(byte(58))
+    bundleAppendInt(out, modCount); out.appendByte(byte(10))
+    for b in range(128) { if used1[b] == 1 { out.appendByte(byte(49)) } else { out.appendByte(byte(48)) } }
+    out.append(sourcesStr); out.append(contentsStr); out.append(topNamesStr); out.append(used2Str); out.append(modsSb.str())
+    return out.str()
+}
+
+func beCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minify: bool, needMap: bool) -> str {
+    paths = pathsJoined.split("\n")
+    psb = StrBuf()
+    for i in range(len(paths)) {
+        mp = paths[i]
+        if mp == "" { continue }
+        src = file.readAll(mp)
+        psb.append(str(len(mp)) + ":" + str(len(src)) + "\n" + mp + src)
+    }
+    return bundleCompileChunkMemEx(psb.str(), outBase, "", "", strictTypes, minify, needMap)
+}
+
+func bundleProcessCssFiles(cssFiles: List<str>, outDir: str, inlineLimit: int, minify: bool, compress: bool) -> str {
+    cssSb = StrBuf()
+    for ci in range(len(cssFiles)) {
+        cf = cssFiles[ci]
+        if cf == "" { continue }
+        cssSb.append(assetProcessCss(cf, outDir, inlineLimit, false, compress))
+        cssSb.append("\n")
+    }
+    merged = assetDedupeCssRules(cssSb.str())
+    if minify { merged = assetMinifyCss(merged) }
+    return merged
+}
+
+func bundleProcessCssWorker(cssJoined: str, outDir: str, inlineLimit: int, minify: bool, compress: bool) -> str {
+    files = cssJoined.split("\n")
+    merged = bundleProcessCssFiles(files, outDir, inlineLimit, minify, compress)
+    cssPath = outDir + "/bundle.css"
+    file.writeAll(cssPath, merged)
+    return cssPath
+}
+
+class CompiledMods {
+    ok: bool
+    errMsg: str
+    modJsList: List<str>
+    modSegsList: List<List<SmSegment>>
+    modSegStrs: List<str>
+    modFastFlags: List<int>
+    modFastLines: List<int>
+    modFastTexts: List<str>
+    modMaxSrcLines: List<int>
+    keepMod: List<bool>
+    hasPreAnalysis: bool
+    preHoistOk: bool
+    preHasEval: bool
+    preTopNames: List<str>
+    preSeenNames: Map<str, int>
+    preUsed1: List<int>
+    preUsed2: Map<str, int>
+    preSourcesSb: StrBuf
+    preContentsSb: StrBuf
+    preSrcChunksCount: int
+    c0End: int
+    cssFlows: List<UpFlow<str>>
+
+    func init(nMods: int, minify: bool) {
+        this.ok = true
+        this.errMsg = ""
+        this.modJsList = List<str>()
+        this.modSegsList = List<List<SmSegment>>()
+        this.modSegStrs = List<str>()
+        this.modFastFlags = List<int>()
+        this.modFastLines = List<int>()
+        this.modFastTexts = List<str>()
+        this.modMaxSrcLines = List<int>()
+        this.keepMod = List<bool>()
+        for _ in range(nMods) { this.keepMod.push(true) }
+        this.hasPreAnalysis = false
+        this.preHoistOk = minify
+        this.preHasEval = false
+        this.preTopNames = List<str>()
+        this.preSeenNames = Map<str, int>()
+        this.preUsed1 = List<int>()
+        for _ in range(128) { this.preUsed1.push(0) }
+        this.preUsed2 = Map<str, int>()
+        this.preSourcesSb = StrBuf()
+        this.preContentsSb = StrBuf()
+        this.preSrcChunksCount = 0
+        this.c0End = nMods
+        this.cssFlows = List<UpFlow<str>>()
+    }
+}
+
+func bundleMergeWorkerChunk(cm: CompiledMods, chunkRes: str) -> bool {
+    if chunkRes.startsWith("ERR\n") {
+        cm.ok = false
+        cm.errMsg = chunkRes.readN(4, len(chunkRes) - 4).toStr()
+        return false
+    }
+    pos = 3
+    cLen = len(chunkRes)
+    hNl = pos; while hNl < cLen && chunkRes.byteAt(hNl) != 10 { hNl += 1 }
+    c1 = pos; while c1 < hNl && chunkRes.byteAt(c1) != 58 { c1 += 1 }
+    c2 = c1 + 1; while c2 < hNl && chunkRes.byteAt(c2) != 58 { c2 += 1 }
+    c3 = c2 + 1; while c3 < hNl && chunkRes.byteAt(c3) != 58 { c3 += 1 }
+    c4 = c3 + 1; while c4 < hNl && chunkRes.byteAt(c4) != 58 { c4 += 1 }
+    c5 = c4 + 1; while c5 < hNl && chunkRes.byteAt(c5) != 58 { c5 += 1 }
+    c6 = c5 + 1; while c6 < hNl && chunkRes.byteAt(c6) != 58 { c6 += 1 }
+    if bundleParseIntSlice(chunkRes, pos, c1) == 0 { cm.preHoistOk = false }
+    if bundleParseIntSlice(chunkRes, c1 + 1, c2) == 1 { cm.preHasEval = true }
+    wSrcLen = bundleParseIntSlice(chunkRes, c2 + 1, c3)
+    wCntLen = bundleParseIntSlice(chunkRes, c3 + 1, c4)
+    wTopLen = bundleParseIntSlice(chunkRes, c4 + 1, c5)
+    wU2Len = bundleParseIntSlice(chunkRes, c5 + 1, c6)
+    wModCnt = bundleParseIntSlice(chunkRes, c6 + 1, hNl)
+    pos = hNl + 1
+    for b in range(128) { if chunkRes.byteAt(pos + b) == 49 { cm.preUsed1[b] = 1 } }
+    pos += 128
+    if wSrcLen > 0 {
+        if cm.preSrcChunksCount > 0 { cm.preSourcesSb.append(", ") }
+        cm.preSourcesSb.append(chunkRes.readN(pos, wSrcLen).toStr()); pos += wSrcLen
+    }
+    if wCntLen > 0 {
+        if cm.preSrcChunksCount > 0 { cm.preContentsSb.append(", ") }
+        cm.preContentsSb.append(chunkRes.readN(pos, wCntLen).toStr()); pos += wCntLen
+        cm.preSrcChunksCount += 1
+    }
+    if wTopLen > 0 {
+        topSlice = chunkRes.readN(pos, wTopLen).toStr(); pos += wTopLen
+        if cm.preHoistOk {
+            tnList = topSlice.split("\n")
+            for ti in range(len(tnList)) {
+                tn = tnList[ti]
+                if tn == "" { continue }
+                if cm.preSeenNames.has(tn) { cm.preHoistOk = false; break }
+                cm.preSeenNames[tn] = 1; cm.preTopNames.push(tn)
+            }
+        }
+    }
+    if wU2Len > 0 {
+        u2Slice = chunkRes.readN(pos, wU2Len).toStr(); pos += wU2Len
+        if cm.preHoistOk {
+            u2List = u2Slice.split("\n")
+            for ui in range(len(u2List)) { if u2List[ui] != "" { cm.preUsed2[u2List[ui]] = 1 } }
+        }
+    }
+    emptySegs = List<SmSegment>()
+    for _ in range(wModCnt) {
+        nl = pos; while nl < cLen && chunkRes.byteAt(nl) != 10 { nl += 1 }
+        k1 = pos; while k1 < nl && chunkRes.byteAt(k1) != 58 { k1 += 1 }
+        k2 = k1 + 1; while k2 < nl && chunkRes.byteAt(k2) != 58 { k2 += 1 }
+        k3 = k2 + 1; while k3 < nl && chunkRes.byteAt(k3) != 58 { k3 += 1 }
+        k4 = k3 + 1; while k4 < nl && chunkRes.byteAt(k4) != 58 { k4 += 1 }
+        k5 = k4 + 1; while k5 < nl && chunkRes.byteAt(k5) != 58 { k5 += 1 }
+        fFlag = bundleParseIntSlice(chunkRes, pos, k1)
+        fLine = bundleParseIntSlice(chunkRes, k1 + 1, k2)
+        fMaxSl = bundleParseIntSlice(chunkRes, k2 + 1, k3)
+        jsLen = bundleParseIntSlice(chunkRes, k3 + 1, k4)
+        hoistLen = bundleParseIntSlice(chunkRes, k4 + 1, k5)
+        segLen = bundleParseIntSlice(chunkRes, k5 + 1, nl)
+        pos = nl + 1
+        jsText = chunkRes.readN(pos, jsLen).toStr(); pos += jsLen
+        hoistText = ""; if hoistLen > 0 { hoistText = chunkRes.readN(pos, hoistLen).toStr(); pos += hoistLen }
+        segText = ""; if segLen > 0 { segText = chunkRes.readN(pos, segLen).toStr(); pos += segLen }
+        cm.modJsList.push(jsText); cm.modSegsList.push(emptySegs); cm.modSegStrs.push(segText)
+        cm.modFastFlags.push(fFlag); cm.modFastLines.push(fLine); cm.modFastTexts.push(hoistText)
+        cm.modMaxSrcLines.push(fMaxSl)
+    }
+    return true
+}
+
+func bundleCompileParallel(cm: CompiledMods, g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry, outDir: str, outBase: str, rootSlash: str, res: BundleResult) -> nil {
+    nMods = len(g.order)
+    cm.hasPreAnalysis = true
+    if len(g.cssFiles) > 0 && !opts.hashNames {
+        cm.cssFlows.push(up bundleProcessCssWorker(g.cssFiles.join("\n"), outDir, opts.inlineLimit, opts.minify, opts.compress))
+    }
+    nWorkers = 8
+    if nMods < nWorkers { nWorkers = nMods }
+    chunkSize = (nMods + nWorkers - 1) / nWorkers
+    flows = List<UpFlow<str>>()
+    for w in range(1, nWorkers) {
+        stIdx = w * chunkSize
+        if stIdx >= nMods { break }
+        enIdx = stIdx + chunkSize; if enIdx > nMods { enIdx = nMods }
+        psb = StrBuf()
+        for k in range(stIdx, enIdx) {
+            mp = g.order[k]; src = g.orderSources[k]
+            bundleAppendInt(psb, len(mp)); psb.appendByte(byte(58)); bundleAppendInt(psb, len(src)); psb.appendByte(byte(10))
+            psb.append(mp); psb.append(src)
+        }
+        flows.push(up bundleCompileChunkMemEx(psb.str(), outBase, rootSlash, opts.projectRoot, opts.strictTypes, opts.minify, opts.sourceMap))
+    }
+    cm.c0End = chunkSize; if cm.c0End > nMods { cm.c0End = nMods }
+    rootSlashLen = len(rootSlash)
+    for mi in range(cm.c0End) {
+        mp = g.order[mi]; src = g.orderSources[mi]
+        p = bgParseAny(src, mp)
+        if len(p.errs) > 0 {
+            for w in range(len(flows)) { _ = down flows[w] }
+            for cf in range(len(cm.cssFlows)) { _ = down cm.cssFlows[cf] }
+            cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return
+        }
+        if opts.strictTypes {
+            td = usCheckProgram(p, reg)
+            if len(td) > 0 {
+                for w in range(len(flows)) { _ = down flows[w] }
+                for cf in range(len(cm.cssFlows)) { _ = down cm.cssFlows[cf] }
+                cm.ok = false; res.diags = td; res.errMsg = td[0].code + ": " + td[0].msg; return
+            }
+        }
+        em = usEmitJsWithOpts(p, src, mp, outBase, false, opts.minify)
+        cm.modJsList.push(em.js); cm.modSegsList.push(em.smSegs); cm.modSegStrs.push("")
+        if opts.sourceMap {
+            if cm.preSrcChunksCount > 0 { cm.preSourcesSb.append(", "); cm.preContentsSb.append(", ") }
+            relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+            if rootSlashLen > 0 && mp.startsWith(rootSlash) { relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr() }
+            smAppendJsonEscape(cm.preSourcesSb, relMp); smAppendJsonEscape(cm.preContentsSb, src)
+            cm.preSrcChunksCount += 1; cm.modMaxSrcLines.push(smCountLines(src) - 1)
+        } else { cm.modMaxSrcLines.push(0) }
+        if cm.preHoistOk {
+            meta = bundleAnalyzeModForHoist(em.js, cm.preSeenNames, cm.preTopNames, cm.preUsed1, cm.preUsed2)
+            if !meta.hoistOk {
+                cm.preHoistOk = false; cm.modFastFlags.push(0); cm.modFastLines.push(0); cm.modFastTexts.push("")
+            } else {
+                if meta.hasEval { cm.preHasEval = true }
+                cm.modFastFlags.push(meta.fastFlag); cm.modFastLines.push(meta.emittedLine); cm.modFastTexts.push(meta.hoistText)
+            }
+        } else { cm.modFastFlags.push(0); cm.modFastLines.push(0); cm.modFastTexts.push("") }
+    }
+    for w in range(len(flows)) {
+        chunkRes = down flows[w]
+        if !bundleMergeWorkerChunk(cm, chunkRes) {
+            for rem in range(w + 1, len(flows)) { _ = down flows[rem] }
+            for cf in range(len(cm.cssFlows)) { _ = down cm.cssFlows[cf] }
+            res.errMsg = cm.errMsg; return
+        }
+    }
+}
+
+func bundleCompileAllModules(g: ModuleGraph, opts: BundleOptions, reg: TypeRegistry, outDir: str, outBase: str, rootSlash: str, res: BundleResult) -> CompiledMods {
+    nMods = len(g.order)
+    cm = CompiledMods(nMods, opts.minify)
+    if nMods >= 8 && !opts.treeShake && !opts.splitting && len(g.dynamicEntries) == 0 {
+        bundleCompileParallel(cm, g, opts, reg, outDir, outBase, rootSlash, res)
+        return cm
+    }
+    parsers = List<UsParser>()
+    for mi in range(nMods) {
+        mp = g.order[mi]; src = g.orderSources[mi]
+        p = bgParseAny(src, mp)
+        if len(p.errs) > 0 { cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return cm }
+        if opts.strictTypes {
+            td = usCheckProgram(p, reg)
+            if len(td) > 0 { cm.ok = false; res.diags = td; res.errMsg = td[0].code + ": " + td[0].msg; return cm }
+        }
+        parsers.push(p)
+    }
+    if opts.treeShake {
+        tsr = bundleTreeShakeGraph(g, parsers, opts.entry, opts.projectRoot)
+        cm.keepMod = tsr.keepMod
+        res.totalExports = tsr.totalExports
+        res.removedExports = tsr.removedExports
+        res.droppedModules = tsr.droppedModules
+    }
+    for mi in range(nMods) {
+        if !cm.keepMod[mi] {
+            cm.modJsList.push(""); cm.modSegsList.push(List<SmSegment>()); cm.modSegStrs.push("")
+            cm.modFastFlags.push(0); cm.modFastLines.push(0); cm.modFastTexts.push(""); cm.modMaxSrcLines.push(0)
+            continue
+        }
+        em = usEmitJsWithOpts(parsers[mi], g.orderSources[mi], g.order[mi], outBase, false, opts.minify)
+        cm.modJsList.push(em.js); cm.modSegsList.push(em.smSegs); cm.modSegStrs.push("")
+        cm.modFastFlags.push(0); cm.modFastLines.push(0); cm.modFastTexts.push(""); cm.modMaxSrcLines.push(0)
+    }
+    return cm
+}
+
+class MangleTable {
+    renameMap: Map<str, str>
+    firstByteHas: List<int>
+    minKeyLen: int
+    maxKeyLen: int
+    hasRenames: bool
+
+    func init() {
+        this.renameMap = Map<str, str>()
+        this.firstByteHas = List<int>()
+        for _ in range(128) { this.firstByteHas.push(0) }
+        this.minKeyLen = 1000000
+        this.maxKeyLen = 0
+        this.hasRenames = false
+    }
+}
+
+func bundleBuildMangleTable(cm: CompiledMods, topNames: List<str>) -> MangleTable {
+    mt = MangleTable()
+    if len(topNames) == 0 || (cm.hasPreAnalysis && cm.preHasEval) { return mt }
+    topSet = cm.preSeenNames
+    if !cm.hasPreAnalysis {
+        topSet = Map<str, int>()
+        for ti in range(len(topNames)) { topSet[topNames[ti]] = 1 }
+    }
+    used1 = cm.preUsed1
+    usedIdents = cm.preUsed2
+    if !cm.hasPreAnalysis || len(topNames) > 2500 {
+        used1 = List<int>()
+        for _ in range(128) { used1.push(0) }
+        usedIdents = Map<str, int>()
+        maxCandLen = 2; if len(topNames) > 2500 { maxCandLen = 3 }
+        for mi in range(len(cm.modJsList)) {
+            mj = cm.modJsList[mi]
+            if mj.contains("eval(") || mj.contains("with(") || mj.contains("with (") { return mt }
+            bundleCollectUsedIdentsFast(mj, topSet, used1, usedIdents, maxCandLen)
+        }
+    }
+    mIdx = 0
+    for ti in range(len(topNames)) {
+        orig = topNames[ti]; olen = len(orig)
+        if olen <= 1 { continue }
+        cand = boBase54Name(mIdx); mIdx += 1
+        while boIsJsReserved(cand) || (len(cand) == 1 && used1[cand.byteAt(0)] == 1 && !topSet.has(cand)) || (len(cand) > 1 && usedIdents.has(cand) && !topSet.has(cand)) {
+            cand = boBase54Name(mIdx); mIdx += 1
+        }
+        if len(cand) < olen {
+            mt.renameMap[orig] = cand
+            fb = orig.byteAt(0); if fb < 128 { mt.firstByteHas[fb] = 1 }
+            if olen < mt.minKeyLen { mt.minKeyLen = olen }
+            if olen > mt.maxKeyLen { mt.maxKeyLen = olen }
+        }
+    }
+    mt.hasRenames = len(mt.renameMap) > 0
+    return mt
+}
+
+func bundleEmitHoistMapSeg(opts: BundleOptions, useStreamVlq: bool, mi: int, c0End: int, vlq: SmVlqStream, sm: SourceMapBuilder, modSegs: List<SmSegment>, rawSegs: str, segCur: SmLineCursor, li: int, genLine: int, colDelta: int, srcIdx: int, maxSrcLine: int) -> nil {
+    if !opts.sourceMap { return }
+    if useStreamVlq {
+        if mi < c0End { bundleStreamListSegsVlq(vlq, modSegs, segCur, li, genLine, colDelta, srcIdx, li, maxSrcLine) }
+        else { bundleStreamRawSegsVlq(vlq, rawSegs, segCur, li, genLine, colDelta, srcIdx, li, maxSrcLine) }
+    } else {
+        smEmitLineMappings(sm, modSegs, segCur, li, genLine, colDelta, srcIdx, li, maxSrcLine)
+    }
+}
+
+func bundleEmitScopeHoist(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, outBase: str, rootSlash: str, topNames: List<str>, modLinesList: List<List<str>>, sb: StrBuf, sm: SourceMapBuilder, mapSb: StrBuf) -> bool {
+    mt = bundleBuildMangleTable(cm, topNames)
+    useStreamVlq = opts.sourceMap && cm.hasPreAnalysis
+    wroteMapDirectly = false
+    if useStreamVlq {
+        mapSb.append("{\n  \"version\": 3,\n  \"file\": ")
+        smAppendJsonEscape(mapSb, outBase)
+        mapSb.append(",\n  \"sources\": ["); mapSb.append(cm.preSourcesSb.str())
+        mapSb.append("],\n  \"sourcesContent\": ["); mapSb.append(cm.preContentsSb.str())
+        mapSb.append("],\n  \"names\": [],\n  \"mappings\": \"")
+        wroteMapDirectly = true
+    }
+    vlq = SmVlqStream(mapSb)
+    rootSlashLen = len(rootSlash)
+    sb.append("(()=>{")
+    genLine = 0; curCol = 6; inArrowLet = false
+
+    for mi in range(len(g.order)) {
+        if !cm.keepMod[mi] { continue }
+        fFlag = cm.modFastFlags[mi]
+        if fFlag > 0 {
+            if fFlag == 2 {
+                if inArrowLet { sb.appendByte(byte(44)); curCol += 1 } else { sb.append("let "); curCol += 4; inArrowLet = true }
+            } else if inArrowLet { sb.appendByte(byte(59)); curCol += 1; inArrowLet = false }
+            if useStreamVlq {
+                bundleEmitHoistMapSeg(opts, true, mi, cm.c0End, vlq, sm, cm.modSegsList[mi], cm.modSegStrs[mi], SmLineCursor(), cm.modFastLines[mi], genLine, curCol, mi, cm.modMaxSrcLines[mi])
+            }
+            if mt.hasRenames { curCol += bundleMangleScopeHoistFast(sb, cm.modFastTexts[mi], mt.renameMap, mt.firstByteHas, mt.minKeyLen, mt.maxKeyLen) }
+            else { sb.append(cm.modFastTexts[mi]); curCol += len(cm.modFastTexts[mi]) }
+            continue
+        }
+        mp = g.order[mi]; src = g.orderSources[mi]; srcIdx = -1; maxSrcLine = 0
+        if opts.sourceMap {
+            if useStreamVlq { srcIdx = mi; maxSrcLine = cm.modMaxSrcLines[mi] }
+            else {
+                relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+                if rootSlashLen > 0 && mp.startsWith(rootSlash) { relMp = mp.readN(rootSlashLen, len(mp) - rootSlashLen).toStr() }
+                srcIdx = sm.addSource(relMp, src); maxSrcLine = smCountLines(src) - 1
+            }
+        }
+        segCur = SmLineCursor(); modSegs = cm.modSegsList[mi]; rawSegs = cm.modSegStrs[mi]; mj = cm.modJsList[mi]
+        needLex = mj.contains("`") || mj.contains("/*")
+        canJoin = !needLex && !mj.contains("//")
+        lines = List<str>()
+        if mi < len(modLinesList) { lines = modLinesList[mi] } else { lines = mj.split("\n") }
+        codeLineCount = 0
+        for li in range(len(lines)) {
+            t0 = lines[li].trim()
+            if t0 != "" && !t0.startsWith("import \"") && !t0.startsWith("import '") && !(t0.startsWith("import ") && t0.contains(" from ")) { codeLineCount += 1 }
+        }
+        lexState = JsLexState()
+        for li in range(len(lines)) {
+            ln = lines[li]; tln = ln.trim()
+            if needLex && lexState.isInsideMultiline() {
+                if inArrowLet { sb.append(";"); curCol += 1; inArrowLet = false }
+                bundleEmitHoistMapSeg(opts, useStreamVlq, mi, cm.c0End, vlq, sm, modSegs, rawSegs, segCur, li, genLine, 0, srcIdx, maxSrcLine)
+                sb.append(ln + "\n"); genLine += 1; curCol = 0; jsUpdateLexState(ln, lexState); continue
+            }
+            if tln == "" || tln.startsWith("import \"") || tln.startsWith("import '") || (tln.startsWith("import ") && tln.contains(" from ")) { continue }
+            outLn = tln; if outLn.startsWith("export ") { outLn = outLn.readN(7, len(outLn) - 7).toStr() }
+            minLn = outLn
+            if outLn.contains(" = ") || outLn.contains(", ") || outLn.contains(") {") || outLn.contains("; ") { minLn = bundleMinifyJsLine(outLn) }
+            if minLn == "" { continue }
+            if canJoin {
+                arrowForm = ""; if codeLineCount == 1 { arrowForm = boTryFuncToArrow(minLn) }
+                if arrowForm != "" {
+                    if inArrowLet { sb.appendByte(byte(44)); curCol += 1 } else { sb.append("let "); curCol += 4; inArrowLet = true }
+                    bundleEmitHoistMapSeg(opts, useStreamVlq, mi, cm.c0End, vlq, sm, modSegs, rawSegs, segCur, li, genLine, curCol, srcIdx, maxSrcLine)
+                    if mt.hasRenames { curCol += bundleMangleScopeHoistFast(sb, arrowForm, mt.renameMap, mt.firstByteHas, mt.minKeyLen, mt.maxKeyLen) }
+                    else { sb.append(arrowForm); curCol += len(arrowForm) }
+                } else {
+                    if inArrowLet { sb.appendByte(byte(59)); curCol += 1; inArrowLet = false }
+                    bundleEmitHoistMapSeg(opts, useStreamVlq, mi, cm.c0End, vlq, sm, modSegs, rawSegs, segCur, li, genLine, curCol, srcIdx, maxSrcLine)
+                    if mt.hasRenames { curCol += bundleMangleScopeHoistFast(sb, minLn, mt.renameMap, mt.firstByteHas, mt.minKeyLen, mt.maxKeyLen) }
+                    else { sb.append(minLn); curCol += len(minLn) }
+                }
+            } else {
+                if inArrowLet { sb.appendByte(byte(59)); curCol += 1; inArrowLet = false }
+                if curCol > 0 { sb.appendByte(byte(10)); genLine += 1; curCol = 0 }
+                bundleEmitHoistMapSeg(opts, useStreamVlq, mi, cm.c0End, vlq, sm, modSegs, rawSegs, segCur, li, genLine, 0, srcIdx, maxSrcLine)
+                if mt.hasRenames { _ = bundleMangleScopeHoistFast(sb, minLn, mt.renameMap, mt.firstByteHas, mt.minKeyLen, mt.maxKeyLen) }
+                else { sb.append(minLn) }
+                sb.appendByte(byte(10)); genLine += 1; curCol = 0
+            }
+            if needLex { jsUpdateLexState(outLn, lexState) }
+        }
+    }
+    sb.append("})();\n")
+    if wroteMapDirectly { mapSb.append("\"\n}\n") }
+    return wroteMapDirectly
+}
+
+# Rewrite dynamic `import("./spec")` calls inside JS code to `__upxImport("./chunk-...", "modId")`.
+func bundleRewriteDynamicImportLine(ln: str, mp: str, projectRoot: str, dynChunkFileMap: Map<str, str>) -> str {
+    if !ln.contains("import(") { return ln }
+    sb = StrBuf()
+    n = len(ln)
+    i = 0
+    while i < n {
+        if i + 7 < n && ln.readN(i, 7).toStr() == "import(" {
+            j = i + 7
+            while j < n && (ln.byteAt(j) == 32 || ln.byteAt(j) == 9) { j += 1 }
+            if j < n && (ln.byteAt(j) == 34 || ln.byteAt(j) == 39) {
+                q = ln.byteAt(j); j += 1; st = j
+                while j < n && ln.byteAt(j) != q { j += 1 }
+                if j < n {
+                    rawSpec = ln.readN(st, j - st).toStr()
+                    k = j + 1
+                    while k < n && (ln.byteAt(k) == 32 || ln.byteAt(k) == 9) { k += 1 }
+                    if k < n && ln.byteAt(k) == 41 {
+                        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), projectRoot, ""))
+                        if dynChunkFileMap.has(resolvedMod) {
+                            sb.append("__upxImport(" + jsxEscapeStr(dynChunkFileMap[resolvedMod]) + ", " + jsxEscapeStr(resolvedMod) + ")")
+                            i = k + 1
+                            continue
+                        } else {
+                            sb.append("Promise.resolve(__req(" + jsxEscapeStr(resolvedMod) + "))")
+                            i = k + 1
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        sb.appendByte(byte(ln.byteAt(i)))
+        i += 1
+    }
+    return sb.str()
+}
+
+func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdToIdx: Map<str, int>, dynChunkFileMap: Map<str, str>, sb: StrBuf, sm: SourceMapBuilder, modSegs: List<SmSegment>, segCur: SmLineCursor, genLine: int, srcIdx: int, maxSrcLine: int, modExports: List<str>, lexState: JsLexState) -> int {
+    tln = ln.trim()
+    if lexState.isInsideMultiline() {
+        if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine) }
+        sb.append(ln + "\n"); jsUpdateLexState(ln, lexState); return genLine + 1
+    }
+    if tln.startsWith("import \"") || tln.startsWith("import '") {
+        rawSpec = tln.readN(7, len(tln) - 7).toStr().trim()
+        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+        if rawSpec != "" && !rawSpec.endsWith(".css") {
+            resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+            if modIdToIdx.has(resolvedMod) {
+                reqArg = jsxEscapeStr(resolvedMod)
+                if opts.minify && len(dynChunkFileMap) == 0 { reqArg = str(modIdToIdx[resolvedMod]) }
+                sb.append("__req(" + reqArg + ");\n")
+                return genLine + 1
+            }
+        }
+        return genLine
+    }
+    if tln.startsWith("export * from ") {
+        rawSpec = tln.readN(14, len(tln) - 14).toStr().trim()
+        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+        reqArg = jsxEscapeStr(resolvedMod)
+        if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
+        sb.append("Object.assign(__exports, __req(" + reqArg + "));\n")
+        return genLine + 1
+    }
+    if tln.startsWith("export {") && tln.contains(" from ") {
+        fromIdx = tln.lastIndexOf(" from ")
+        rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+        reqArg = jsxEscapeStr(resolvedMod)
+        if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
+        cb = tln.indexOf("}")
+        inner = tln.readN(8, cb - 8).toStr().trim()
+        sb.append("{ const __re = __req(" + reqArg + "); ")
+        parts = inner.split(",")
+        for pi in range(len(parts)) {
+            pt = parts[pi].trim()
+            if pt == "" { continue }
+            asIdx = pt.indexOf(" as ")
+            if asIdx > 0 {
+                sb.append("__exports." + pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim() + " = __re." + pt.readN(0, asIdx).toStr().trim() + "; ")
+            } else {
+                sb.append("__exports." + pt + " = __re." + pt + "; ")
+            }
+        }
+        sb.append("}\n")
+        return genLine + 1
+    }
+    if tln.startsWith("import ") && tln.contains(" from ") {
+        fromIdx = tln.lastIndexOf(" from ")
+        rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+        reqArg = jsxEscapeStr(resolvedMod)
+        if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
+        lhs = tln.readN(7, fromIdx - 7).toStr().trim()
+        if lhs.startsWith("{") { sb.append("const " + lhs.replace(" as ", ": ") + " = __req(" + reqArg + ");\n") }
+        else if lhs.startsWith("* as ") { sb.append("const " + lhs.readN(5, len(lhs) - 5).toStr().trim() + " = __req(" + reqArg + ");\n") }
+        else { sb.append("const " + lhs + " = __req(" + reqArg + ").default;\n") }
+        return genLine + 1
+    }
+    if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") {
+        rest = tln.readN(7, len(tln) - 7).toStr()
+        expName = ""
+        if rest.startsWith("function ") { after = rest.readN(9, len(rest) - 9).toStr(); expName = after.readN(0, after.indexOf("(")).toStr().trim() }
+        else if rest.startsWith("async function ") { after = rest.readN(15, len(rest) - 15).toStr(); expName = after.readN(0, after.indexOf("(")).toStr().trim() }
+        else if rest.startsWith("class ") {
+            after = rest.readN(6, len(rest) - 6).toStr(); sp = after.indexOf(" ")
+            if sp > 0 { expName = after.readN(0, sp).toStr() } else { expName = after }
+        } else {
+            eq = rest.indexOf("="); declPart = rest.readN(0, eq).toStr().trim(); sp = declPart.indexOf(" ")
+            expName = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
+        }
+        if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine) }
+        emitStr = bundleRewriteDynamicImportLine(rest, mp, opts.projectRoot, dynChunkFileMap)
+        if opts.minify { emitStr = bundleMinifyJsLine(emitStr) }
+        sb.append(emitStr + "\n"); modExports.push(expName); jsUpdateLexState(rest, lexState); return genLine + 1
+    }
+    if tln.startsWith("export default ") {
+        rest = bundleRewriteDynamicImportLine(tln.readN(15, len(tln) - 15).toStr(), mp, opts.projectRoot, dynChunkFileMap)
+        if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 5, srcIdx, li, maxSrcLine) }
+        sb.append("__exports.default = " + rest + "\n"); jsUpdateLexState(rest, lexState); return genLine + 1
+    }
+    if tln != "" && opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine) }
+    emitStr = bundleRewriteDynamicImportLine(ln, mp, opts.projectRoot, dynChunkFileMap)
+    if opts.minify { emitStr = bundleMinifyJsLine(emitStr) }
+    jsUpdateLexState(ln, lexState)
+    if !opts.minify || emitStr != "" { sb.append(emitStr + "\n"); return genLine + 1 }
+    return genLine
+}
+
+func bundleEmitSingleModToRegistry(mi: int, g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, modIds: List<str>, modIdToIdx: Map<str, int>, dynChunkFileMap: Map<str, str>, regPrefix: str, sb: StrBuf, sm: SourceMapBuilder, genLineIn: int) -> int {
+    genLine = genLineIn
+    mp = g.order[mi]; src = g.orderSources[mi]
+    relMp = smNormalizeSourcePath(mp, opts.projectRoot, "")
+    srcIdx = -1; maxSrcLine = 0
+    if opts.sourceMap {
+        if cm.hasPreAnalysis { srcIdx = mi; maxSrcLine = cm.modMaxSrcLines[mi] }
+        else { srcIdx = sm.addSource(relMp, src); maxSrcLine = smCountLines(src) - 1 }
+    }
+    segCur = SmLineCursor(); modSegs = cm.modSegsList[mi]; modId = modIds[mi]
+    if regPrefix != "" {
+        sb.append(regPrefix + "[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
+    } else if opts.minify && len(dynChunkFileMap) == 0 {
+        sb.append("__m[" + str(mi) + "]=(__exports,__req)=>{\n")
+    } else {
+        sb.append("__upxModules[" + jsxEscapeStr(modId) + "] = function(__exports, __req) {\n")
+    }
+    genLine += 1
+    modExports = List<str>()
+    lines = cm.modJsList[mi].split("\n")
+    lexState = JsLexState()
+    for li in range(len(lines)) {
+        genLine = bundleEmitModuleLine(lines[li], li, mp, opts, modIdToIdx, dynChunkFileMap, sb, sm, modSegs, segCur, genLine, srcIdx, maxSrcLine, modExports, lexState)
+    }
+    for ei in range(len(modExports)) {
+        sb.append("__exports." + modExports[ei] + "=" + modExports[ei] + ";\n")
+        genLine += 1
+    }
+    sb.append("};\n")
+    return genLine + 1
+}
+
+func bundleEmitModuleTable(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, sb: StrBuf, sm: SourceMapBuilder) -> nil {
+    nMods = len(g.order)
+    if opts.sourceMap && cm.hasPreAnalysis {
+        for mi in range(cm.c0End, nMods) {
+            if cm.modSegStrs[mi] != "" { cm.modSegsList[mi] = bundleUnpackSegs(cm.modSegStrs[mi]) }
+        }
+    }
+    modIds = List<str>()
+    modIdToIdx = Map<str, int>()
+    for mi in range(nMods) {
+        mid = interopStripJsExt(smNormalizeSourcePath(g.order[mi], opts.projectRoot, ""))
+        modIds.push(mid); modIdToIdx[mid] = mi
+    }
+    emptyDyn = Map<str, str>()
+    genLine = 0
+    if opts.minify {
+        sb.append("const __m=[],__c={};function __r(i){return __c[i]||(__m[i](__c[i]={},__r),__c[i])}\n")
+        genLine += 1
+    } else {
+        sb.append("// Bundled by upx web bundle (native UpScript engine)\nconst __upxModules = {};\nconst __upxCache = {};\n")
+        sb.append("function __upxReq(id) { if (__upxCache[id]) return __upxCache[id]; const exp = {}; __upxCache[id] = exp; __upxModules[id](exp, __upxReq); return exp; }\n")
+        genLine += 4
+    }
+    for mi in range(nMods) {
+        if !cm.keepMod[mi] { continue }
+        genLine = bundleEmitSingleModToRegistry(mi, g, cm, opts, modIds, modIdToIdx, emptyDyn, "", sb, sm, genLine)
+    }
+    entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
+    if opts.minify && modIdToIdx.has(entryId) { sb.append("__r(" + str(modIdToIdx[entryId]) + ");\n") }
+    else { sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n") }
+}
+
+func bundleWriteChunkFile(outDir: str, stem: str, body: str, hashNames: bool) -> str {
+    fname = stem + ".js"
+    if hashNames {
+        h8 = crypto.sha256(body).readN(0, 8).toStr()
+        fname = stem + "." + h8 + ".js"
+    }
+    fullPath = outDir + "/" + fname
+    file.writeAll(fullPath, body)
+    return fname
+}
+
+func bundleEmitSplitBundle(g: ModuleGraph, cm: CompiledMods, plan: SplitPlan, opts: BundleOptions, outDir: str, sb: StrBuf, sm: SourceMapBuilder, res: BundleResult, manifestEntries: Map<str, str>) -> nil {
+    nMods = len(g.order)
+    modIds = List<str>()
+    modIdToIdx = Map<str, int>()
+    for mi in range(nMods) {
+        mid = interopStripJsExt(smNormalizeSourcePath(g.order[mi], opts.projectRoot, ""))
+        modIds.push(mid); modIdToIdx[mid] = mi
+    }
+    emptyDyn = Map<str, str>()
+    commonRel = ""
+    if len(plan.commonMods) > 0 {
+        csb = StrBuf()
+        csb.append("(function(root){\nfunction __reg(m){\n")
+        dummySm = SourceMapBuilder("common.js")
+        cLine = 2
+        for ci in range(len(plan.commonMods)) {
+            cLine = bundleEmitSingleModToRegistry(plan.commonMods[ci], g, cm, opts, modIds, modIdToIdx, emptyDyn, "m", csb, dummySm, cLine)
+        }
+        csb.append("}\nif(typeof module!==\"undefined\"&&module.exports)module.exports=__reg;\nelse if(root&&root.__upxModules)__reg(root.__upxModules);\n})(typeof globalThis!==\"undefined\"?globalThis:this);\n")
+        cName = bundleWriteChunkFile(outDir, "chunk-common", csb.str(), opts.hashNames)
+        commonRel = "./" + cName
+        res.chunkPaths.push(outDir + "/" + cName)
+        manifestEntries["chunks/common.js"] = cName
+    }
+
+    dynChunkFileMap = Map<str, str>()
+    for ci in range(len(plan.asyncChunks)) {
+        ch = plan.asyncChunks[ci]
+        asb = StrBuf()
+        asb.append("(function(root){\nfunction __reg(m){\n")
+        dummySm = SourceMapBuilder("chunk-" + ch.name + ".js")
+        aLine = 2
+        for k in range(len(ch.modIndices)) {
+            aLine = bundleEmitSingleModToRegistry(ch.modIndices[k], g, cm, opts, modIds, modIdToIdx, emptyDyn, "m", asb, dummySm, aLine)
+        }
+        asb.append("}\nif(typeof module!==\"undefined\"&&module.exports)module.exports=__reg;\nelse if(root&&root.__upxModules)__reg(root.__upxModules);\n})(typeof globalThis!==\"undefined\"?globalThis:this);\n")
+        aName = bundleWriteChunkFile(outDir, "chunk-" + ch.name, asb.str(), opts.hashNames)
+        rootModId = interopStripJsExt(smNormalizeSourcePath(ch.rootPath, opts.projectRoot, ""))
+        dynChunkFileMap[rootModId] = "./" + aName
+        res.chunkPaths.push(outDir + "/" + aName)
+        manifestEntries["chunks/" + ch.name + ".js"] = aName
+    }
+
+    sb.append("""// Bundled by upx web bundle (code-splitting enabled)
+const __upxModules = {};
+const __upxCache = {};
+const __upxChunks = {};
+if (typeof globalThis !== "undefined") globalThis.__upxModules = __upxModules;
+function __upxReq(id) { if (__upxCache[id]) return __upxCache[id]; const exp = {}; __upxCache[id] = exp; __upxModules[id](exp, __upxReq); return exp; }
+async function __upxLoadChunk(p) { if (__upxChunks[p]) return; const l = (typeof require === "function") ? require(p) : await import(p); if (typeof l === "function") l(__upxModules); __upxChunks[p] = true; }
+""")
+    if commonRel != "" {
+        sb.append("async function __upxImport(p, id) { await __upxLoadChunk(" + jsxEscapeStr(commonRel) + "); await __upxLoadChunk(p); return __upxReq(id); }\n")
+    } else {
+        sb.append("async function __upxImport(p, id) { await __upxLoadChunk(p); return __upxReq(id); }\n")
+    }
+    genLine = 8
+    for ei in range(len(plan.entryMods)) {
+        genLine = bundleEmitSingleModToRegistry(plan.entryMods[ei], g, cm, opts, modIds, modIdToIdx, dynChunkFileMap, "", sb, sm, genLine)
+    }
+    entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
+    sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n")
+}
+
+func bundleWriteManifest(outDir: str, entries: Map<str, str>) -> str {
+    sb = StrBuf()
+    sb.append("{\n")
+    keys = entries.keys()
+    keys.sort()
+    for i in range(len(keys)) {
+        if i > 0 { sb.append(",\n") }
+        sb.append("  ")
+        smAppendJsonEscape(sb, keys[i])
+        sb.append(": ")
+        smAppendJsonEscape(sb, entries[keys[i]])
+    }
+    sb.append("\n}\n")
+    mPath = outDir + "/manifest.json"
+    file.writeAll(mPath, sb.str())
+    return mPath
+}
+
+func bundleWriteOutputs(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, outDir: str, outJsIn: str, jsBody: str, wroteMapDirectly: bool, mapSb: StrBuf, sm: SourceMapBuilder, manifestEntries: Map<str, str>, res: BundleResult) -> nil {
+    outJs = outJsIn
+    outBase = assetBaseName(outJs)
+    if opts.hashNames {
+        dot = outBase.lastIndexOf(".")
+        stem = outBase; ext = ".js"
+        if dot > 0 { stem = outBase.readN(0, dot).toStr(); ext = outBase.readN(dot, len(outBase) - dot).toStr() }
+        h8 = crypto.sha256(jsBody).readN(0, 8).toStr()
+        outBase = stem + "." + h8 + ext
+        outJs = outDir + "/" + outBase
+        sm.outFile = outBase
+    }
+    jsOut = jsBody
+    if opts.sourceMap { jsOut = jsOut + "//# sourceMappingURL=" + outBase + ".map\n" }
+    file.writeAll(outJs, jsOut)
+    manifestEntries["entry.js"] = outBase
+
+    if opts.sourceMap {
+        mapPath = outJs + ".map"
+        if wroteMapDirectly { file.writeAll(mapPath, mapSb.str()) }
+        else if cm.hasPreAnalysis {
+            mSb = StrBuf()
+            mSb.append("{\n  \"version\": 3,\n  \"file\": ")
+            smAppendJsonEscape(mSb, outBase)
+            mSb.append(",\n  \"sources\": ["); mSb.append(cm.preSourcesSb.str())
+            mSb.append("],\n  \"sourcesContent\": ["); mSb.append(cm.preContentsSb.str())
+            mSb.append("],\n  \"names\": [],\n  \"mappings\": \"")
+            sm.appendMappings(mSb)
+            mSb.append("\"\n}\n")
+            file.writeAll(mapPath, mSb.str())
+        } else { file.writeAll(mapPath, sm.toJson()) }
+        res.outMapPath = mapPath
+        manifestEntries["entry.js.map"] = outBase + ".map"
+    }
+    if opts.compress && os.platform() != "windows" {
+        process.exec("gzip -kf -9 '" + outJs + "' 2>/dev/null || true")
+    }
+
+    cssOutPath = ""
+    for cf in range(len(cm.cssFlows)) { cssOutPath = down cm.cssFlows[cf] }
+    if cssOutPath != "" {
+        res.outCssPath = cssOutPath
+        res.assetCount = len(g.cssFiles)
+        manifestEntries["bundle.css"] = assetBaseName(cssOutPath)
+    } else if len(g.cssFiles) > 0 {
+        mergedCss = bundleProcessCssFiles(g.cssFiles, outDir, opts.inlineLimit, opts.minify, opts.compress)
+        cssBase = "bundle.css"
+        if opts.hashNames {
+            h8 = crypto.sha256(mergedCss).readN(0, 8).toStr()
+            cssBase = "bundle." + h8 + ".css"
+        }
+        cssPath = outDir + "/" + cssBase
+        file.writeAll(cssPath, mergedCss)
+        res.outCssPath = cssPath
+        res.assetCount = len(g.cssFiles)
+        manifestEntries["bundle.css"] = cssBase
+    }
+    if opts.manifest || opts.hashNames {
+        res.manifestPath = bundleWriteManifest(outDir, manifestEntries)
+    }
+    res.outJsPath = outJs
+}

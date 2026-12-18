@@ -1,0 +1,549 @@
+# uptrans bundler (layer 1): Module graph discovery, static + dynamic import scanning,
+# package.json `sideEffects` inspection, cycle detection, and Watch/HMR invalidation graph.
+
+import file
+import json
+import crypto
+import Diag from diag
+import loaderDirOf from loader
+import UsParser, usParseSource from upx_parser
+import webIsUpStdMod from web_runtime
+import smNormalizeSourcePath from sourcemap
+import jsxIsJsxFile, jsxParse from jsx_plugin
+import InteropTarget, interopResolveImport, interopIsDriveAbs from js_interop
+
+class BundleOptions {
+    entry: str
+    outPath: str
+    projectRoot: str
+    sourceMap: bool
+    minify: bool
+    compress: bool
+    inlineLimit: int
+    htmlTemplate: str
+    publicDir: str
+    target: str       # "browser" | "node"
+    strictTypes: bool
+    treeShake: bool
+    splitting: bool
+    hashNames: bool
+    manifest: bool
+    watch: bool
+
+    func init(entry: str, outPath: str) {
+        this.entry = entry
+        this.outPath = outPath
+        this.projectRoot = loaderDirOf(entry)
+        this.sourceMap = true
+        this.minify = false
+        this.compress = false
+        this.inlineLimit = 4096
+        this.htmlTemplate = ""
+        this.publicDir = ""
+        this.target = "browser"
+        this.strictTypes = true
+        this.treeShake = false
+        this.splitting = false
+        this.hashNames = false
+        this.manifest = false
+        this.watch = false
+    }
+}
+
+class BundleResult {
+    ok: bool
+    outJsPath: str
+    outMapPath: str
+    outCssPath: str
+    manifestPath: str
+    chunkPaths: List<str>
+    moduleCount: int
+    assetCount: int
+    totalExports: int
+    removedExports: int
+    droppedModules: int
+    diags: List<Diag>
+    warnings: List<str>
+    errMsg: str
+
+    func init() {
+        this.ok = false
+        this.outJsPath = ""
+        this.outMapPath = ""
+        this.outCssPath = ""
+        this.manifestPath = ""
+        this.chunkPaths = List<str>()
+        this.moduleCount = 0
+        this.assetCount = 0
+        this.totalExports = 0
+        this.removedExports = 0
+        this.droppedModules = 0
+        this.diags = List<Diag>()
+        this.warnings = List<str>()
+        this.errMsg = ""
+    }
+}
+
+func bgParseAny(src: str, filePath: str) -> UsParser {
+    if jsxIsJsxFile(filePath) {
+        return jsxParse(src, filePath)
+    }
+    return usParseSource(src, filePath)
+}
+
+func bgFindProjectRoot(startDir: str) -> str {
+    cur = startDir
+    for _ in range(6) {
+        if file.exists(cur + "/package.json") || file.exists(cur + "/upkg.toml") {
+            return cur
+        }
+        par = loaderDirOf(cur)
+        if par == cur || par == "." { break }
+        cur = par
+    }
+    return startDir
+}
+
+func bgCollectSourceFiles(dir: str, out: List<str>) -> nil {
+    if !file.isDir(dir) { return }
+    entries = file.listDir(dir)
+    entries.sort()
+    base = dir.replace("\\", "/")
+    if base.endsWith("/") && len(base) > 1 { base = base.slice(0, len(base) - 1) }
+    for i in range(len(entries)) {
+        e = entries[i]
+        if e == "." || e == ".." || e == ".git" || e == "node_modules" { continue }
+        full = base + "/" + e
+        if file.isDir(full) {
+            bgCollectSourceFiles(full, out)
+        } else if e.endsWith(".up") || e.endsWith(".upx") || e.endsWith(".us") || e.endsWith(".usx") {
+            out.push(full)
+        }
+    }
+}
+
+func bundleIsIdentStart(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36
+}
+
+func bundleIsIdentChar(b: int) -> bool {
+    return bundleIsIdentStart(b) || (b >= 48 && b <= 57)
+}
+
+func bundleMatchKw(src: str, pos: int, kw: str) -> bool {
+    klen = len(kw)
+    if pos + klen > len(src) { return false }
+    for i in range(klen) {
+        if src.byteAt(pos + i) != kw.byteAt(i) { return false }
+    }
+    return true
+}
+
+func bundleSkipImportTrivia(src: str, pos: int, isUpMode: bool) -> int {
+    n = len(src)
+    i = pos
+    b = src.byteAt(i)
+    if b == 32 || b == 9 || b == 10 || b == 13 { return i + 1 }
+    if b == 35 {
+        while i < n && src.byteAt(i) != 10 { i += 1 }
+        return i
+    }
+    if b == 47 && i + 1 < n {
+        nb = src.byteAt(i + 1)
+        if !isUpMode && nb == 47 {
+            while i < n && src.byteAt(i) != 10 { i += 1 }
+            return i
+        }
+        if nb == 42 {
+            i += 2
+            while i + 1 < n && !(src.byteAt(i) == 42 && src.byteAt(i + 1) == 47) { i += 1 }
+            return i + 2
+        }
+    }
+    if b == 34 || b == 39 || b == 96 {
+        q = b
+        i += 1
+        while i < n {
+            cb = src.byteAt(i)
+            if cb == 92 { i += 2; continue }
+            if cb == q { return i + 1 }
+            i += 1
+        }
+        return i
+    }
+    return -1
+}
+
+class ScannedImports {
+    staticSpecs: List<str>
+    dynamicSpecs: List<str>
+
+    func init() {
+        this.staticSpecs = List<str>()
+        this.dynamicSpecs = List<str>()
+    }
+}
+
+# Fast lexical import scanner separating static imports/re-exports from dynamic `import("...")`.
+func bundleScanImportsEx(src: str, isUpMode: bool) -> ScannedImports {
+    res = ScannedImports()
+    lastImp = src.lastIndexOf("import")
+    lastExp = src.lastIndexOf("export")
+    limit = lastImp
+    if lastExp > limit { limit = lastExp }
+    if limit < 0 { return res }
+    n = len(src)
+    i = 0
+    while i <= limit {
+        nextPos = bundleSkipImportTrivia(src, i, isUpMode)
+        if nextPos >= 0 { i = nextPos; continue }
+        b = src.byteAt(i)
+        isImpKw = b == 105 && bundleMatchKw(src, i, "import")
+        isExpKw = b == 101 && bundleMatchKw(src, i, "export")
+        if isImpKw || isExpKw {
+            prevOk = i == 0 || !bundleIsIdentChar(src.byteAt(i - 1))
+            nextOk = i + 6 >= n || !bundleIsIdentChar(src.byteAt(i + 6))
+            if prevOk && nextOk {
+                j = i + 6
+                while j < n && (src.byteAt(j) == 32 || src.byteAt(j) == 9) { j += 1 }
+                if isImpKw && j < n && (src.byteAt(j) == 39 || src.byteAt(j) == 34) {
+                    q = src.byteAt(j); j += 1; st = j
+                    while j < n && src.byteAt(j) != q { j += 1 }
+                    if j > st { res.staticSpecs.push(src.readN(st, j - st).toStr()) }
+                    i = j + 1; continue
+                }
+                if isImpKw && j < n && src.byteAt(j) == 40 {
+                    j += 1
+                    while j < n && (src.byteAt(j) == 32 || src.byteAt(j) == 9) { j += 1 }
+                    if j < n && (src.byteAt(j) == 39 || src.byteAt(j) == 34) {
+                        q = src.byteAt(j); j += 1; st = j
+                        while j < n && src.byteAt(j) != q { j += 1 }
+                        if j > st { res.dynamicSpecs.push(src.readN(st, j - st).toStr()) }
+                        i = j + 1; continue
+                    }
+                }
+                if isImpKw && j + 5 <= n && bundleMatchKw(src, j, "type") && !bundleIsIdentChar(src.byteAt(j + 4)) {
+                    while j < n && src.byteAt(j) != 10 { j += 1 }
+                    i = j; continue
+                }
+                braceD = 0
+                foundFrom = false
+                while j < n {
+                    cb = src.byteAt(j)
+                    if cb == 123 { braceD += 1; j += 1; continue }
+                    if cb == 125 { if braceD > 0 { braceD -= 1 }; j += 1; continue }
+                    if braceD == 0 && (cb == 10 || cb == 59) { break }
+                    if braceD == 0 && cb == 102 && bundleMatchKw(src, j, "from") && (j == 0 || !bundleIsIdentChar(src.byteAt(j - 1))) && (j + 4 >= n || !bundleIsIdentChar(src.byteAt(j + 4))) {
+                        k = j + 4
+                        while k < n && (src.byteAt(k) == 32 || src.byteAt(k) == 9) { k += 1 }
+                        if k < n && (src.byteAt(k) == 39 || src.byteAt(k) == 34) {
+                            q = src.byteAt(k); k += 1; st = k
+                            while k < n && src.byteAt(k) != q { k += 1 }
+                            if k > st { res.staticSpecs.push(src.readN(st, k - st).toStr()) }
+                            i = k + 1; foundFrom = true; break
+                        } else if isUpMode && isImpKw && k < n && bundleIsIdentChar(src.byteAt(k)) {
+                            st = k
+                            while k < n && (bundleIsIdentChar(src.byteAt(k)) || src.byteAt(k) == 46) { k += 1 }
+                            if k > st { res.staticSpecs.push(src.readN(st, k - st).toStr()) }
+                            i = k; foundFrom = true; break
+                        }
+                    }
+                    j += 1
+                }
+                if foundFrom { continue }
+                if isUpMode && isImpKw {
+                    k = i + 6
+                    while k < n && (src.byteAt(k) == 32 || src.byteAt(k) == 9) { k += 1 }
+                    st = k
+                    while k < n && (bundleIsIdentChar(src.byteAt(k)) || src.byteAt(k) == 46) { k += 1 }
+                    if k > st {
+                        cand = src.readN(st, k - st).toStr()
+                        if cand != "type" && cand != "from" && !webIsUpStdMod(cand) { res.staticSpecs.push(cand) }
+                        i = k; continue
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    return res
+}
+
+func bundleScanImports(src: str, isUpMode: bool) -> List<str> {
+    sc = bundleScanImportsEx(src, isUpMode)
+    out = List<str>()
+    for i in range(len(sc.staticSpecs)) { out.push(sc.staticSpecs[i]) }
+    for i in range(len(sc.dynamicSpecs)) { out.push(sc.dynamicSpecs[i]) }
+    return out
+}
+
+# Inspect `package.json` `sideEffects` field (boolean `false` or array of side-effect file patterns).
+func bundleMatchSideEffectPat(relPath: str, pat: str) -> bool {
+    p = pat.replace("\\", "/")
+    if p.startsWith("./") { p = p.readN(2, len(p) - 2).toStr() }
+    r = relPath.replace("\\", "/")
+    if r.startsWith("./") { r = r.readN(2, len(r) - 2).toStr() }
+    if p == r { return true }
+    if p.startsWith("*.") {
+        ext = p.readN(1, len(p) - 1).toStr()
+        return r.endsWith(ext)
+    }
+    if p.startsWith("**/*.") {
+        ext = p.readN(4, len(p) - 4).toStr()
+        return r.endsWith(ext)
+    }
+    return r.endsWith("/" + p)
+}
+
+func bundleIsSideEffectFree(filePath: str, projectRoot: str) -> bool {
+    pjson = projectRoot.replace("\\", "/") + "/package.json"
+    if !file.exists(pjson) { return false }
+    parsed = json.parse(file.readAll(pjson))
+    if parsed.kind() != "object" || !parsed.has("sideEffects") { return false }
+    se = parsed.get("sideEffects")
+    if se.kind() == "bool" {
+        return !se.asBool()
+    }
+    if se.kind() == "array" {
+        rel = smNormalizeSourcePath(filePath, projectRoot, "")
+        for i in range(se.len()) {
+            it = se.at(i)
+            if it.kind() == "string" && bundleMatchSideEffectPat(rel, it.asStr()) {
+                return false
+            }
+        }
+        return true
+    }
+    return false
+}
+
+# Collect all local `.up`/`.upx`/`.us`/`.usx`/`.js`/`.css` modules reachable from `entry`.
+class ModuleGraph {
+    order: List<str>
+    orderSources: List<str>
+    cssFiles: List<str>
+    externalPkgs: List<str>
+    visited: Map<str, int>
+    visiting: Map<str, int>
+    stack: List<str>
+    seenCycles: Map<str, int>
+    staticEdges: Map<str, List<str>>
+    dynamicEdges: Map<str, List<str>>
+    dynamicEntries: List<str>
+    dynamicEntrySet: Map<str, int>
+    warnings: List<str>
+    sources: Map<str, str>
+    diags: List<Diag>
+    errMsg: str
+
+    func init() {
+        this.order = List<str>()
+        this.orderSources = List<str>()
+        this.cssFiles = List<str>()
+        this.externalPkgs = List<str>()
+        this.visited = Map<str, int>()
+        this.visiting = Map<str, int>()
+        this.stack = List<str>()
+        this.seenCycles = Map<str, int>()
+        this.staticEdges = Map<str, List<str>>()
+        this.dynamicEdges = Map<str, List<str>>()
+        this.dynamicEntries = List<str>()
+        this.dynamicEntrySet = Map<str, int>()
+        this.warnings = List<str>()
+        this.sources = Map<str, str>()
+        this.diags = List<Diag>()
+        this.errMsg = ""
+    }
+
+    func recordCycle(targetPath: str, projectRoot: str) -> nil {
+        startIdx = 0
+        for si in range(len(this.stack)) {
+            if this.stack[si] == targetPath { startIdx = si; break }
+        }
+        sb = StrBuf()
+        for si in range(startIdx, len(this.stack)) {
+            sb.append(smNormalizeSourcePath(this.stack[si], projectRoot, ""))
+            sb.append(" -> ")
+        }
+        sb.append(smNormalizeSourcePath(targetPath, projectRoot, ""))
+        cycleKey = sb.str()
+        if !this.seenCycles.has(cycleKey) {
+            this.seenCycles[cycleKey] = 1
+            this.warnings.push("circular import detected: " + cycleKey)
+        }
+    }
+
+    func addEdge(edgeMap: Map<str, List<str>>, srcPath: str, dstPath: str) -> nil {
+        if !edgeMap.has(srcPath) { edgeMap[srcPath] = List<str>() }
+        lst = edgeMap[srcPath]
+        for i in range(len(lst)) { if lst[i] == dstPath { return } }
+        lst.push(dstPath)
+    }
+
+    func walk(filePath: str, projectRoot: str) -> nil {
+        if this.visiting.has(filePath) && this.visiting[filePath] == 1 {
+            this.recordCycle(filePath, projectRoot); return
+        }
+        if this.visited.has(filePath) { return }
+        if !file.exists(filePath) {
+            this.visited[filePath] = 1
+            this.errMsg = "module not found: " + filePath
+            return
+        }
+        this.walkExistingDir(filePath, loaderDirOf(filePath), projectRoot)
+    }
+
+    func walkExisting(filePath: str, projectRoot: str) -> nil {
+        this.walkExistingDir(filePath, loaderDirOf(filePath), projectRoot)
+    }
+
+    func resolveDepSpec(filePath: str, baseDir: str, sp: str, projectRoot: str, isDynamic: bool) -> nil {
+        if filePath.endsWith(".up") && webIsUpStdMod(sp) { return }
+        if !isDynamic && sp.startsWith("./") && !sp.contains("..") && !sp.endsWith(".css") && !sp.endsWith(".json") {
+            tail = sp.readN(2, len(sp) - 2).toStr()
+            candUp = baseDir + "/" + tail + ".up"
+            if this.visiting.has(candUp) && this.visiting[candUp] == 1 {
+                this.addEdge(this.staticEdges, filePath, candUp)
+                this.recordCycle(candUp, projectRoot); return
+            }
+            if this.visited.has(candUp) {
+                this.addEdge(this.staticEdges, filePath, candUp); return
+            }
+            if file.exists(candUp) {
+                this.addEdge(this.staticEdges, filePath, candUp)
+                if !tail.contains("/") { this.walkExistingDir(candUp, baseDir, projectRoot) }
+                else { this.walkExistingDir(candUp, loaderDirOf(candUp), projectRoot) }
+                return
+            }
+        }
+        tgt = interopResolveImport(filePath, sp, projectRoot)
+        if tgt.kind == "css" {
+            if tgt.resolvedPath.startsWith("/") || tgt.resolvedPath.startsWith(".") || interopIsDriveAbs(tgt.resolvedPath) {
+                this.cssFiles.push(tgt.resolvedPath)
+            } else { this.externalPkgs.push(sp) }
+            return
+        }
+        if tgt.kind == "pkg" { this.externalPkgs.push(sp); return }
+        if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" || tgt.kind == "js" {
+            if isDynamic {
+                this.addEdge(this.dynamicEdges, filePath, tgt.resolvedPath)
+                if !this.dynamicEntrySet.has(tgt.resolvedPath) {
+                    this.dynamicEntrySet[tgt.resolvedPath] = 1
+                    this.dynamicEntries.push(tgt.resolvedPath)
+                }
+            } else {
+                this.addEdge(this.staticEdges, filePath, tgt.resolvedPath)
+            }
+            this.walk(tgt.resolvedPath, projectRoot)
+        }
+    }
+
+    func walkExistingDir(filePath: str, baseDir: str, projectRoot: str) -> nil {
+        if this.visiting.has(filePath) && this.visiting[filePath] == 1 {
+            this.recordCycle(filePath, projectRoot); return
+        }
+        if this.visited.has(filePath) { return }
+        this.visited[filePath] = 1
+        this.visiting[filePath] = 1
+        this.stack.push(filePath)
+        src = file.readAll(filePath)
+        this.sources[filePath] = src
+        sc = bundleScanImportsEx(src, filePath.endsWith(".up"))
+        for i in range(len(sc.staticSpecs)) {
+            this.resolveDepSpec(filePath, baseDir, sc.staticSpecs[i], projectRoot, false)
+            if this.errMsg != "" { this.visiting[filePath] = 0; this.stack.pop(); return }
+        }
+        for i in range(len(sc.dynamicSpecs)) {
+            this.resolveDepSpec(filePath, baseDir, sc.dynamicSpecs[i], projectRoot, true)
+            if this.errMsg != "" { this.visiting[filePath] = 0; this.stack.pop(); return }
+        }
+        this.visiting[filePath] = 0
+        this.stack.pop()
+        this.order.push(filePath)
+        this.orderSources.push(src)
+    }
+}
+
+# Incremental Watch / HMR dependency invalidation graph.
+class WatchGraph {
+    fileHashes: Map<str, str>
+    reverseDeps: Map<str, List<str>>
+    trackedFiles: List<str>
+
+    func init() {
+        this.fileHashes = Map<str, str>()
+        this.reverseDeps = Map<str, List<str>>()
+        this.trackedFiles = List<str>()
+    }
+
+    func updateFromGraph(g: ModuleGraph) -> nil {
+        this.reverseDeps = Map<str, List<str>>()
+        this.trackedFiles = List<str>()
+        seen = Map<str, int>()
+        for i in range(len(g.order)) {
+            mp = g.order[i]
+            if !seen.has(mp) { seen[mp] = 1; this.trackedFiles.push(mp) }
+            this.fileHashes[mp] = crypto.sha256(g.orderSources[i])
+            if g.staticEdges.has(mp) {
+                deps = g.staticEdges[mp]
+                for di in range(len(deps)) {
+                    dp = deps[di]
+                    if !this.reverseDeps.has(dp) { this.reverseDeps[dp] = List<str>() }
+                    this.reverseDeps[dp].push(mp)
+                }
+            }
+            if g.dynamicEdges.has(mp) {
+                deps = g.dynamicEdges[mp]
+                for di in range(len(deps)) {
+                    dp = deps[di]
+                    if !this.reverseDeps.has(dp) { this.reverseDeps[dp] = List<str>() }
+                    this.reverseDeps[dp].push(mp)
+                }
+            }
+        }
+        for ci in range(len(g.cssFiles)) {
+            cf = g.cssFiles[ci]
+            if !seen.has(cf) && file.exists(cf) {
+                seen[cf] = 1
+                this.trackedFiles.push(cf)
+                this.fileHashes[cf] = crypto.sha256(file.readAll(cf))
+            }
+        }
+    }
+
+    func detectChangedFiles() -> List<str> {
+        changed = List<str>()
+        for i in range(len(this.trackedFiles)) {
+            fp = this.trackedFiles[i]
+            if !file.exists(fp) { changed.push(fp); continue }
+            h = crypto.sha256(file.readAll(fp))
+            if !this.fileHashes.has(fp) || this.fileHashes[fp] != h {
+                changed.push(fp)
+            }
+        }
+        return changed
+    }
+
+    # Compute transitive HMR invalidation set (changed modules + all importers).
+    func affectedModules(changed: List<str>) -> List<str> {
+        out = List<str>()
+        seen = Map<str, int>()
+        queue = List<str>()
+        for i in range(len(changed)) {
+            if !seen.has(changed[i]) { seen[changed[i]] = 1; queue.push(changed[i]); out.push(changed[i]) }
+        }
+        qi = 0
+        while qi < len(queue) {
+            cur = queue[qi]
+            qi += 1
+            if this.reverseDeps.has(cur) {
+                importers = this.reverseDeps[cur]
+                for j in range(len(importers)) {
+                    imp = importers[j]
+                    if !seen.has(imp) { seen[imp] = 1; queue.push(imp); out.push(imp) }
+                }
+            }
+        }
+        return out
+    }
+}

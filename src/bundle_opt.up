@@ -1,0 +1,755 @@
+# uptrans bundler (layer 2): AST-based tree-shaking (`package.json` `sideEffects` aware),
+# dynamic `import()` code-splitting + common chunk extraction, scope-hoist analyzer,
+# shadow-safe base54 identifier mangler, and JS statement minifier.
+
+import NodeKind, Node from ast
+import loaderDirOf from loader
+import UsNode from upx_ast
+import UsParser from upx_parser
+import JsLexState, jsUpdateLexState from sourcemap
+import interopResolveImport from js_interop
+import ModuleGraph, bundleIsIdentChar, bundleIsIdentStart, bundleIsSideEffectFree from bundle_graph
+
+class TreeShakeResult {
+    keepMod: List<bool>
+    totalExports: int
+    removedExports: int
+    droppedModules: int
+
+    func init() {
+        this.keepMod = List<bool>()
+        this.totalExports = 0
+        this.removedExports = 0
+        this.droppedModules = 0
+    }
+}
+
+func tsAstCollectIdents(p: UsParser, nid: int, out: Map<str, int>) -> nil {
+    if nid < 0 || nid >= len(p.nodes) { return }
+    n = p.nodes[nid]
+    if n.kind == NodeKind.Ident && n.s1 != "" { out[n.s1] = 1 }
+    if n.kind == NodeKind.Call && n.s1 != "" { out[n.s1] = 1 }
+    if n.kind == NodeKind.VarAssign && n.s1 != "" { out[n.s1] = 1 }
+    if n.kind == UsNode.JsxElem && n.s1 != "" { out[n.s1] = 1 }
+    if n.a >= 0 { tsAstCollectIdents(p, n.a, out) }
+    if n.b >= 0 { tsAstCollectIdents(p, n.b, out) }
+    if n.c >= 0 { tsAstCollectIdents(p, n.c, out) }
+    for i in range(len(n.kids)) { tsAstCollectIdents(p, n.kids[i], out) }
+}
+
+func tsIsPureExpr(p: UsParser, nid: int) -> bool {
+    if nid < 0 || nid >= len(p.nodes) { return true }
+    n = p.nodes[nid]
+    k = n.kind
+    if k == NodeKind.IntLit || k == NodeKind.FloatLit || k == NodeKind.StrLit || k == NodeKind.BoolLit || k == NodeKind.NilLit || k == NodeKind.Ident || k == UsNode.RegexLit || k == UsNode.ArrowFunc || k == UsNode.FuncExpr || k == UsNode.UsClassDecl {
+        return true
+    }
+    if k == NodeKind.Unary { return tsIsPureExpr(p, n.a) }
+    if k == NodeKind.Binary { return tsIsPureExpr(p, n.a) && tsIsPureExpr(p, n.b) }
+    if k == UsNode.Ternary || k == NodeKind.Ternary { return tsIsPureExpr(p, n.a) && tsIsPureExpr(p, n.b) && tsIsPureExpr(p, n.c) }
+    if k == NodeKind.ListLit || k == NodeKind.TupleLit || k == UsNode.ObjLit {
+        for i in range(len(n.kids)) {
+            ck = p.nodes[n.kids[i]]
+            if ck.kind == UsNode.ObjProp {
+                if !tsIsPureExpr(p, ck.b) { return false }
+            } else if !tsIsPureExpr(p, n.kids[i]) { return false }
+        }
+        return true
+    }
+    return false
+}
+
+func tsDeclName(p: UsParser, sid: int) -> str {
+    n = p.nodes[sid]
+    if n.kind == UsNode.ExportDecl {
+        if n.s1 == "default" { return "default" }
+        if n.a >= 0 { return tsDeclName(p, n.a) }
+        return ""
+    }
+    if n.kind == UsNode.UsFuncDecl || n.kind == NodeKind.FuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl {
+        return n.s1
+    }
+    if n.kind == UsNode.VarDecl {
+        if n.a >= 0 && p.nodes[n.a].kind == NodeKind.Ident { return p.nodes[n.a].s1 }
+        if n.a >= 0 && p.nodes[n.a].kind == UsNode.DestructPat && p.nodes[n.a].s1 == "ident" { return p.nodes[n.a].s2 }
+    }
+    if n.kind == NodeKind.Block && n.s1 == "vardecls" && len(n.kids) == 1 {
+        return tsDeclName(p, n.kids[0])
+    }
+    return ""
+}
+
+func tsIsRemovableDecl(p: UsParser, sid: int) -> bool {
+    n = p.nodes[sid]
+    if n.kind == UsNode.ExportDecl {
+        if n.s1 == "default" { return n.a >= 0 && tsIsPureExpr(p, n.a) }
+        if n.a >= 0 { return tsIsRemovableDecl(p, n.a) }
+        return false
+    }
+    if n.kind == UsNode.UsFuncDecl || n.kind == NodeKind.FuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl {
+        return true
+    }
+    if n.kind == UsNode.VarDecl {
+        return n.b < 0 || tsIsPureExpr(p, n.b)
+    }
+    if n.kind == NodeKind.Block && n.s1 == "vardecls" && len(n.kids) == 1 {
+        return tsIsRemovableDecl(p, n.kids[0])
+    }
+    return false
+}
+
+func tsIsExportedStmt(p: UsParser, sid: int, isUpLib: bool) -> bool {
+    n = p.nodes[sid]
+    if n.kind == UsNode.ExportDecl {
+        if n.s1 == "type" || n.s1 == "all" || n.s1 == "named" { return false }
+        return true
+    }
+    if isUpLib && (n.kind == UsNode.UsFuncDecl || n.kind == NodeKind.FuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl) {
+        return n.s1 != "" && n.s1 != "main"
+    }
+    return false
+}
+
+func tsPruneDeadIfs(p: UsParser, stmts: List<int>) -> List<int> {
+    out = List<int>()
+    for i in range(len(stmts)) {
+        sid = stmts[i]
+        n = p.nodes[sid]
+        if n.kind == NodeKind.IfStmt && n.a >= 0 && p.nodes[n.a].kind == NodeKind.BoolLit {
+            if p.nodes[n.a].i1 == 0 {
+                if n.c >= 0 { out.push(n.c) }
+                continue
+            } else {
+                out.push(n.b)
+                continue
+            }
+        }
+        out.push(sid)
+    }
+    return out
+}
+
+func tsMarkImportedDeps(p: UsParser, mp: str, projectRoot: str, pathToIdx: Map<str, int>, liveLocals: Map<str, int>, usedExports: List<Map<str, int>>) -> bool {
+    changed = false
+    for i in range(len(p.stmts)) {
+        st = p.nodes[p.stmts[i]]
+        if st.kind == UsNode.UsImportDecl && st.i1 == 0 {
+            tgt = interopResolveImport(mp, st.s1, projectRoot)
+            if !pathToIdx.has(tgt.resolvedPath) { continue }
+            di = pathToIdx[tgt.resolvedPath]
+            if st.s2 == "side" { continue }
+            if st.s2.startsWith("*:") {
+                ns = st.s2.readN(2, len(st.s2) - 2).toStr()
+                if liveLocals.has(ns) && !usedExports[di].has("*") { usedExports[di]["*"] = 1; changed = true }
+            }
+            if st.s2.startsWith("def:") {
+                df = st.s2.readN(4, len(st.s2) - 4).toStr()
+                if liveLocals.has(df) && !usedExports[di].has("default") { usedExports[di]["default"] = 1; changed = true }
+            }
+            for si in range(len(st.slist)) {
+                orig = st.slist[si]
+                if orig.startsWith("type:") { continue }
+                loc = st.tlist[si]
+                if liveLocals.has(loc) && !usedExports[di].has(orig) { usedExports[di][orig] = 1; changed = true }
+            }
+        } else if st.kind == UsNode.ExportDecl && st.s2 != "" {
+            tgt = interopResolveImport(mp, st.s2, projectRoot)
+            if !pathToIdx.has(tgt.resolvedPath) { continue }
+            di = pathToIdx[tgt.resolvedPath]
+            if st.s1 == "all" {
+                if !usedExports[di].has("*") { usedExports[di]["*"] = 1; changed = true }
+            } else if st.s1 == "named" {
+                for si in range(len(st.slist)) {
+                    orig = st.slist[si]
+                    if !orig.startsWith("type:") && !usedExports[di].has(orig) { usedExports[di][orig] = 1; changed = true }
+                }
+            }
+        }
+    }
+    return changed
+}
+
+func tsComputeModuleLive(p: UsParser, isRoot: bool, isUpLib: bool, sideEffectFree: bool, usedExp: Map<str, int>) -> List<bool> {
+    ns = len(p.stmts)
+    live = List<bool>()
+    declMap = Map<str, int>()
+    for i in range(ns) {
+        live.push(false)
+        st = p.nodes[p.stmts[i]]
+        nm = tsDeclName(p, p.stmts[i])
+        if nm != "" { declMap[nm] = i }
+        if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl || st.kind == UsNode.TypeAliasDecl || st.kind == UsNode.InterfaceDecl {
+            live[i] = true
+            continue
+        }
+        if st.kind == UsNode.ExportDecl && (st.s1 == "all" || st.s1 == "named") {
+            live[i] = true
+            continue
+        }
+        if isRoot {
+            if !tsIsRemovableDecl(p, p.stmts[i]) || nm == "main" { live[i] = true }
+            continue
+        }
+        if tsIsExportedStmt(p, p.stmts[i], isUpLib) {
+            if usedExp.has("*") || (nm != "" && usedExp.has(nm)) { live[i] = true }
+            continue
+        }
+        if !tsIsRemovableDecl(p, p.stmts[i]) && !sideEffectFree {
+            live[i] = true
+        }
+    }
+    # Propagate intra-module symbol dependencies to a fixed point
+    dirty = true
+    while dirty {
+        dirty = false
+        for i in range(ns) {
+            if !live[i] { continue }
+            st = p.nodes[p.stmts[i]]
+            if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl { continue }
+            refs = Map<str, int>()
+            tsAstCollectIdents(p, p.stmts[i], refs)
+            rks = refs.keys()
+            for ri in range(len(rks)) {
+                rk = rks[ri]
+                if declMap.has(rk) {
+                    ti = declMap[rk]
+                    if !live[ti] { live[ti] = true; dirty = true }
+                }
+            }
+        }
+    }
+    return live
+}
+
+# Run AST-based cross-module tree-shaking across all parsed modules in `g.order`.
+func bundleTreeShakeGraph(g: ModuleGraph, parsers: List<UsParser>, entryPath: str, projectRoot: str) -> TreeShakeResult {
+    res = TreeShakeResult()
+    nMods = len(g.order)
+    pathToIdx = Map<str, int>()
+    usedExports = List<Map<str, int>>()
+    isRootMod = List<bool>()
+    isUpLibMod = List<bool>()
+    seFreeMod = List<bool>()
+
+    for mi in range(nMods) {
+        mp = g.order[mi]
+        pathToIdx[mp] = mi
+        ue = Map<str, int>()
+        isRoot = mp == entryPath || g.dynamicEntrySet.has(mp)
+        if g.dynamicEntrySet.has(mp) { ue["*"] = 1 }
+        usedExports.push(ue)
+        isRootMod.push(isRoot)
+        p = parsers[mi]
+        p.stmts = tsPruneDeadIfs(p, p.stmts)
+        hasExp = false
+        hasMain = false
+        for si in range(len(p.stmts)) {
+            st = p.nodes[p.stmts[si]]
+            if st.kind == UsNode.ExportDecl { hasExp = true }
+            if (st.kind == UsNode.UsFuncDecl || st.kind == NodeKind.FuncDecl) && st.s1 == "main" { hasMain = true }
+        }
+        isUpLibMod.push(mp.endsWith(".up") && !hasExp && !hasMain)
+        seFreeMod.push(bundleIsSideEffectFree(mp, projectRoot))
+        res.keepMod.push(true)
+    }
+
+    # Fixed-point inter-module export reachability propagation
+    liveFlags = List<List<bool>>()
+    for _ in range(nMods) { liveFlags.push(List<bool>()) }
+    changed = true
+    for _ in range(nMods + 2) {
+        if !changed { break }
+        changed = false
+        for mi in range(nMods) {
+            p = parsers[mi]
+            lf = tsComputeModuleLive(p, isRootMod[mi], isUpLibMod[mi], seFreeMod[mi], usedExports[mi])
+            liveFlags[mi] = lf
+            liveLocals = Map<str, int>()
+            for si in range(len(p.stmts)) {
+                if !lf[si] { continue }
+                st = p.nodes[p.stmts[si]]
+                if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl { continue }
+                tsAstCollectIdents(p, p.stmts[si], liveLocals)
+            }
+            if tsMarkImportedDeps(p, g.order[mi], projectRoot, pathToIdx, liveLocals, usedExports) {
+                changed = true
+            }
+        }
+    }
+
+    # Apply pruned statement lists and drop completely unused side-effect-free modules
+    for mi in range(nMods) {
+        p = parsers[mi]
+        lf = liveFlags[mi]
+        newStmts = List<int>()
+        keptNonImp = 0
+        for si in range(len(p.stmts)) {
+            sid = p.stmts[si]
+            isExp = tsIsExportedStmt(p, sid, isUpLibMod[mi])
+            if isExp { res.totalExports += 1 }
+            if lf[si] {
+                newStmts.push(sid)
+                sk = p.nodes[sid].kind
+                if sk != UsNode.UsImportDecl && sk != NodeKind.ImportDecl && sk != UsNode.TypeAliasDecl && sk != UsNode.InterfaceDecl {
+                    keptNonImp += 1
+                }
+            } else if isExp {
+                res.removedExports += 1
+            }
+        }
+        p.stmts = newStmts
+        if !isRootMod[mi] && keptNonImp == 0 && (seFreeMod[mi] || len(usedExports[mi]) == 0) {
+            res.keepMod[mi] = false
+            res.droppedModules += 1
+        }
+    }
+    # Prune import statements referencing dropped side-effect-free modules
+    for mi in range(nMods) {
+        if !res.keepMod[mi] { continue }
+        p = parsers[mi]
+        mp = g.order[mi]
+        pruned = List<int>()
+        for si in range(len(p.stmts)) {
+            sid = p.stmts[si]
+            st = p.nodes[sid]
+            if st.kind == UsNode.UsImportDecl && st.i1 == 0 {
+                tgt = interopResolveImport(mp, st.s1, projectRoot)
+                if pathToIdx.has(tgt.resolvedPath) && !res.keepMod[pathToIdx[tgt.resolvedPath]] {
+                    continue
+                }
+            }
+            pruned.push(sid)
+        }
+        p.stmts = pruned
+    }
+    return res
+}
+
+class SplitChunk {
+    name: str
+    rootPath: str
+    modIndices: List<int>
+
+    func init(name: str, rootPath: str) {
+        this.name = name
+        this.rootPath = rootPath
+        this.modIndices = List<int>()
+    }
+}
+
+class SplitPlan {
+    hasSplit: bool
+    entryMods: List<int>
+    commonMods: List<int>
+    asyncChunks: List<SplitChunk>
+
+    func init() {
+        this.hasSplit = false
+        this.entryMods = List<int>()
+        this.commonMods = List<int>()
+        this.asyncChunks = List<SplitChunk>()
+    }
+}
+
+func splitCollectStaticReach(g: ModuleGraph, startPath: str, outSet: Map<str, int>) -> nil {
+    queue = List<str>()
+    queue.push(startPath)
+    outSet[startPath] = 1
+    qi = 0
+    while qi < len(queue) {
+        cur = queue[qi]
+        qi += 1
+        if g.staticEdges.has(cur) {
+            deps = g.staticEdges[cur]
+            for i in range(len(deps)) {
+                dp = deps[i]
+                if !outSet.has(dp) { outSet[dp] = 1; queue.push(dp) }
+            }
+        }
+    }
+}
+
+func splitChunkStem(p: str) -> str {
+    np = p.replace("\\", "/")
+    sl = np.lastIndexOf("/")
+    base = np
+    if sl >= 0 { base = np.readN(sl + 1, len(np) - sl - 1).toStr() }
+    dot = base.lastIndexOf(".")
+    if dot > 0 { base = base.readN(0, dot).toStr() }
+    return base
+}
+
+# Partition module graph into entry chunk, extracted shared common chunk, and async split chunks.
+func bundlePlanChunks(g: ModuleGraph, entryPath: str, keepMod: List<bool>) -> SplitPlan {
+    plan = SplitPlan()
+    nMods = len(g.order)
+    if len(g.dynamicEntries) == 0 {
+        for mi in range(nMods) {
+            if mi < len(keepMod) && !keepMod[mi] { continue }
+            plan.entryMods.push(mi)
+        }
+        return plan
+    }
+
+    entrySet = Map<str, int>()
+    splitCollectStaticReach(g, entryPath, entrySet)
+
+    dynSets = List<Map<str, int>>()
+    dynRoots = List<str>()
+    useCount = Map<str, int>()
+    for di in range(len(g.dynamicEntries)) {
+        dr = g.dynamicEntries[di]
+        if entrySet.has(dr) { continue }
+        ds = Map<str, int>()
+        splitCollectStaticReach(g, dr, ds)
+        dynRoots.push(dr)
+        dynSets.push(ds)
+        dks = ds.keys()
+        for ki in range(len(dks)) {
+            k = dks[ki]
+            if entrySet.has(k) { continue }
+            if useCount.has(k) { useCount[k] = useCount[k] + 1 } else { useCount[k] = 1 }
+        }
+    }
+
+    if len(dynRoots) == 0 {
+        for mi in range(nMods) {
+            if mi < len(keepMod) && !keepMod[mi] { continue }
+            plan.entryMods.push(mi)
+        }
+        return plan
+    }
+
+    plan.hasSplit = true
+    commonSet = Map<str, int>()
+    for mi in range(nMods) {
+        if mi < len(keepMod) && !keepMod[mi] { continue }
+        mp = g.order[mi]
+        if entrySet.has(mp) {
+            plan.entryMods.push(mi)
+        } else if useCount.has(mp) && useCount[mp] >= 2 {
+            commonSet[mp] = 1
+            plan.commonMods.push(mi)
+        }
+    }
+
+    for di in range(len(dynRoots)) {
+        dr = dynRoots[di]
+        ds = dynSets[di]
+        ch = SplitChunk(splitChunkStem(dr), dr)
+        for mi in range(nMods) {
+            if mi < len(keepMod) && !keepMod[mi] { continue }
+            mp = g.order[mi]
+            if ds.has(mp) && !entrySet.has(mp) && !commonSet.has(mp) {
+                ch.modIndices.push(mi)
+            }
+        }
+        if len(ch.modIndices) > 0 { plan.asyncChunks.push(ch) }
+    }
+    return plan
+}
+
+# --- Minifier, Scope-Hoist Analyzer & Shadow-Safe Base54 Mangler ---
+
+func bundleMinifyJsLine(ln: str) -> str {
+    t = ln.trim()
+    n = len(t)
+    if n == 0 { return "" }
+    sb = StrBuf()
+    i = 0
+    lastOut = 0
+    while i < n {
+        b = t.byteAt(i)
+        if b == 34 || b == 39 || b == 96 {
+            q = b; sb.appendByte(byte(b)); i += 1
+            while i < n {
+                cb = t.byteAt(i); sb.appendByte(byte(cb))
+                if cb == 92 && i + 1 < n { i += 1; sb.appendByte(byte(t.byteAt(i))); i += 1; continue }
+                i += 1
+                if cb == q { break }
+            }
+            lastOut = q; continue
+        }
+        if b == 32 || b == 9 {
+            while i < n && (t.byteAt(i) == 32 || t.byteAt(i) == 9) { i += 1 }
+            if i >= n { break }
+            nb = t.byteAt(i)
+            needSp = (bundleIsIdentChar(lastOut) && bundleIsIdentChar(nb)) || (lastOut == 43 && nb == 43) || (lastOut == 45 && nb == 45)
+            if needSp { sb.appendByte(byte(32)); lastOut = 32 }
+            continue
+        }
+        sb.appendByte(byte(b)); lastOut = b; i += 1
+    }
+    return sb.str()
+}
+
+func boIsJsReserved(s: str) -> bool {
+    match s {
+        "do", "if", "in", "of", "for", "let", "var", "new", "try", "as", "get", "set", "eval", "with", "this", "void", "case", "else", "enum", "null", "true", "false", "break", "catch", "class", "const", "super", "throw", "while", "yield", "async", "await", "delete", "export", "import", "return", "static", "switch", "typeof", "default", "extends", "finally", "function", "continue", "debugger", "instanceof", "arguments" => return true
+        _ => return false
+    }
+}
+
+func boBase54Name(idx: int) -> str {
+    firstAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$"
+    restAlpha = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$"
+    if idx < 54 { return firstAlpha.slice(idx, idx + 1) }
+    q = (idx - 54) / 64
+    r = (idx - 54) % 64
+    if q < 54 { return firstAlpha.slice(q, q + 1) + restAlpha.slice(r, r + 1) }
+    q2 = (q - 54) / 64
+    r2 = (q - 54) % 64
+    return firstAlpha.slice(q2 % 54, (q2 % 54) + 1) + restAlpha.slice(r2, r2 + 1) + restAlpha.slice(r, r + 1)
+}
+
+func bundleCollectUsedIdentsFast(code: str, excludeSet: Map<str, int>, used1: List<int>, used: Map<str, int>, maxLen: int) -> nil {
+    n = len(code)
+    i = 0
+    while i < n {
+        b = code.byteAt(i)
+        if b == 34 || b == 39 || b == 96 {
+            q = b; i += 1
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 { i += 2; continue }
+                if cb == q { i += 1; break }
+                i += 1
+            }
+            continue
+        }
+        if bundleIsIdentStart(b) {
+            st = i; i += 1
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            tlen = i - st
+            if tlen == 1 { if b < 128 { used1[b] = 1 } }
+            else if tlen <= maxLen {
+                tok = code.readN(st, i - st).toStr()
+                if !excludeSet.has(tok) { used[tok] = 1 }
+            }
+            continue
+        }
+        i += 1
+    }
+}
+
+func bundleCollectUsedIdents(code: str, excludeSet: Map<str, int>, used: Map<str, int>) -> nil {
+    u1 = List<int>()
+    for _ in range(128) { u1.push(0) }
+    bundleCollectUsedIdentsFast(code, excludeSet, u1, used, 3)
+    for b in range(128) {
+        if u1[b] == 1 {
+            s1 = StrBuf(); s1.appendByte(byte(b)); k = s1.str()
+            if !excludeSet.has(k) { used[k] = 1 }
+        }
+    }
+}
+
+func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>, firstByteHas: List<int>, minKeyLen: int, maxKeyLen: int) -> int {
+    n = len(code)
+    written = 0
+    i = 0
+    runStart = 0
+    prevNonWs = 0
+    while i < n {
+        b = code.byteAt(i)
+        if b == 34 || b == 39 || b == 96 {
+            q = b; i += 1
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 && i + 1 < n { i += 2; continue }
+                i += 1
+                if cb == q { break }
+            }
+            prevNonWs = q; continue
+        }
+        if bundleIsIdentStart(b) {
+            st = i; i += 1
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            tlen = i - st
+            if prevNonWs != 46 && b < 128 && firstByteHas[b] == 1 && tlen >= minKeyLen && tlen <= maxKeyLen {
+                canRename = true
+                if prevNonWs == 123 || prevNonWs == 44 {
+                    k = i
+                    while k < n && (code.byteAt(k) == 32 || code.byteAt(k) == 9) { k += 1 }
+                    if k < n && code.byteAt(k) == 58 { canRename = false }
+                }
+                if canRename {
+                    tok = code.readN(st, i - st).toStr()
+                    if renameMap.has(tok) {
+                        if st > runStart { sb.append(code.readN(runStart, st - runStart).toStr()); written += (st - runStart) }
+                        rn = renameMap[tok]; sb.append(rn); written += len(rn); runStart = i
+                    }
+                }
+            }
+            prevNonWs = 65; continue
+        }
+        if b != 32 && b != 9 && b != 10 && b != 13 { prevNonWs = b }
+        i += 1
+    }
+    if runStart == 0 { sb.append(code); return n }
+    if runStart < n { sb.append(code.readN(runStart, n - runStart).toStr()); written += (n - runStart) }
+    return written
+}
+
+func bundleMangleScopeHoistInto(sb: StrBuf, code: str, renameMap: Map<str, str>) -> int {
+    fb = List<int>()
+    for _ in range(128) { fb.push(1) }
+    return bundleMangleScopeHoistFast(sb, code, renameMap, fb, 2, 1000000)
+}
+
+func boMangleScopeHoist(code: str, renameMap: Map<str, str>) -> str {
+    sb = StrBuf()
+    _ = bundleMangleScopeHoistInto(sb, code, renameMap)
+    return sb.str()
+}
+
+func boTryFuncToArrow(line: str) -> str {
+    if !line.startsWith("function ") { return "" }
+    rest = line.slice(9, len(line))
+    lp = rest.indexOf("(")
+    if lp <= 0 { return "" }
+    fnName = rest.slice(0, lp)
+    rp = rest.indexOf(")")
+    if rp <= lp || rp + 1 >= len(rest) || rest.byteAt(rp + 1) != 123 { return "" }
+    params = rest.slice(lp + 1, rp)
+    if params.contains("{") || params.contains("[") || params.contains("=") || params.contains("...") { return "" }
+    body = rest.slice(rp + 1, len(rest))
+    if body.contains("this") || body.contains("arguments") || body.contains("super") || body.contains("yield") || body.contains("new.") { return "" }
+    if params != "" && !params.contains(",") { return fnName + "=" + params + "=>" + body }
+    return fnName + "=(" + params + ")=>" + body
+}
+
+class ModHoistMeta {
+    hoistOk: bool
+    hasEval: bool
+    fastFlag: int
+    emittedLine: int
+    hoistText: str
+
+    func init() {
+        this.hoistOk = true
+        this.hasEval = false
+        this.fastFlag = 0
+        this.emittedLine = 0
+        this.hoistText = ""
+    }
+}
+
+func bundleCheckTopDeclName(tln: str, seenNames: Map<str, int>, topNamesOut: List<str>) -> bool {
+    if tln.startsWith("export default ") { return false }
+    if tln.startsWith("import ") && tln.contains(" from ") {
+        fromIdx = tln.lastIndexOf(" from ")
+        lhs = tln.readN(7, fromIdx - 7).toStr().trim()
+        return lhs.startsWith("{") && !lhs.contains(" as ")
+    }
+    rest = tln
+    if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
+    nm = ""
+    if rest.startsWith("function ") {
+        afterFn = rest.readN(9, len(rest) - 9).toStr()
+        par = afterFn.indexOf("(")
+        if par <= 0 { return false }
+        nm = afterFn.readN(0, par).toStr().trim()
+    } else if rest.startsWith("async function ") {
+        afterFn = rest.readN(15, len(rest) - 15).toStr()
+        par = afterFn.indexOf("(")
+        if par <= 0 { return false }
+        nm = afterFn.readN(0, par).toStr().trim()
+    } else if rest.startsWith("class ") {
+        afterCls = rest.readN(6, len(rest) - 6).toStr()
+        sp = afterCls.indexOf(" ")
+        if sp > 0 { nm = afterCls.readN(0, sp).toStr() } else { nm = afterCls }
+    } else if rest.startsWith("const ") || rest.startsWith("let ") {
+        eq = rest.indexOf("=")
+        if eq <= 0 { return false }
+        declPart = rest.readN(0, eq).toStr().trim()
+        sp = declPart.indexOf(" ")
+        if sp <= 0 { return false }
+        nm = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
+        if nm.startsWith("{") || nm.startsWith("[") { return false }
+    } else {
+        return true
+    }
+    if nm == "" || seenNames.has(nm) { return false }
+    seenNames[nm] = 1
+    topNamesOut.push(nm)
+    return true
+}
+
+func bundleAnalyzeModForHoist(mj: str, seenNames: Map<str, int>, topNamesOut: List<str>, used1: List<int>, used2: Map<str, int>) -> ModHoistMeta {
+    meta = ModHoistMeta()
+    if mj.contains("eval(") || mj.contains("with(") || mj.contains("with (") { meta.hasEval = true }
+    needLex = mj.contains("`") || mj.contains("/*")
+    canJoin = !needLex && !mj.contains("//")
+    lines = mj.split("\n")
+    lexState = JsLexState()
+    braceDepth = 0
+    codeLineCount = 0
+    singleLineIdx = 0
+    singleLineText = ""
+    for li in range(len(lines)) {
+        ln = lines[li]
+        tln = ln.trim()
+        if needLex && lexState.isInsideMultiline() { jsUpdateLexState(ln, lexState); continue }
+        isImp = tln == "" || tln.startsWith("import \"") || tln.startsWith("import '") || (tln.startsWith("import ") && tln.contains(" from "))
+        if braceDepth == 0 && !bundleCheckTopDeclName(tln, seenNames, topNamesOut) {
+            meta.hoistOk = false; return meta
+        }
+        if !isImp {
+            codeLineCount += 1
+            if codeLineCount == 1 { singleLineIdx = li; singleLineText = tln }
+        }
+        if tln.contains("{") || tln.contains("}") {
+            inQ = 0
+            for ci in range(len(tln)) {
+                cb = tln.byteAt(ci)
+                if inQ != 0 {
+                    if cb == 92 { continue }
+                    if cb == inQ { inQ = 0 }
+                    continue
+                }
+                if cb == 34 || cb == 39 || cb == 96 { inQ = cb; continue }
+                if cb == 123 { braceDepth += 1 } else if cb == 125 && braceDepth > 0 { braceDepth -= 1 }
+            }
+        }
+        if needLex { jsUpdateLexState(ln, lexState) }
+    }
+    bundleCollectUsedIdentsFast(mj, Map<str, int>(), used1, used2, 2)
+    if canJoin && codeLineCount == 1 {
+        outLn = singleLineText
+        if outLn.startsWith("export ") { outLn = outLn.readN(7, len(outLn) - 7).toStr() }
+        if outLn.contains(" = ") || outLn.contains(", ") || outLn.contains(") {") || outLn.contains("; ") {
+            outLn = bundleMinifyJsLine(outLn)
+        }
+        if outLn != "" {
+            arrowForm = boTryFuncToArrow(outLn)
+            if arrowForm != "" { meta.fastFlag = 2; meta.hoistText = arrowForm; meta.emittedLine = singleLineIdx }
+            else { meta.fastFlag = 1; meta.hoistText = outLn; meta.emittedLine = singleLineIdx }
+        }
+    }
+    return meta
+}
+
+func bundleCheckScopeHoistCollectLines(modJsList: List<str>, topNames: List<str>, modLinesOut: List<List<str>>) -> bool {
+    seenNames = Map<str, int>()
+    u1 = List<int>()
+    for _ in range(128) { u1.push(0) }
+    u2 = Map<str, int>()
+    for mi in range(len(modJsList)) {
+        mj = modJsList[mi]
+        modLinesOut.push(mj.split("\n"))
+        meta = bundleAnalyzeModForHoist(mj, seenNames, topNames, u1, u2)
+        if !meta.hoistOk { return false }
+    }
+    return true
+}
+
+func bundleCheckScopeHoistCollect(modJsList: List<str>, topNames: List<str>) -> bool {
+    tmpLines = List<List<str>>()
+    return bundleCheckScopeHoistCollectLines(modJsList, topNames, tmpLines)
+}
+
+func bundleCheckScopeHoist(modJsList: List<str>) -> bool {
+    tmp = List<str>()
+    return bundleCheckScopeHoistCollect(modJsList, tmp)
+}

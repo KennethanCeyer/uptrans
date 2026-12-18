@@ -457,6 +457,167 @@ class NpmGraph {
         this.cssFiles.push(cssPath)
     }
 
+    func walkUpSource(id: int, filePath: str, src: str, deps: Map<str, int>) -> bool {
+        this.modIsEsm[id] = 1
+        p = UsParser("", filePath)
+        if jsxIsJsxFile(filePath) { p = jsxParse(src, filePath) }
+        else { p = UsParser(src, filePath); p.parseProgram() }
+        if len(p.errs) > 0 {
+            this.errMsg = filePath + ": " + p.errs[0]
+            for di in range(len(p.diags)) { this.diags.push(p.diags[di]) }
+            return false
+        }
+        if this.strictTypes {
+            for ii in range(len(p.imports)) {
+                imp = p.nodes[p.imports[ii]]
+                if imp.kind == UsNode.UsImportDecl { interopLoadTypes(this.reg, filePath, imp.s1, this.projectRoot) }
+            }
+            td = usCheckProgram(p, this.reg)
+            if len(td) > 0 {
+                this.diags = td
+                this.errMsg = filePath + ": " + td[0].code + ": " + td[0].msg
+                return false
+            }
+        }
+        em = usEmitJs(p, src, filePath, assetBaseName(filePath))
+        this.modJs[id] = em.js
+        this.modSegs[id] = em.smSegs
+        if em.usedJsx {
+            jrPath = npmResolveSpec(filePath, "react/jsx-runtime", this.nmDirs)
+            if jrPath != "" {
+                jrId = this.walk(jrPath)
+                if this.errMsg != "" { return false }
+                deps["react/jsx-runtime"] = jrId
+            } else {
+                this.warnings.push(npmFormatMissingSpecError(filePath, "react/jsx-runtime", this.nmDirs, this.projectRoot))
+            }
+        }
+        for ii in range(len(p.imports)) {
+            imp = p.nodes[p.imports[ii]]
+            if imp.kind == NodeKind.ImportDecl {
+                spec = imp.s1
+                if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
+                rp = npmResolveSpec(filePath, spec, this.nmDirs)
+                if rp != "" {
+                    did = this.walk(rp)
+                    if this.errMsg != "" { return false }
+                    slashed = spec.replace(".", "/")
+                    deps[spec] = did; deps["./" + slashed] = did; deps["./" + slashed + ".js"] = did
+                } else {
+                    this.warnings.push(npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot))
+                }
+                continue
+            }
+            if imp.kind != UsNode.UsImportDecl || imp.i1 == 1 { continue }
+            spec = imp.s1
+            if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
+            if spec.endsWith(".css") {
+                cp = npmResolveSpec(filePath, spec, this.nmDirs)
+                if cp != "" { this.addCss(cp) }
+                else { this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot); return false }
+                continue
+            }
+            rp = npmResolveSpec(filePath, spec, this.nmDirs)
+            if rp != "" {
+                did = this.walk(rp)
+                if this.errMsg != "" { return false }
+                deps[spec] = did; deps[interopStripJsExt(spec)] = did
+                if filePath.endsWith(".up") && !spec.startsWith(".") && !spec.startsWith("/") && !spec.startsWith("@") {
+                    slashed = spec.replace(".", "/")
+                    deps["./" + slashed] = did; deps["./" + slashed + ".js"] = did
+                }
+            } else if spec.startsWith("./") || spec.startsWith("../") {
+                this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot)
+                return false
+            } else {
+                this.warnings.push(npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot))
+            }
+        }
+        return this.walkUpExportsAndDynamic(filePath, p, deps)
+    }
+
+    func walkUpExportsAndDynamic(filePath: str, p: UsParser, deps: Map<str, int>) -> bool {
+        for ei in range(len(p.exports)) {
+            ex = p.nodes[p.exports[ei]]
+            if ex.kind == UsNode.ExportDecl && ex.s2 != "" {
+                spec = ex.s2
+                rp = npmResolveSpec(filePath, spec, this.nmDirs)
+                if rp != "" {
+                    did = this.walk(rp)
+                    if this.errMsg != "" { return false }
+                    deps[spec] = did; deps[interopStripJsExt(spec)] = did
+                } else if spec.startsWith("./") || spec.startsWith("../") {
+                    this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot)
+                    return false
+                }
+            }
+        }
+        for ni in range(len(p.nodes)) {
+            nd = p.nodes[ni]
+            if nd.kind == UsNode.DynamicImport && nd.a >= 0 {
+                an = p.nodes[nd.a]
+                if an.kind == NodeKind.StrLit {
+                    spec = an.s1
+                    rp = npmResolveSpec(filePath, spec, this.nmDirs)
+                    if rp != "" {
+                        did = this.walk(rp)
+                        if this.errMsg != "" { return false }
+                        deps[spec] = did; deps[interopStripJsExt(spec)] = did
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    func walkJsModule(id: int, filePath: str, src: str, deps: Map<str, int>) -> bool {
+        if filePath.endsWith(".json") {
+            this.modIsEsm[id] = 0
+            this.modJs[id] = "module.exports = " + src + ";"
+            return true
+        }
+        isJsEsm = filePath.endsWith(".mjs")
+        jsLines = src.split("\n")
+        if !isJsEsm {
+            for jli in range(len(jsLines)) {
+                jtl = jsLines[jli].trim()
+                if jtl.startsWith("export ") || jtl.startsWith("import ") { isJsEsm = true; break }
+            }
+        }
+        if isJsEsm {
+            this.modIsEsm[id] = 1
+            this.modJs[id] = src
+            for jli in range(len(jsLines)) {
+                jtl = jsLines[jli].trim()
+                if (jtl.startsWith("import ") && jtl.contains(" from ")) || jtl.startsWith("import \"") || jtl.startsWith("import '") || (jtl.startsWith("export ") && jtl.contains(" from ")) {
+                    rs = npmExtractSpecFromLine(jtl)
+                    if rs != "" {
+                        rp = npmResolveSpec(filePath, rs, this.nmDirs)
+                        if rp != "" {
+                            did = this.walk(rp)
+                            if this.errMsg != "" { return false }
+                            deps[rs] = did; deps[interopStripJsExt(rs)] = did
+                        }
+                    }
+                }
+            }
+            return true
+        }
+        this.modIsEsm[id] = 0
+        this.modJs[id] = src
+        reqs = npmScanCjsRequires(src)
+        for ri in range(len(reqs)) {
+            rs = reqs[ri]
+            rp = npmResolveSpec(filePath, rs, this.nmDirs)
+            if rp != "" {
+                did = this.walk(rp)
+                if this.errMsg != "" { return false }
+                deps[rs] = did
+            }
+        }
+        return true
+    }
+
     func walk(filePath: str) -> int {
         if this.visiting.has(filePath) && this.visiting[filePath] == 1 {
             this.recordCycle(filePath)
@@ -482,231 +643,13 @@ class NpmGraph {
         this.modOrigSrc[id] = src
         isUpSrc = filePath.endsWith(".up") || filePath.endsWith(".upx") || filePath.endsWith(".us") || filePath.endsWith(".usx") || filePath.endsWith(".ts") || filePath.endsWith(".tsx")
         deps = Map<str, int>()
-
-        if isUpSrc {
-            this.modIsEsm[id] = 1
-            p = UsParser("", filePath)
-            if jsxIsJsxFile(filePath) { p = jsxParse(src, filePath) }
-            else { p = UsParser(src, filePath); p.parseProgram() }
-            if len(p.errs) > 0 {
-                this.errMsg = filePath + ": " + p.errs[0]
-                for di in range(len(p.diags)) { this.diags.push(p.diags[di]) }
-                this.visiting[filePath] = 0
-                this.stack.pop()
-                return -1
-            }
-            if this.strictTypes {
-                for ii in range(len(p.imports)) {
-                    imp = p.nodes[p.imports[ii]]
-                    if imp.kind == UsNode.UsImportDecl {
-                        interopLoadTypes(this.reg, filePath, imp.s1, this.projectRoot)
-                    }
-                }
-                td = usCheckProgram(p, this.reg)
-                if len(td) > 0 {
-                    this.diags = td
-                    this.errMsg = filePath + ": " + td[0].code + ": " + td[0].msg
-                    this.visiting[filePath] = 0
-                    this.stack.pop()
-                    return -1
-                }
-            }
-            em = usEmitJs(p, src, filePath, assetBaseName(filePath))
-            this.modJs[id] = em.js
-            this.modSegs[id] = em.smSegs
-            # Ensure react/jsx-runtime is linked if JSX was emitted
-            if em.usedJsx {
-                jrPath = npmResolveSpec(filePath, "react/jsx-runtime", this.nmDirs)
-                if jrPath != "" {
-                    jrId = this.walk(jrPath)
-                    if this.errMsg != "" {
-                        this.visiting[filePath] = 0
-                        this.stack.pop()
-                        return -1
-                    }
-                    deps["react/jsx-runtime"] = jrId
-                } else {
-                    this.warnings.push(npmFormatMissingSpecError(filePath, "react/jsx-runtime", this.nmDirs, this.projectRoot))
-                }
-            }
-            # Walk static imports (including bare `.up` module imports)
-            for ii in range(len(p.imports)) {
-                imp = p.nodes[p.imports[ii]]
-                if imp.kind == NodeKind.ImportDecl {
-                    spec = imp.s1
-                    if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
-                    rp = npmResolveSpec(filePath, spec, this.nmDirs)
-                    if rp != "" {
-                        did = this.walk(rp)
-                        if this.errMsg != "" {
-                            this.visiting[filePath] = 0
-                            this.stack.pop()
-                            return -1
-                        }
-                        slashed = spec.replace(".", "/")
-                        deps[spec] = did
-                        deps["./" + slashed] = did
-                        deps["./" + slashed + ".js"] = did
-                    } else {
-                        this.warnings.push(npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot))
-                    }
-                    continue
-                }
-                if imp.kind != UsNode.UsImportDecl || imp.i1 == 1 { continue }
-                spec = imp.s1
-                if filePath.endsWith(".up") && webIsUpStdMod(spec) { continue }
-                if spec.endsWith(".css") {
-                    cp = npmResolveSpec(filePath, spec, this.nmDirs)
-                    if cp != "" {
-                        this.addCss(cp)
-                    } else {
-                        this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot)
-                        this.visiting[filePath] = 0
-                        this.stack.pop()
-                        return -1
-                    }
-                    continue
-                }
-                rp = npmResolveSpec(filePath, spec, this.nmDirs)
-                if rp != "" {
-                    did = this.walk(rp)
-                    if this.errMsg != "" {
-                        this.visiting[filePath] = 0
-                        this.stack.pop()
-                        return -1
-                    }
-                    deps[spec] = did
-                    deps[interopStripJsExt(spec)] = did
-                    if filePath.endsWith(".up") && !spec.startsWith(".") && !spec.startsWith("/") && !spec.startsWith("@") {
-                        slashed = spec.replace(".", "/")
-                        deps["./" + slashed] = did
-                        deps["./" + slashed + ".js"] = did
-                    }
-                } else if spec.startsWith("./") || spec.startsWith("../") {
-                    this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot)
-                    this.visiting[filePath] = 0
-                    this.stack.pop()
-                    return -1
-                } else {
-                    this.warnings.push(npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot))
-                }
-            }
-            # Walk static re-exports (`export { a } from './b'` and `export * from './b'`)
-            for ei in range(len(p.exports)) {
-                ex = p.nodes[p.exports[ei]]
-                if ex.kind == UsNode.ExportDecl && ex.s2 != "" {
-                    spec = ex.s2
-                    rp = npmResolveSpec(filePath, spec, this.nmDirs)
-                    if rp != "" {
-                        did = this.walk(rp)
-                        if this.errMsg != "" {
-                            this.visiting[filePath] = 0
-                            this.stack.pop()
-                            return -1
-                        }
-                        deps[spec] = did
-                        deps[interopStripJsExt(spec)] = did
-                    } else if spec.startsWith("./") || spec.startsWith("../") {
-                        this.errMsg = npmFormatMissingSpecError(filePath, spec, this.nmDirs, this.projectRoot)
-                        this.visiting[filePath] = 0
-                        this.stack.pop()
-                        return -1
-                    }
-                }
-            }
-            # Walk dynamic `import('./...')`
-            for ni in range(len(p.nodes)) {
-                nd = p.nodes[ni]
-                if nd.kind == UsNode.DynamicImport && nd.a >= 0 {
-                    an = p.nodes[nd.a]
-                    if an.kind == NodeKind.StrLit {
-                        spec = an.s1
-                        rp = npmResolveSpec(filePath, spec, this.nmDirs)
-                        if rp != "" {
-                            did = this.walk(rp)
-                            if this.errMsg != "" {
-                                this.visiting[filePath] = 0
-                                this.stack.pop()
-                                return -1
-                            }
-                            deps[spec] = did
-                            deps[interopStripJsExt(spec)] = did
-                        }
-                    }
-                }
-            }
-            this.modDeps[id] = deps
-            this.visiting[filePath] = 0
-            this.stack.pop()
-            return id
-        }
-
-        # Standard JS/CJS/ESM/JSON module from node_modules or local `.js`
-        if filePath.endsWith(".json") {
-            this.modIsEsm[id] = 0
-            this.modJs[id] = "module.exports = " + src + ";"
-            this.modDeps[id] = deps
-            this.visiting[filePath] = 0
-            this.stack.pop()
-            return id
-        }
-        isJsEsm = filePath.endsWith(".mjs")
-        jsLines = src.split("\n")
-        if !isJsEsm {
-            for jli in range(len(jsLines)) {
-                jtl = jsLines[jli].trim()
-                if jtl.startsWith("export ") || jtl.startsWith("import ") {
-                    isJsEsm = true
-                    break
-                }
-            }
-        }
-        if isJsEsm {
-            this.modIsEsm[id] = 1
-            this.modJs[id] = src
-            for jli in range(len(jsLines)) {
-                jtl = jsLines[jli].trim()
-                if (jtl.startsWith("import ") && jtl.contains(" from ")) || jtl.startsWith("import \"") || jtl.startsWith("import '") || (jtl.startsWith("export ") && jtl.contains(" from ")) {
-                    rs = npmExtractSpecFromLine(jtl)
-                    if rs != "" {
-                        rp = npmResolveSpec(filePath, rs, this.nmDirs)
-                        if rp != "" {
-                            did = this.walk(rp)
-                            if this.errMsg != "" {
-                                this.visiting[filePath] = 0
-                                this.stack.pop()
-                                return -1
-                            }
-                            deps[rs] = did
-                            deps[interopStripJsExt(rs)] = did
-                        }
-                    }
-                }
-            }
-            this.modDeps[id] = deps
-            this.visiting[filePath] = 0
-            this.stack.pop()
-            return id
-        }
-        this.modIsEsm[id] = 0
-        this.modJs[id] = src
-        reqs = npmScanCjsRequires(src)
-        for ri in range(len(reqs)) {
-            rs = reqs[ri]
-            rp = npmResolveSpec(filePath, rs, this.nmDirs)
-            if rp != "" {
-                did = this.walk(rp)
-                if this.errMsg != "" {
-                    this.visiting[filePath] = 0
-                    this.stack.pop()
-                    return -1
-                }
-                deps[rs] = did
-            }
-        }
-        this.modDeps[id] = deps
+        ok = true
+        if isUpSrc { ok = this.walkUpSource(id, filePath, src, deps) }
+        else { ok = this.walkJsModule(id, filePath, src, deps) }
         this.visiting[filePath] = 0
         this.stack.pop()
+        if !ok { return -1 }
+        this.modDeps[id] = deps
         return id
     }
 }
@@ -780,21 +723,180 @@ func npmIsLocalEntryScriptTag(openTag: str) -> bool {
     return true
 }
 
+func npmEmitEsmImportLine(tln: str, dm: Map<str, int>, sb: StrBuf, impCounter: int) -> int {
+    rawSpec = npmExtractSpecFromLine(tln)
+    did = npmLookupDepId(dm, rawSpec)
+    if did < 0 { return impCounter }
+    fromIdx = tln.lastIndexOf(" from ")
+    lhs = tln.readN(7, fromIdx - 7).toStr().trim()
+    if lhs.startsWith("{") {
+        sb.append("  const " + lhs.replace(" as ", ": ") + " = __upxReq(" + str(did) + ");\n")
+    } else if lhs.startsWith("* as ") {
+        sb.append("  const " + lhs.readN(5, len(lhs) - 5).toStr().trim() + " = __upxReq(" + str(did) + ");\n")
+    } else if lhs.contains(", {") {
+        cIdx = lhs.indexOf(", {")
+        defNm = lhs.readN(0, cIdx).toStr().trim()
+        namedPart = lhs.readN(cIdx + 2, len(lhs) - cIdx - 2).toStr().trim().replace(" as ", ": ")
+        mv = "__m" + str(impCounter)
+        sb.append("  const " + mv + " = __upxReq(" + str(did) + "); const " + defNm + " = __upxDef(" + mv + "); const " + namedPart + " = " + mv + ";\n")
+        return impCounter + 1
+    } else if lhs.contains(", * as ") {
+        cIdx = lhs.indexOf(", * as ")
+        defNm = lhs.readN(0, cIdx).toStr().trim()
+        nsNm = lhs.readN(cIdx + 7, len(lhs) - cIdx - 7).toStr().trim()
+        mv = "__m" + str(impCounter)
+        sb.append("  const " + mv + " = __upxReq(" + str(did) + "); const " + defNm + " = __upxDef(" + mv + "); const " + nsNm + " = " + mv + ";\n")
+        return impCounter + 1
+    } else {
+        sb.append("  const " + lhs + " = __upxDef(__upxReq(" + str(did) + "));\n")
+    }
+    return impCounter
+}
+
+func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: SourceMapBuilder, genLineIn: int) -> int {
+    genLine = genLineIn
+    mp = g.modPaths[mid]
+    relSrc = smNormalizeSourcePath(mp, projectRoot, "../../")
+    srcIdx = sm.addSource(relSrc, g.modOrigSrc[mid])
+    maxSrcLine = smCountLines(g.modOrigSrc[mid]) - 1
+    modSegs = g.modSegs[mid]
+    segCur = SmLineCursor()
+    sb.append("Object.defineProperty(exports, '__esModule', { value: true });\n")
+    genLine += 1
+    dm = g.modDeps[mid]
+    rewritten = npmRewriteDynamicImports(g.modJs[mid], dm)
+    lines = rewritten.split("\n")
+    modExports = List<str>()
+    impCounter = 0
+    lexState = JsLexState()
+    for li in range(len(lines)) {
+        ln = lines[li]
+        tln = ln.trim()
+        if lexState.isInsideMultiline() {
+            smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
+            sb.append(ln + "\n"); genLine += 1; jsUpdateLexState(ln, lexState); continue
+        }
+        if tln.startsWith("import \"") || tln.startsWith("import '") { continue }
+        if tln.startsWith("import ") && tln.contains(" from ") {
+            if npmLookupDepId(dm, npmExtractSpecFromLine(tln)) >= 0 {
+                impCounter = npmEmitEsmImportLine(tln, dm, sb, impCounter)
+                genLine += 1
+            }
+            continue
+        }
+        if tln.startsWith("export * from ") {
+            did = npmLookupDepId(dm, npmExtractSpecFromLine(tln))
+            if did >= 0 { sb.append("  Object.assign(exports, __upxReq(" + str(did) + "));\n"); genLine += 1 }
+            continue
+        }
+        if tln.startsWith("export {") && tln.contains(" from ") {
+            did = npmLookupDepId(dm, npmExtractSpecFromLine(tln))
+            if did >= 0 {
+                cb = tln.indexOf("}")
+                inner = tln.readN(8, cb - 8).toStr().trim()
+                mv = "__re" + str(impCounter); impCounter += 1
+                sb.append("  const " + mv + " = __upxReq(" + str(did) + ");\n"); genLine += 1
+                parts = inner.split(",")
+                for pi in range(len(parts)) {
+                    pt = parts[pi].trim()
+                    if pt == "" { continue }
+                    asIdx = pt.indexOf(" as ")
+                    if asIdx > 0 { sb.append("  exports." + pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim() + " = " + mv + "." + pt.readN(0, asIdx).toStr().trim() + ";\n") }
+                    else { sb.append("  exports." + pt + " = " + mv + "." + pt + ";\n") }
+                    genLine += 1
+                }
+            }
+            continue
+        }
+        if tln.startsWith("export {") {
+            cb = tln.indexOf("}")
+            if cb > 8 {
+                parts = tln.readN(8, cb - 8).toStr().trim().split(",")
+                for pi in range(len(parts)) {
+                    pt = parts[pi].trim()
+                    if pt == "" { continue }
+                    asIdx = pt.indexOf(" as ")
+                    if asIdx > 0 { modExports.push(pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim() + ":" + pt.readN(0, asIdx).toStr().trim()) }
+                    else { modExports.push(pt) }
+                }
+            }
+            continue
+        }
+        if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") {
+            rest = tln.readN(7, len(tln) - 7).toStr()
+            nm = ""
+            if rest.startsWith("function ") { af = rest.readN(9, len(rest) - 9).toStr(); nm = af.readN(0, af.indexOf("(")).toStr().trim() }
+            else if rest.startsWith("async function ") { af = rest.readN(15, len(rest) - 15).toStr(); nm = af.readN(0, af.indexOf("(")).toStr().trim() }
+            else if rest.startsWith("class ") { ac = rest.readN(6, len(rest) - 6).toStr(); sp = ac.indexOf(" "); if sp > 0 { nm = ac.readN(0, sp).toStr() } else { nm = ac } }
+            else { eq = rest.indexOf("="); dp = rest.readN(0, eq).toStr().trim(); sp = dp.indexOf(" "); nm = dp.readN(sp + 1, len(dp) - sp - 1).toStr().trim() }
+            smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
+            sb.append(rest + "\n"); genLine += 1; modExports.push(nm); jsUpdateLexState(rest, lexState); continue
+        }
+        if tln.startsWith("export default ") {
+            rest = tln.readN(15, len(tln) - 15).toStr()
+            smEmitLineMappings(sm, modSegs, segCur, li, genLine, 3, srcIdx, li, maxSrcLine)
+            sb.append("exports.default = " + rest + "\n"); genLine += 1; jsUpdateLexState(rest, lexState); continue
+        }
+        if tln != "" { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine) }
+        sb.append(ln + "\n"); genLine += 1; jsUpdateLexState(ln, lexState)
+    }
+    for ei in range(len(modExports)) {
+        me = modExports[ei]
+        col = me.indexOf(":")
+        if col > 0 { sb.append("  exports." + me.readN(0, col).toStr() + " = " + me.readN(col + 1, len(me) - col - 1).toStr() + ";\n") }
+        else { sb.append("  exports." + me + " = " + me + ";\n") }
+        genLine += 1
+    }
+    return genLine
+}
+
+func npmWriteHtmlFromTemplate(htmlTemplate: str, outDir: str, jsBase: str, cssBase: str) -> nil {
+    if htmlTemplate == "" || !file.exists(htmlTemplate) { return }
+    html = file.readAll(htmlTemplate)
+    cssTag = ""
+    if cssBase != "" { cssTag = "\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/" + cssBase + "\" />" }
+    bundleTags = "<script type=\"module\" crossorigin src=\"/assets/" + jsBase + "\"></script>" + cssTag
+    replaced = false
+    scanPos = 0
+    while scanPos < len(html) {
+        tail = html.readN(scanPos, len(html) - scanPos).toStr()
+        relStart = tail.indexOf("<script")
+        if relStart < 0 { break }
+        scriptStart = scanPos + relStart
+        afterOpen = html.readN(scriptStart, len(html) - scriptStart).toStr()
+        relClose = afterOpen.indexOf(">")
+        relEnd = afterOpen.indexOf("</script>")
+        if relClose < 0 || relEnd < 0 { break }
+        openTag = afterOpen.readN(0, relClose + 1).toStr()
+        scriptEnd = scriptStart + relEnd
+        if npmIsLocalEntryScriptTag(openTag) {
+            html = html.readN(0, scriptStart).toStr() + bundleTags + html.readN(scriptEnd + 9, len(html) - scriptEnd - 9).toStr()
+            replaced = true; break
+        }
+        scanPos = scriptEnd + 9
+    }
+    if !replaced {
+        headClose = html.indexOf("</head>")
+        if headClose >= 0 {
+            html = html.readN(0, headClose).toStr() + "  " + bundleTags + "\n" + html.readN(headClose, len(html) - headClose).toStr()
+        } else {
+            html = html + "\n" + bundleTags + "\n"
+        }
+    }
+    file.writeAll(outDir + "/index.html", html)
+}
+
 func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, compress: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
     res = NpmLinkResult()
     g = NpmGraph(projectRoot, strictTypes, reg)
     entryId = g.walk(entry)
     if g.errMsg != "" || entryId < 0 {
-        res.errMsg = g.errMsg
-        res.diags = g.diags
-        return res
+        res.errMsg = g.errMsg; res.diags = g.diags; return res
     }
 
     file.mkdirAll(outDir + "/assets")
     sb = StrBuf()
     sm = SourceMapBuilder("index.js")
-    genLine = 0
-
     sb.append("""// Bundled natively by upx web bundle (zero esbuild)
 var process = typeof process !== 'undefined' ? process : { env: { NODE_ENV: 'production' } };
 var global = typeof globalThis !== 'undefined' ? globalThis : window;
@@ -809,238 +911,29 @@ function __upxReq(id) {
   return mod.exports;
 }
 """)
-    genLine += 13
-
-    # Emit compact dependency lookup table `__upxDeps`
-    sb.append("var __upxDeps = {\n")
-    genLine += 1
+    genLine = 13
+    sb.append("var __upxDeps = {\n"); genLine += 1
     for mid in range(len(g.modPaths)) {
         sb.append("  " + str(mid) + ": {")
-        dm = g.modDeps[mid]
-        dks = dm.keys()
+        dm = g.modDeps[mid]; dks = dm.keys()
         for di in range(len(dks)) {
             if di > 0 { sb.append(", ") }
             sb.append(jsxEscapeStr(dks[di]) + ": " + str(dm[dks[di]]))
         }
-        sb.append("},\n")
-        genLine += 1
+        sb.append("},\n"); genLine += 1
     }
-    sb.append("};\n")
-    genLine += 1
+    sb.append("};\n"); genLine += 1
 
-    # Emit every module (`.up`/`.upx` with Source Map v3 + CJS npm packages verbatim!)
     for mid in range(len(g.modPaths)) {
-        mp = g.modPaths[mid]
-        isEsm = g.modIsEsm[mid] == 1
-        sb.append("__upxMods[" + str(mid) + "] = function(module, exports, require) {\n")
-        genLine += 1
-
-        if !isEsm {
-            # CJS module from node_modules
+        sb.append("__upxMods[" + str(mid) + "] = function(module, exports, require) {\n"); genLine += 1
+        if g.modIsEsm[mid] != 1 {
             cjs = g.modJs[mid]
-            sb.append(cjs)
-            sb.append("\n};\n")
-            for ci in range(len(cjs)) {
-                if cjs.byteAt(ci) == 10 { genLine += 1 }
-            }
-            genLine += 2
-            continue
+            sb.append(cjs); sb.append("\n};\n")
+            for ci in range(len(cjs)) { if cjs.byteAt(ci) == 10 { genLine += 1 } }
+            genLine += 2; continue
         }
-
-        # `.up`/`.upx` ESM module with AST Source Map v3 line/column chaining + CJS interop!
-        relSrc = smNormalizeSourcePath(mp, projectRoot, "../../")
-        srcIdx = sm.addSource(relSrc, g.modOrigSrc[mid])
-        maxSrcLine = smCountLines(g.modOrigSrc[mid]) - 1
-        modSegs = g.modSegs[mid]
-        segCur = SmLineCursor()
-        sb.append("Object.defineProperty(exports, '__esModule', { value: true });\n")
-        genLine += 1
-        dm = g.modDeps[mid]
-        rewritten = npmRewriteDynamicImports(g.modJs[mid], dm)
-        lines = rewritten.split("\n")
-        modExports = List<str>()
-        impCounter = 0
-        lexState = JsLexState()
-        for li in range(len(lines)) {
-            ln = lines[li]
-            tln = ln.trim()
-            if lexState.isInsideMultiline() {
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
-                sb.append(ln + "\n")
-                genLine += 1
-                jsUpdateLexState(ln, lexState)
-                continue
-            }
-            if tln.startsWith("import \"") || tln.startsWith("import '") {
-                continue
-            }
-            if tln.startsWith("import ") && tln.contains(" from ") {
-                rawSpec = npmExtractSpecFromLine(tln)
-                did = npmLookupDepId(dm, rawSpec)
-                if did < 0 { continue }
-                fromIdx = tln.lastIndexOf(" from ")
-                lhs = tln.readN(7, fromIdx - 7).toStr().trim()
-                if lhs.startsWith("{") {
-                    binding = lhs.replace(" as ", ": ")
-                    sb.append("  const " + binding + " = __upxReq(" + str(did) + ");\n")
-                } else if lhs.startsWith("* as ") {
-                    ns = lhs.readN(5, len(lhs) - 5).toStr().trim()
-                    sb.append("  const " + ns + " = __upxReq(" + str(did) + ");\n")
-                } else if lhs.contains(", {") {
-                    cIdx = lhs.indexOf(", {")
-                    defNm = lhs.readN(0, cIdx).toStr().trim()
-                    namedPart = lhs.readN(cIdx + 2, len(lhs) - cIdx - 2).toStr().trim().replace(" as ", ": ")
-                    mv = "__m" + str(impCounter)
-                    impCounter += 1
-                    sb.append("  const " + mv + " = __upxReq(" + str(did) + "); const " + defNm + " = __upxDef(" + mv + "); const " + namedPart + " = " + mv + ";\n")
-                } else if lhs.contains(", * as ") {
-                    cIdx = lhs.indexOf(", * as ")
-                    defNm = lhs.readN(0, cIdx).toStr().trim()
-                    nsNm = lhs.readN(cIdx + 7, len(lhs) - cIdx - 7).toStr().trim()
-                    mv = "__m" + str(impCounter)
-                    impCounter += 1
-                    sb.append("  const " + mv + " = __upxReq(" + str(did) + "); const " + defNm + " = __upxDef(" + mv + "); const " + nsNm + " = " + mv + ";\n")
-                } else {
-                    sb.append("  const " + lhs + " = __upxDef(__upxReq(" + str(did) + "));\n")
-                }
-                genLine += 1
-                continue
-            }
-            if tln.startsWith("export * from ") {
-                rawSpec = npmExtractSpecFromLine(tln)
-                did = npmLookupDepId(dm, rawSpec)
-                if did >= 0 {
-                    sb.append("  Object.assign(exports, __upxReq(" + str(did) + "));\n")
-                    genLine += 1
-                }
-                continue
-            }
-            if tln.startsWith("export {") && tln.contains(" from ") {
-                rawSpec = npmExtractSpecFromLine(tln)
-                did = npmLookupDepId(dm, rawSpec)
-                if did >= 0 {
-                    cb = tln.indexOf("}")
-                    inner = tln.readN(8, cb - 8).toStr().trim()
-                    mv = "__re" + str(impCounter)
-                    impCounter += 1
-                    sb.append("  const " + mv + " = __upxReq(" + str(did) + ");\n")
-                    genLine += 1
-                    parts = inner.split(",")
-                    for pi in range(len(parts)) {
-                        pt = parts[pi].trim()
-                        if pt == "" { continue }
-                        asIdx = pt.indexOf(" as ")
-                        if asIdx > 0 {
-                            orig = pt.readN(0, asIdx).toStr().trim()
-                            al = pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim()
-                            sb.append("  exports." + al + " = " + mv + "." + orig + ";\n")
-                        } else {
-                            sb.append("  exports." + pt + " = " + mv + "." + pt + ";\n")
-                        }
-                        genLine += 1
-                    }
-                }
-                continue
-            }
-            if tln.startsWith("export {") {
-                cb = tln.indexOf("}")
-                if cb > 8 {
-                    inner = tln.readN(8, cb - 8).toStr().trim()
-                    parts = inner.split(",")
-                    for pi in range(len(parts)) {
-                        pt = parts[pi].trim()
-                        if pt == "" { continue }
-                        asIdx = pt.indexOf(" as ")
-                        if asIdx > 0 {
-                            orig = pt.readN(0, asIdx).toStr().trim()
-                            al = pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim()
-                            modExports.push(al + ":" + orig)
-                        } else {
-                            modExports.push(pt)
-                        }
-                    }
-                }
-                continue
-            }
-            if tln.startsWith("export function ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterFn = rest.readN(9, len(rest) - 9).toStr()
-                par = afterFn.indexOf("(")
-                fnName = afterFn.readN(0, par).toStr().trim()
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(fnName)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export async function ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterFn = rest.readN(15, len(rest) - 15).toStr()
-                par = afterFn.indexOf("(")
-                fnName = afterFn.readN(0, par).toStr().trim()
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(fnName)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export class ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                afterCls = rest.readN(6, len(rest) - 6).toStr()
-                sp = afterCls.indexOf(" ")
-                cn = afterCls
-                if sp > 0 { cn = afterCls.readN(0, sp).toStr() }
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(cn)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export const ") || tln.startsWith("export let ") {
-                rest = tln.readN(7, len(tln) - 7).toStr()
-                eq = rest.indexOf("=")
-                declPart = rest.readN(0, eq).toStr().trim()
-                sp = declPart.indexOf(" ")
-                vn = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-                sb.append(rest + "\n")
-                genLine += 1
-                modExports.push(vn)
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln.startsWith("export default ") {
-                rest = tln.readN(15, len(tln) - 15).toStr()
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 3, srcIdx, li, maxSrcLine)
-                sb.append("exports.default = " + rest + "\n")
-                genLine += 1
-                jsUpdateLexState(rest, lexState)
-                continue
-            }
-            if tln != "" {
-                smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
-            }
-            sb.append(ln + "\n")
-            genLine += 1
-            jsUpdateLexState(ln, lexState)
-        }
-        for ei in range(len(modExports)) {
-            me = modExports[ei]
-            col = me.indexOf(":")
-            if col > 0 {
-                exNm = me.readN(0, col).toStr()
-                locNm = me.readN(col + 1, len(me) - col - 1).toStr()
-                sb.append("  exports." + exNm + " = " + locNm + ";\n")
-            } else {
-                sb.append("  exports." + me + " = " + me + ";\n")
-            }
-            genLine += 1
-        }
-        sb.append("};\n")
-        genLine += 1
+        genLine = npmEmitEsmModule(g, mid, projectRoot, sb, sm, genLine)
+        sb.append("};\n"); genLine += 1
     }
 
     sb.append("__upxReq(" + str(entryId) + ");\n")
@@ -1057,9 +950,7 @@ function __upxReq(id) {
     }
     file.writeAll(outJsPath, rawJs)
 
-    # Native CSS + font/SVG asset pipeline!
-    outCssPath = ""
-    cssBase = ""
+    outCssPath = ""; cssBase = ""
     if len(g.cssFiles) > 0 {
         cssSb = StrBuf()
         for ci in range(len(g.cssFiles)) {
@@ -1074,65 +965,14 @@ function __upxReq(id) {
         res.outCssPath = outCssPath
         res.assetCount = len(g.cssFiles)
     }
-
-    # Copy public directory assets if provided
     if publicDir != "" && file.exists(publicDir) {
         npmCopyDir(publicDir.replace("\\", "/"), outDir.replace("\\", "/"))
     }
-
-    # Rewrite HTML template to reference content-hashed JS & CSS assets!
-    # Preserve inline <script> blocks (e.g. anti-FOUC theme scripts) and external CDN scripts
-    # (e.g. Google Analytics gtag/js https://...); only replace a local entry <script ... src="...">.
-    if htmlTemplate != "" && file.exists(htmlTemplate) {
-        html = file.readAll(htmlTemplate)
-        cssTag = ""
-        if cssBase != "" {
-            cssTag = "\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/" + cssBase + "\" />"
-        }
-        bundleTags = "<script type=\"module\" crossorigin src=\"/assets/" + jsBase + "\"></script>" + cssTag
-        replaced = false
-        scanPos = 0
-        while scanPos < len(html) {
-            tail = html.readN(scanPos, len(html) - scanPos).toStr()
-            relStart = tail.indexOf("<script")
-            if relStart < 0 { break }
-            scriptStart = scanPos + relStart
-            afterOpen = html.readN(scriptStart, len(html) - scriptStart).toStr()
-            relClose = afterOpen.indexOf(">")
-            relEnd = afterOpen.indexOf("</script>")
-            if relClose < 0 || relEnd < 0 { break }
-            openTag = afterOpen.readN(0, relClose + 1).toStr()
-            scriptEnd = scriptStart + relEnd
-            if npmIsLocalEntryScriptTag(openTag) {
-                before = html.readN(0, scriptStart).toStr()
-                after = html.readN(scriptEnd + 9, len(html) - scriptEnd - 9).toStr()
-                html = before + bundleTags + after
-                replaced = true
-                break
-            }
-            scanPos = scriptEnd + 9
-        }
-        if !replaced {
-            headClose = html.indexOf("</head>")
-            if headClose >= 0 {
-                before = html.readN(0, headClose).toStr()
-                after = html.readN(headClose, len(html) - headClose).toStr()
-                html = before + "  " + bundleTags + "\n" + after
-            } else {
-                html = html + "\n" + bundleTags + "\n"
-            }
-        }
-        file.writeAll(outDir + "/index.html", html)
-    }
-
+    npmWriteHtmlFromTemplate(htmlTemplate, outDir, jsBase, cssBase)
     if compress && os.platform() != "windows" {
         process.exec("gzip -kf -9 '" + outJsPath + "' 2>/dev/null || true")
         if outCssPath != "" { process.exec("gzip -kf -9 '" + outCssPath + "' 2>/dev/null || true") }
     }
-
-    res.ok = true
-    res.outJsPath = outJsPath
-    res.moduleCount = len(g.modPaths)
-    res.warnings = g.warnings
+    res.ok = true; res.outJsPath = outJsPath; res.moduleCount = len(g.modPaths); res.warnings = g.warnings
     return res
 }

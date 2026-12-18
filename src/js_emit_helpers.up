@@ -1,0 +1,153 @@
+# uptrans core: Non-recursive helpers extracted from `js_emit.up`
+# (scalar type classification, operator precedence, assignment operator strings,
+# template escaping, module specifier rewriting, and AST shape predicates).
+
+import file
+import TokKind from token
+import NodeKind, Node from ast
+import loaderDirOf from loader
+import UsTok from upx_tok
+import UsNode from upx_ast
+import UsParser from upx_parser
+import webIsUpStdMod from web_runtime
+
+func jsCanonScalarType(raw: str) -> str {
+    if raw == "int" || raw == "i64" || raw == "i32" || raw == "u32" || raw == "u64" || raw == "byte" || raw == "u8" || raw == "i8" { return "int" }
+    if raw == "float" || raw == "f64" || raw == "f32" { return "float" }
+    if raw == "List<int>" { return "List<int>" }
+    if raw == "List<float>" { return "List<float>" }
+    return ""
+}
+
+func jsIsUpMathBuiltinName(s: str) -> bool {
+    return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "formatFloat"
+}
+
+func jsIsIntLit32(p: UsParser, nid: int) -> bool {
+    if nid < 0 || nid >= len(p.nodes) { return false }
+    nd = p.nodes[nid]
+    if nd.kind != NodeKind.IntLit { return false }
+    nlen = len(nd.s1)
+    if nlen == 0 || nlen > 10 { return false }
+    if nlen == 10 {
+        lim = "4294967295"
+        for i in range(10) {
+            b = nd.s1.byteAt(i)
+            lb = lim.byteAt(i)
+            if b > lb { return false }
+            if b < lb { return true }
+        }
+    }
+    return true
+}
+
+func jsRewriteModSpec(spec: str, rewriteUsExt: bool, isUpFile: bool, srcFile: str) -> str {
+    if !rewriteUsExt { return spec }
+    if spec.endsWith(".up") { return spec.readN(0, len(spec) - 3).toStr() + ".js" }
+    if spec.endsWith(".upx") { return spec.readN(0, len(spec) - 4).toStr() + ".js" }
+    if spec.endsWith(".us") { return spec.readN(0, len(spec) - 3).toStr() + ".js" }
+    if spec.endsWith(".usx") { return spec.readN(0, len(spec) - 4).toStr() + ".js" }
+    if isUpFile && !spec.startsWith(".") && !spec.startsWith("/") && !spec.startsWith("@") && !webIsUpStdMod(spec) {
+        slashed = spec.replace(".", "/")
+        baseDir = loaderDirOf(srcFile)
+        cand = baseDir + "/" + slashed + ".up"
+        if baseDir == "" || baseDir == "." { cand = slashed + ".up" }
+        if file.exists(cand) { return "./" + slashed + ".js" }
+    }
+    return spec
+}
+
+func jsSingleReturnExpr(p: UsParser, nid: int) -> int {
+    if nid < 0 { return -1 }
+    n = p.nodes[nid]
+    if n.kind == NodeKind.ReturnStmt { return n.a }
+    if n.kind == NodeKind.Block && len(n.kids) == 1 {
+        c0 = p.nodes[n.kids[0]]
+        if c0.kind == NodeKind.ReturnStmt { return c0.a }
+    }
+    return -1
+}
+
+func jsLeftmostIdentName(p: UsParser, nid: int) -> str {
+    cur = nid
+    while cur >= 0 {
+        cn = p.nodes[cur]
+        if cn.kind == NodeKind.Ident { return cn.s1 }
+        if cn.kind == NodeKind.Binary && cn.i1 != TokKind.FloorDiv {
+            cur = cn.a
+            continue
+        }
+        return ""
+    }
+    return ""
+}
+
+func jsBinOpPrec(op: str) -> int {
+    if len(op) == 0 { return 0 }
+    match op.byteAt(0) {
+        43, 45 => return 9
+        42 => {
+            if len(op) == 2 { return 11 }
+            return 10
+        }
+        47, 37 => return 10
+        61, 33 => return 6
+        60 => {
+            if len(op) == 2 && op.byteAt(1) == 60 { return 8 }
+            return 7
+        }
+        62 => {
+            if len(op) >= 2 && op.byteAt(1) == 62 { return 8 }
+            return 7
+        }
+        38 => {
+            if len(op) == 2 { return 2 }
+            return 5
+        }
+        124 => {
+            if len(op) == 2 { return 1 }
+            return 3
+        }
+        94 => return 4
+        63 => return 1
+        105 => return 7
+        _ => return 0
+    }
+}
+
+func jsEscapeTmplChunk(s: str) -> str {
+    sb = StrBuf()
+    n = len(s)
+    for i in range(n) {
+        b = s.byteAt(i)
+        if b == 92 { sb.append("\\\\") }
+        else if b == 96 { sb.append("\\`") }
+        else if b == 36 && i + 1 < n && s.byteAt(i + 1) == 123 { sb.append("\\$") }
+        else { sb.appendByte(byte(b)) }
+    }
+    return sb.str()
+}
+
+func jsAssignOpStr(op: int) -> str {
+    if op == TokKind.Assign { return "=" }
+    if op == TokKind.AddAssign { return "+=" }
+    if op == TokKind.SubAssign { return "-=" }
+    if op == TokKind.MulAssign { return "*=" }
+    if op == TokKind.DivAssign { return "/=" }
+    if op == TokKind.ModAssign { return "%=" }
+    if op == TokKind.AndAssign { return "&=" }
+    if op == TokKind.OrAssign { return "|=" }
+    if op == TokKind.XorAssign { return "^=" }
+    if op == TokKind.ShlAssign { return "<<=" }
+    if op == TokKind.ShrAssign { return ">>=" }
+    if op == UsTok.UShrAssign { return ">>>=" }
+    if op == UsTok.PowAssign { return "**=" }
+    if op == UsTok.NullishAssign { return "??=" }
+    if op == UsTok.AndLogAssign { return "&&=" }
+    if op == UsTok.OrLogAssign { return "||=" }
+    return "="
+}
+
+func jsIsKnownIntField(name: str) -> bool {
+    return name == "size" || name == "len" || name == "length" || name == "rows" || name == "cols" || name == "dim" || name == "inDim" || name == "outDim" || name == "hidDim" || name == "numHeads" || name == "numKvHeads" || name == "headDim" || name == "vocabSize" || name == "hiddenSize" || name == "intermediateSize" || name == "numLayers" || name == "step" || name == "count" || name == "stride" || name == "pad" || name == "rank" || name == "flatDim" || name == "groupSize" || name == "pos" || name == "total"
+}

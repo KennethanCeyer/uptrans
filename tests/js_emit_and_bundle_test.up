@@ -7,7 +7,8 @@ import usParseSource from upx_parser
 import usEmitJs, usEmitJsWithOpts from js_emit
 import jsxParse from jsx_plugin
 import assetMimeType, assetMinifyCss, assetMinifySvg, assetProcessFile, assetProcessCss, assetBaseName, assetStripQuery, assetQuerySuffix from asset_pipeline
-import BundleOptions, bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot, bundleBase54Name, bundleIsJsReserved, bundleMangleScopeHoist, bundleTryFuncToArrow, bundleCompileChunk from bundler
+import BundleOptions from bundle_graph
+import bundleEmitSingleFile, bundleEmitDir, bundleWeb, bundleFindProjectRoot, bundleBase54Name, bundleIsJsReserved, bundleMangleScopeHoist, bundleTryFuncToArrow, bundleCompileChunk from bundler
 import npmLinkWebApp from npm_linker
 import TypeRegistry from upx_d_type
 

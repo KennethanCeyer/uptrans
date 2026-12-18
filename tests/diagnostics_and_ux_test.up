@@ -4,7 +4,8 @@ import process
 import Diag from diag
 import TypeRegistry from upx_d_type
 import SourceMapBuilder, SmVlqStream, smEncodeVlq, smDecodeVlq from sourcemap
-import BundleOptions, bundleWeb from bundler
+import BundleOptions from bundle_graph
+import bundleWeb from bundler
 import npmFormatMissingSpecError, npmLinkWebApp from npm_linker
 import uptransEmitJava from java_emit
 import uptransEmitSwift from swift_emit

@@ -1,20 +1,18 @@
 # uptrans LSP server (`uptrans lsp`): Shares JSON-RPC protocol helpers from `../src/lsp.up`
 # and built-in hover + Ctrl+Click reference-doc lookup from `../src/builtin_docs.up`.
-# Provides fast (<5ms) live diagnostics, rich hover, Ctrl+Click go-to-definition for:
-# - local symbols,
-# - imported local `.up` / `.upx` components & modules (exact line jump),
-# - npm `.d.ts` / `.up.d.type` declarations (cached TypeRegistry + exact line jump),
-# - built-ins, primitives, and JSX intrinsic HTML/SVG elements (`<div>`, `<button>`, etc.).
+# Provides fast (<5ms) live diagnostics (parse, strict types, unused imports, `.upx` JSX prop
+# type & required-prop checking), rich hover, Ctrl+Click go-to-definition (local, imported
+# `.up`/`.upx`, JSX components, `.d.ts`, builtins), and context-aware completions.
 
 import io
 import file
 import json
-import NodeKind from ast
+import NodeKind, Node from ast
 import Diag, diagFormatLspItem from diag
 import loaderDirOf from loader
 import lspJsonEscape, lspSend, lspUriToPath, lspExtractId, lspReadFrame, lspWordAt from lsp
 import BuiltinDocLocation, builtinResolveHoverAndDef, builtinQualifierAt from builtin_docs
-import UsNode from upx_ast
+import UsNode, usFlagOptional from upx_ast
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import UsTypeChecker from upx_types
@@ -34,6 +32,195 @@ class UsLspHoverRes {
         this.defUri = uri
         this.defLine = line
     }
+}
+
+class LspCompSchema {
+    name: str
+    propNames: List<str>
+    propTypes: List<str>
+    propRequired: List<bool>
+    defFile: str
+    defLine: int
+
+    func init(name: str, defFile: str, defLine: int) {
+        this.name = name
+        this.propNames = List<str>()
+        this.propTypes = List<str>()
+        this.propRequired = List<bool>()
+        this.defFile = defFile
+        this.defLine = defLine
+    }
+}
+
+func usLspFormatCustomDiag(line1: int, col1: int, severity: int, code: str, msg: str) -> str {
+    l0 = line1 - 1
+    if l0 < 0 { l0 = 0 }
+    c0 = col1 - 1
+    if c0 < 0 { c0 = 0 }
+    return "{\"range\":{\"start\":{\"line\":" + str(l0) + ",\"character\":" + str(c0) + "},\"end\":{\"line\":" + str(l0) + ",\"character\":" + str(c0 + 1) + "}},\"severity\":" + str(severity) + ",\"code\":\"" + lspJsonEscape(code) + "\",\"source\":\"uptrans\",\"message\":\"" + lspJsonEscape(msg) + "\"}"
+}
+
+func usLspCollectRefsInNode(p: UsParser, nid: int, refs: Map<str, int>) -> nil {
+    if nid < 0 || nid >= len(p.nodes) { return }
+    n = p.nodes[nid]
+    if n.kind == NodeKind.Ident && n.s1 != "" { refs[n.s1] = 1 }
+    if n.kind == NodeKind.Call && n.s1 != "" { refs[n.s1] = 1 }
+    if n.kind == NodeKind.VarAssign && n.s1 != "" { refs[n.s1] = 1 }
+    if n.kind == UsNode.JsxElem && n.s1 != "" { refs[n.s1] = 1 }
+    if n.kind == UsNode.UsClassDecl && n.s2 != "" { refs[n.s2] = 1 }
+    if n.s2 != "" && (n.kind == UsNode.UsParam || n.kind == UsNode.ClassField || n.kind == UsNode.UsFuncDecl || n.kind == UsNode.VarDecl || n.kind == UsNode.TypeAliasDecl) {
+        refs[n.s2.replace("?", "").trim()] = 1
+    }
+    for ti in range(len(n.tlist)) {
+        if n.tlist[ti] != "" { refs[n.tlist[ti].replace("?", "").trim()] = 1 }
+    }
+    if n.a >= 0 { usLspCollectRefsInNode(p, n.a, refs) }
+    if n.b >= 0 { usLspCollectRefsInNode(p, n.b, refs) }
+    if n.c >= 0 { usLspCollectRefsInNode(p, n.c, refs) }
+    for i in range(len(n.kids)) { usLspCollectRefsInNode(p, n.kids[i], refs) }
+}
+
+func usLspCollectUnusedImportDiags(p: UsParser, outItems: List<str>) -> nil {
+    refs = Map<str, int>()
+    for i in range(len(p.stmts)) {
+        st = p.nodes[p.stmts[i]]
+        if st.kind == UsNode.UsImportDecl || st.kind == NodeKind.ImportDecl { continue }
+        usLspCollectRefsInNode(p, p.stmts[i], refs)
+    }
+    for i in range(len(p.imports)) {
+        imp = p.nodes[p.imports[i]]
+        if imp.kind != UsNode.UsImportDecl || imp.s2 == "side" { continue }
+        if imp.s2.startsWith("def:") {
+            nm = imp.s2.readN(4, len(imp.s2) - 4).toStr()
+            if nm != "" && !refs.has(nm) {
+                outItems.push(usLspFormatCustomDiag(imp.line, imp.col, 2, "W_UNUSED_IMPORT", "unused import '" + nm + "' from '" + imp.s1 + "'"))
+            }
+        } else if imp.s2.startsWith("*:") {
+            nm = imp.s2.readN(2, len(imp.s2) - 2).toStr()
+            if nm != "" && !refs.has(nm) {
+                outItems.push(usLspFormatCustomDiag(imp.line, imp.col, 2, "W_UNUSED_IMPORT", "unused namespace import '" + nm + "' from '" + imp.s1 + "'"))
+            }
+        }
+        for si in range(len(imp.tlist)) {
+            loc = imp.tlist[si]
+            if loc != "" && !refs.has(loc) {
+                outItems.push(usLspFormatCustomDiag(imp.line, imp.col, 2, "W_UNUSED_IMPORT", "unused import '" + loc + "' from '" + imp.s1 + "'"))
+            }
+        }
+    }
+}
+
+func usLspExtractSchemasFromParser(p: UsParser, fpath: str, schemas: Map<str, LspCompSchema>) -> nil {
+    ifaces = Map<str, int>()
+    for i in range(len(p.nodes)) {
+        if p.nodes[i].kind == UsNode.InterfaceDecl && p.nodes[i].s1 != "" {
+            ifaces[p.nodes[i].s1] = i
+        }
+    }
+    for i in range(len(p.stmts)) {
+        st = p.nodes[p.stmts[i]]
+        if st.kind == UsNode.ExportDecl && st.a >= 0 { st = p.nodes[st.a] }
+        if st.kind != UsNode.UsFuncDecl || len(st.s1) == 0 { continue }
+        b0 = st.s1.byteAt(0)
+        if b0 < 65 || b0 > 90 { continue }
+        if len(st.kids) == 0 { continue }
+        p0 = p.nodes[st.kids[0]]
+        tyName = p0.s2.trim()
+        if tyName != "" && ifaces.has(tyName) {
+            inNode = p.nodes[ifaces[tyName]]
+            sc = LspCompSchema(st.s1, fpath, inNode.line)
+            for fi in range(len(inNode.slist)) {
+                rawP = inNode.slist[fi]
+                isOpt = rawP.endsWith("?")
+                cleanP = rawP
+                if isOpt { cleanP = rawP.readN(0, len(rawP) - 1).toStr() }
+                ft = "unknown"
+                if fi < len(inNode.tlist) && inNode.tlist[fi] != "" { ft = inNode.tlist[fi].trim() }
+                if ft.endsWith("?") { isOpt = true }
+                sc.propNames.push(cleanP)
+                sc.propTypes.push(ft)
+                sc.propRequired.push(!isOpt && cleanP != "children" && cleanP != "key")
+            }
+            schemas[st.s1] = sc
+        }
+    }
+}
+
+func usLspInferJsxValType(p: UsParser, nid: int) -> str {
+    if nid < 0 || nid >= len(p.nodes) { return "" }
+    n = p.nodes[nid]
+    if n.kind == NodeKind.StrLit || n.kind == UsNode.TmplLit { return "str" }
+    if n.kind == NodeKind.IntLit || n.kind == NodeKind.FloatLit { return "int" }
+    if n.kind == NodeKind.BoolLit { return "bool" }
+    if n.kind == UsNode.JsxExprNode && n.a >= 0 { return usLspInferJsxValType(p, n.a) }
+    return ""
+}
+
+func usLspTypesCompatible(expectedRaw: str, actual: str) -> bool {
+    if actual == "" { return true }
+    exp = expectedRaw.replace("?", "").trim()
+    if exp == "" || exp == "any" || exp == "unknown" { return true }
+    if exp.contains("|") {
+        parts = exp.split("|")
+        for i in range(len(parts)) {
+            if usLspTypesCompatible(parts[i], actual) { return true }
+        }
+        return false
+    }
+    if actual == "str" { return exp == "str" || exp == "string" || exp.startsWith("\"") || exp.startsWith("'") }
+    if actual == "int" { return exp == "int" || exp == "float" || exp == "number" || exp == "i32" || exp == "i64" || exp == "f64" }
+    if actual == "bool" { return exp == "bool" || exp == "boolean" }
+    return true
+}
+
+func usLspCheckJsxProps(p: UsParser, fpath: str, projRoot: str, outItems: List<str>) -> Map<str, LspCompSchema> {
+    schemas = Map<str, LspCompSchema>()
+    usLspExtractSchemasFromParser(p, fpath, schemas)
+    for i in range(len(p.imports)) {
+        imp = p.nodes[p.imports[i]]
+        if imp.kind != UsNode.UsImportDecl { continue }
+        tgt = interopResolveImport(fpath, imp.s1, projRoot)
+        if (tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx") && file.exists(tgt.resolvedPath) {
+            subP = bundleParseAny(file.readAll(tgt.resolvedPath), tgt.resolvedPath)
+            usLspExtractSchemasFromParser(subP, tgt.resolvedPath, schemas)
+        }
+    }
+    for i in range(len(p.nodes)) {
+        nd = p.nodes[i]
+        if nd.kind != UsNode.JsxElem || nd.s1 == "" { continue }
+        if !schemas.has(nd.s1) { continue }
+        sc = schemas[nd.s1]
+        provided = Map<str, int>()
+        hasSpread = false
+        for ai in range(nd.a) {
+            at = p.nodes[nd.kids[ai]]
+            if at.i1 == 1 { hasSpread = true; continue }
+            aname = at.s1
+            if aname == "key" || aname == "ref" { continue }
+            provided[aname] = 1
+            foundIdx = -1
+            for pi in range(len(sc.propNames)) {
+                if sc.propNames[pi] == aname { foundIdx = pi; break }
+            }
+            if foundIdx < 0 {
+                outItems.push(usLspFormatCustomDiag(at.line, at.col, 1, "E_JSX_UNKNOWN_PROP", "unknown prop '" + aname + "' on component '" + nd.s1 + "'"))
+                continue
+            }
+            actTy = "bool"
+            if at.a >= 0 { actTy = usLspInferJsxValType(p, at.a) }
+            if !usLspTypesCompatible(sc.propTypes[foundIdx], actTy) {
+                outItems.push(usLspFormatCustomDiag(at.line, at.col, 1, "E_JSX_PROP_TYPE", "prop '" + aname + "' on '" + nd.s1 + "' expects '" + sc.propTypes[foundIdx] + "', got '" + actTy + "'"))
+            }
+        }
+        if !hasSpread {
+            for pi in range(len(sc.propNames)) {
+                if sc.propRequired[pi] && !provided.has(sc.propNames[pi]) {
+                    outItems.push(usLspFormatCustomDiag(nd.line, nd.col, 1, "E_JSX_MISSING_PROP", "missing required prop '" + sc.propNames[pi] + "' on component '" + nd.s1 + "'"))
+                }
+            }
+        }
+    }
+    return schemas
 }
 
 func usLspFindDeclInFile(targetPath: str, symName: str, isDefault: bool) -> UsLspHoverRes {
@@ -83,24 +270,7 @@ func usLspFindDtsDeclLine(dtsPath: str, symName: str) -> int {
     return 0
 }
 
-func usLspResolveSymbolWithReg(uri: str, docText: str, line: int, ch: int, reg: TypeRegistry, loadedPkgs: Map<str, int>) -> UsLspHoverRes {
-    fpath = lspUriToPath(uri)
-    word = lspWordAt(docText, line, ch)
-    if word == "" { return UsLspHoverRes(false, "", "", 0) }
-    qual = builtinQualifierAt(docText, line, ch)
-
-    # 0. Fast path: primitives, JSX intrinsic tags (<div>, <button>, ...), and qualified builtins (<0.2ms!)
-    bdoc = builtinResolveHoverAndDef(word, qual, fpath, "up")
-    if bdoc.found && (bdoc.hoverMarkdown.startsWith("```up\njsx <") || bdoc.hoverMarkdown.startsWith("```up\ntype ") || qual != "") {
-        dUri = ""
-        if bdoc.filePath != "" { dUri = "file://" + bdoc.filePath }
-        return UsLspHoverRes(true, bdoc.hoverMarkdown, dUri, bdoc.lineZero)
-    }
-
-    p = bundleParseAny(docText, fpath)
-    projRoot = bundleFindProjectRoot(loaderDirOf(fpath))
-
-    # 1. User-declared functions, classes, enums, interfaces, type aliases, variables in current file
+func usLspResolveLocalDecl(p: UsParser, uri: str, word: str) -> UsLspHoverRes {
     for i in range(len(p.nodes)) {
         nd = p.nodes[i]
         if (nd.kind == UsNode.UsFuncDecl || nd.kind == UsNode.UsClassDecl || nd.kind == NodeKind.EnumDecl || nd.kind == UsNode.InterfaceDecl || nd.kind == UsNode.TypeAliasDecl) && nd.s1 == word {
@@ -127,72 +297,82 @@ func usLspResolveSymbolWithReg(uri: str, docText: str, line: int, ch: int, reg: 
             return UsLspHoverRes(true, "```up\nconst " + word + "\n```", uri, dl)
         }
     }
+    return UsLspHoverRes(false, "", "", 0)
+}
 
-    # 2. Imported symbols: resolve local `.up`/`.upx`/`.ts`/`.js` files directly OR cached `.d.ts`/`.up.d.type`!
+func usLspResolveSymbolWithReg(uri: str, docText: str, line: int, ch: int, reg: TypeRegistry, loadedPkgs: Map<str, int>) -> UsLspHoverRes {
+    fpath = lspUriToPath(uri)
+    word = lspWordAt(docText, line, ch)
+    if word == "" { return UsLspHoverRes(false, "", "", 0) }
+    qual = builtinQualifierAt(docText, line, ch)
+
+    bdoc = builtinResolveHoverAndDef(word, qual, fpath, "up")
+    if bdoc.found && (bdoc.hoverMarkdown.startsWith("```up\njsx <") || bdoc.hoverMarkdown.startsWith("```up\ntype ") || qual != "") {
+        dUri = ""
+        if bdoc.filePath != "" { dUri = "file://" + bdoc.filePath }
+        return UsLspHoverRes(true, bdoc.hoverMarkdown, dUri, bdoc.lineZero)
+    }
+
+    p = bundleParseAny(docText, fpath)
+    projRoot = bundleFindProjectRoot(loaderDirOf(fpath))
+
+    localRes = usLspResolveLocalDecl(p, uri, word)
+    if localRes.found { return localRes }
+
     for i in range(len(p.imports)) {
         imp = p.nodes[p.imports[i]]
         if imp.kind != UsNode.UsImportDecl { continue }
         matchedOrig = ""
         isDef = false
         if imp.s2 == "def:" + word || imp.s2.startsWith("defns:" + word + ":") {
-            matchedOrig = word
-            isDef = true
+            matchedOrig = word; isDef = true
         }
         for si in range(len(imp.tlist)) {
             if imp.tlist[si] == word {
                 matchedOrig = imp.slist[si]
-                if matchedOrig.startsWith("type:") {
-                    matchedOrig = matchedOrig.readN(5, len(matchedOrig) - 5).toStr()
-                }
+                if matchedOrig.startsWith("type:") { matchedOrig = matchedOrig.readN(5, len(matchedOrig) - 5).toStr() }
                 break
             }
         }
-        if matchedOrig != "" {
-            tgt = interopResolveImport(fpath, imp.s1, projRoot)
-            if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" {
-                locRes = usLspFindDeclInFile(tgt.resolvedPath, matchedOrig, isDef)
-                if locRes.found { return locRes }
-                if file.exists(tgt.resolvedPath) {
-                    return UsLspHoverRes(true, "```up\nimport " + word + " from \"" + imp.s1 + "\"\n```", "file://" + tgt.resolvedPath, 0)
-                }
+        if matchedOrig == "" { continue }
+        tgt = interopResolveImport(fpath, imp.s1, projRoot)
+        if tgt.kind == "up" || tgt.kind == "upx" || tgt.kind == "us" || tgt.kind == "usx" || tgt.kind == "ts" {
+            locRes = usLspFindDeclInFile(tgt.resolvedPath, matchedOrig, isDef)
+            if locRes.found { return locRes }
+            if file.exists(tgt.resolvedPath) {
+                return UsLspHoverRes(true, "```up\nimport " + word + " from \"" + imp.s1 + "\"\n```", "file://" + tgt.resolvedPath, 0)
             }
-            if tgt.kind == "pkg" || tgt.kind == "js" {
-                cacheKey = projRoot + "::" + imp.s1
-                if !loadedPkgs.has(cacheKey) {
-                    loadedPkgs[cacheKey] = 1
-                    interopLoadTypes(reg, fpath, imp.s1, projRoot)
+        }
+        if tgt.kind == "pkg" || tgt.kind == "js" {
+            cacheKey = projRoot + "::" + imp.s1
+            if !loadedPkgs.has(cacheKey) { loadedPkgs[cacheKey] = 1; interopLoadTypes(reg, fpath, imp.s1, projRoot) }
+            sIdx = reg.lookupModuleSymbol(imp.s1, matchedOrig)
+            if sIdx >= 0 {
+                sym = reg.symbols[sIdx]
+                dLine = usLspFindDtsDeclLine(sym.sourceFile, matchedOrig)
+                md = "```up\n" + sym.kind + " " + sym.name + ": " + sym.typeStr + "\n```\n\nImported from `" + imp.s1 + "`"
+                dUri = ""
+                if sym.sourceFile != "" && (sym.sourceFile.startsWith("/") || (len(sym.sourceFile) >= 2 && sym.sourceFile.byteAt(1) == 58)) {
+                    dUri = "file://" + sym.sourceFile
+                    md = md + " ([Open Declaration](file://" + sym.sourceFile + "#L" + str(dLine + 1) + "))"
                 }
-                sIdx = reg.lookupModuleSymbol(imp.s1, matchedOrig)
-                if sIdx >= 0 {
-                    sym = reg.symbols[sIdx]
-                    dLine = usLspFindDtsDeclLine(sym.sourceFile, matchedOrig)
-                    md = "```up\n" + sym.kind + " " + sym.name + ": " + sym.typeStr + "\n```\n\nImported from `" + imp.s1 + "`"
-                    dUri = ""
-                    if sym.sourceFile != "" && (sym.sourceFile.startsWith("/") || (len(sym.sourceFile) >= 2 && sym.sourceFile.byteAt(1) == 58)) {
-                        dUri = "file://" + sym.sourceFile
-                        md = md + " ([Open Declaration](file://" + sym.sourceFile + "#L" + str(dLine + 1) + "))"
-                    }
-                    return UsLspHoverRes(true, md, dUri, dLine)
-                }
-                # Fallback: locate package `.d.ts` directly (covers `declare namespace React { function useState... }`)
-                dtsPath = dtsResolvePackage(projRoot, imp.s1)
-                if dtsPath == "" { dtsPath = dtsResolvePackage(loaderDirOf(projRoot), imp.s1) }
-                if dtsPath != "" && file.exists(dtsPath) {
-                    dLine = usLspFindDtsDeclLine(dtsPath, matchedOrig)
-                    md = "```up\nimport { " + matchedOrig + " } from \"" + imp.s1 + "\"\n```\n\n[Open Declaration](file://" + dtsPath + "#L" + str(dLine + 1) + ")"
-                    return UsLspHoverRes(true, md, "file://" + dtsPath, dLine)
-                }
+                return UsLspHoverRes(true, md, dUri, dLine)
+            }
+            dtsPath = dtsResolvePackage(projRoot, imp.s1)
+            if dtsPath == "" { dtsPath = dtsResolvePackage(loaderDirOf(projRoot), imp.s1) }
+            if dtsPath != "" && file.exists(dtsPath) {
+                dLine = usLspFindDtsDeclLine(dtsPath, matchedOrig)
+                md = "```up\nimport { " + matchedOrig + " } from \"" + imp.s1 + "\"\n```\n\n[Open Declaration](file://" + dtsPath + "#L" + str(dLine + 1) + ")"
+                return UsLspHoverRes(true, md, "file://" + dtsPath, dLine)
             }
         }
     }
 
-    # 3. Remaining built-in functions & methods (shared with `up lsp`!)
     if bdoc.found {
         dUri = ""
         if bdoc.filePath != "" { dUri = "file://" + bdoc.filePath }
         return UsLspHoverRes(true, bdoc.hoverMarkdown, dUri, bdoc.lineZero)
     }
-
     return UsLspHoverRes(false, "", "", 0)
 }
 
@@ -208,14 +388,17 @@ func usLspFormatDiagsWithReg(uri: str, docText: str, reg: TypeRegistry, loadedPk
         imp = p.nodes[p.imports[i]]
         if imp.kind == UsNode.UsImportDecl {
             cacheKey = projRoot + "::" + imp.s1
-            if !loadedPkgs.has(cacheKey) {
-                loadedPkgs[cacheKey] = 1
-                interopLoadTypes(reg, fpath, imp.s1, projRoot)
-            }
+            if !loadedPkgs.has(cacheKey) { loadedPkgs[cacheKey] = 1; interopLoadTypes(reg, fpath, imp.s1, projRoot) }
         }
     }
     tc = UsTypeChecker(p, reg)
     tc.checkProgram()
+
+    extraItems = List<str>()
+    if len(p.errs) == 0 {
+        usLspCollectUnusedImportDiags(p, extraItems)
+        _ = usLspCheckJsxProps(p, fpath, projRoot, extraItems)
+    }
 
     sb = StrBuf()
     sb.append("[")
@@ -230,12 +413,103 @@ func usLspFormatDiagsWithReg(uri: str, docText: str, reg: TypeRegistry, loadedPk
         sb.append(diagFormatLspItem(tc.diags[i], docText))
         cnt += 1
     }
+    for i in range(len(extraItems)) {
+        if cnt > 0 { sb.append(",") }
+        sb.append(extraItems[i])
+        cnt += 1
+    }
     sb.append("]")
     return "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"" + lspJsonEscape(uri) + "\",\"diagnostics\":" + sb.str() + "}}"
 }
 
 func usLspFormatDiags(uri: str, docText: str) -> str {
     return usLspFormatDiagsWithReg(uri, docText, TypeRegistry(), Map<str, int>())
+}
+
+func usLspDetectJsxTagContext(docText: str, line: int, ch: int) -> str {
+    lines = docText.split("\n")
+    if line < 0 || line >= len(lines) { return "" }
+    ln = lines[line]
+    endPos = ch
+    if endPos > len(ln) { endPos = len(ln) }
+    prefix = ln.readN(0, endPos).toStr()
+    lt = prefix.lastIndexOf("<")
+    gt = prefix.lastIndexOf(">")
+    if lt < 0 || gt > lt { return "" }
+    after = prefix.readN(lt + 1, len(prefix) - lt - 1).toStr()
+    sp = after.indexOf(" ")
+    if sp <= 0 { return "" }
+    tag = after.readN(0, sp).toStr().trim()
+    if len(tag) > 0 && tag.byteAt(0) >= 65 && tag.byteAt(0) <= 90 { return tag }
+    return ""
+}
+
+func usLspBuildCompletions(uri: str, docs: Map<str, str>, line: int, ch: int) -> str {
+    items = List<str>()
+    seen = Map<str, int>()
+    if uri != "" && docs.has(uri) {
+        docText = docs[uri]
+        fpath = lspUriToPath(uri)
+        p = bundleParseAny(docText, fpath)
+        projRoot = bundleFindProjectRoot(loaderDirOf(fpath))
+        tagCtx = usLspDetectJsxTagContext(docText, line, ch)
+        if tagCtx != "" {
+            schemas = usLspCheckJsxProps(p, fpath, projRoot, List<str>())
+            if schemas.has(tagCtx) {
+                sc = schemas[tagCtx]
+                for pi in range(len(sc.propNames)) {
+                    pn = sc.propNames[pi]
+                    pt = sc.propTypes[pi]
+                    seen[pn] = 1
+                    items.push("{\"label\":\"" + lspJsonEscape(pn) + "\",\"kind\":5,\"detail\":\"" + lspJsonEscape(pt) + "\"}")
+                }
+            }
+        }
+        for i in range(len(p.nodes)) {
+            nd = p.nodes[i]
+            if (nd.kind == UsNode.UsFuncDecl || nd.kind == UsNode.UsClassDecl || nd.kind == UsNode.InterfaceDecl || nd.kind == NodeKind.EnumDecl) && nd.s1 != "" && !seen.has(nd.s1) {
+                seen[nd.s1] = 1
+                kindNum = 3
+                if nd.kind == UsNode.UsClassDecl { kindNum = 7 }
+                else if nd.kind == UsNode.InterfaceDecl { kindNum = 8 }
+                else if nd.kind == NodeKind.EnumDecl { kindNum = 13 }
+                items.push("{\"label\":\"" + lspJsonEscape(nd.s1) + "\",\"kind\":" + str(kindNum) + "}")
+            }
+        }
+        for i in range(len(p.imports)) {
+            imp = p.nodes[p.imports[i]]
+            if imp.kind != UsNode.UsImportDecl { continue }
+            for si in range(len(imp.tlist)) {
+                loc = imp.tlist[si]
+                if loc != "" && !seen.has(loc) {
+                    seen[loc] = 1
+                    items.push("{\"label\":\"" + lspJsonEscape(loc) + "\",\"kind\":6,\"detail\":\"from " + lspJsonEscape(imp.s1) + "\"}")
+                }
+            }
+        }
+    }
+    kws = ["func", "class", "interface", "enum", "type", "const", "let", "if", "else", "for", "in", "while", "break", "continue", "match", "where", "orderby", "select", "return", "try", "catch", "finally", "throw", "with", "out", "up", "down", "side", "async", "await", "export", "import", "from", "as", "test", "true", "false", "nil", "this", "super"]
+    builtins = ["Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "listFill", "weak", "Map", "Set", "List", "Array", "Bytes", "UpFlow", "Side", "StrBuf"]
+    stmts = [
+        "{\"label\":\"func\",\"kind\":15,\"detail\":\"func declaration\",\"insertText\":\"func ${1:name}(${2}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"if\",\"kind\":15,\"detail\":\"if statement\",\"insertText\":\"if ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"for\",\"kind\":15,\"detail\":\"for-in loop\",\"insertText\":\"for ${1:i} in range(${2:n}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"while\",\"kind\":15,\"detail\":\"while loop\",\"insertText\":\"while ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"match\",\"kind\":15,\"detail\":\"match expression\",\"insertText\":\"match ${1:val} {\\n    ${2:_} => $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"class\",\"kind\":15,\"detail\":\"class declaration\",\"insertText\":\"class ${1:Name} {\\n    $0\\n}\",\"insertTextFormat\":2}",
+        "{\"label\":\"try\",\"kind\":15,\"detail\":\"try / catch block\",\"insertText\":\"try {\\n    $1\\n} catch ${2:e} {\\n    $0\\n}\",\"insertTextFormat\":2}"
+    ]
+    for i in range(len(kws)) { items.push("{\"label\":\"" + kws[i] + "\",\"kind\":14}") }
+    for i in range(len(stmts)) { items.push(stmts[i]) }
+    for i in range(len(builtins)) { items.push("{\"label\":\"" + builtins[i] + "\",\"kind\":3}") }
+    sb = StrBuf()
+    sb.append("[")
+    for i in range(len(items)) {
+        if i > 0 { sb.append(",") }
+        sb.append(items[i])
+    }
+    sb.append("]")
+    return sb.str()
 }
 
 func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry, loadedPkgs: Map<str, int>) -> str {
@@ -246,15 +520,11 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
     idS = lspExtractId(req, body)
     hasParams = req.has("params") && req.get("params").kind() == "object"
     if method == "initialize" {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.2.2\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\" \"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.2.2\"}}}"
     }
-    if method == "shutdown" {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
-    }
+    if method == "shutdown" { return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}" }
     if (method == "textDocument/didOpen" || method == "textDocument/didChange") && hasParams {
-        pr = req.get("params")
-        uri = ""
-        text = ""
+        pr = req.get("params"); uri = ""; text = ""
         if pr.has("textDocument") && pr.get("textDocument").kind() == "object" {
             td = pr.get("textDocument")
             if td.has("uri") { uri = td.get("uri").asStr() }
@@ -262,19 +532,13 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         }
         if method == "textDocument/didChange" && pr.has("contentChanges") && pr.get("contentChanges").kind() == "array" {
             cc = pr.get("contentChanges")
-            if cc.len() > 0 && cc.at(cc.len() - 1).has("text") {
-                text = cc.at(cc.len() - 1).get("text").asStr()
-            }
+            if cc.len() > 0 && cc.at(cc.len() - 1).has("text") { text = cc.at(cc.len() - 1).get("text").asStr() }
         }
-        if uri != "" {
-            docs[uri] = text
-            return usLspFormatDiagsWithReg(uri, text, reg, loadedPkgs)
-        }
+        if uri != "" { docs[uri] = text; return usLspFormatDiagsWithReg(uri, text, reg, loadedPkgs) }
         return ""
     }
     if method == "textDocument/didClose" && hasParams {
-        pr = req.get("params")
-        uri = ""
+        pr = req.get("params"); uri = ""
         if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
             uri = pr.get("textDocument").get("uri").asStr()
         }
@@ -284,21 +548,19 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         }
         return ""
     }
-    if method == "textDocument/hover" {
-        uri = ""
-        ln = 0
-        ch = 0
-        if hasParams {
-            pr = req.get("params")
-            if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
-                uri = pr.get("textDocument").get("uri").asStr()
-            }
-            if pr.has("position") && pr.get("position").kind() == "object" {
-                pos = pr.get("position")
-                if pos.has("line") { ln = pos.get("line").asInt() }
-                if pos.has("character") { ch = pos.get("character").asInt() }
-            }
+    uri = ""; ln = 0; ch = 0
+    if hasParams {
+        pr = req.get("params")
+        if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
+            uri = pr.get("textDocument").get("uri").asStr()
         }
+        if pr.has("position") && pr.get("position").kind() == "object" {
+            pos = pr.get("position")
+            if pos.has("line") { ln = pos.get("line").asInt() }
+            if pos.has("character") { ch = pos.get("character").asInt() }
+        }
+    }
+    if method == "textDocument/hover" {
         if docs.has(uri) {
             r = usLspResolveSymbolWithReg(uri, docs[uri], ln, ch, reg, loadedPkgs)
             if r.found {
@@ -308,20 +570,6 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
     }
     if method == "textDocument/definition" {
-        uri = ""
-        ln = 0
-        ch = 0
-        if hasParams {
-            pr = req.get("params")
-            if pr.has("textDocument") && pr.get("textDocument").kind() == "object" && pr.get("textDocument").has("uri") {
-                uri = pr.get("textDocument").get("uri").asStr()
-            }
-            if pr.has("position") && pr.get("position").kind() == "object" {
-                pos = pr.get("position")
-                if pos.has("line") { ln = pos.get("line").asInt() }
-                if pos.has("character") { ch = pos.get("character").asInt() }
-            }
-        }
         if docs.has(uri) {
             r = usLspResolveSymbolWithReg(uri, docs[uri], ln, ch, reg, loadedPkgs)
             if r.found && r.defUri != "" {
@@ -331,31 +579,7 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
         return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}"
     }
     if method == "textDocument/completion" {
-        kws = ["func", "class", "interface", "enum", "type", "const", "let", "if", "else", "for", "in", "while", "break", "continue", "match", "where", "orderby", "select", "return", "try", "catch", "finally", "throw", "with", "out", "up", "down", "side", "async", "await", "export", "import", "from", "as", "test", "true", "false", "nil", "this", "super"]
-        builtins = ["Pipe", "FlowGroup", "freeze", "print", "len", "range", "readN", "listFill", "weak", "Map", "Set", "List", "Array", "Bytes", "UpFlow", "Side", "StrBuf"]
-        stmts = [
-            "{\"label\":\"func\",\"kind\":15,\"detail\":\"func declaration\",\"insertText\":\"func ${1:name}(${2}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"if\",\"kind\":15,\"detail\":\"if statement\",\"insertText\":\"if ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"for\",\"kind\":15,\"detail\":\"for-in loop\",\"insertText\":\"for ${1:i} in range(${2:n}) {\\n    $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"while\",\"kind\":15,\"detail\":\"while loop\",\"insertText\":\"while ${1:cond} {\\n    $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"match\",\"kind\":15,\"detail\":\"match expression\",\"insertText\":\"match ${1:val} {\\n    ${2:_} => $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"class\",\"kind\":15,\"detail\":\"class declaration\",\"insertText\":\"class ${1:Name} {\\n    $0\\n}\",\"insertTextFormat\":2}",
-            "{\"label\":\"try\",\"kind\":15,\"detail\":\"try / catch block\",\"insertText\":\"try {\\n    $1\\n} catch ${2:e} {\\n    $0\\n}\",\"insertTextFormat\":2}"
-        ]
-        sb = StrBuf()
-        sb.append("[")
-        for i in range(len(kws)) {
-            if i > 0 { sb.append(",") }
-            sb.append("{\"label\":\"" + kws[i] + "\",\"kind\":14}")
-        }
-        for i in range(len(stmts)) {
-            sb.append("," + stmts[i])
-        }
-        for i in range(len(builtins)) {
-            sb.append(",{\"label\":\"" + builtins[i] + "\",\"kind\":3}")
-        }
-        sb.append("]")
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"isIncomplete\":false,\"items\":" + sb.str() + "}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"isIncomplete\":false,\"items\":" + usLspBuildCompletions(uri, docs, ln, ch) + "}}"
     }
     return ""
 }
