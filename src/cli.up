@@ -5,7 +5,7 @@ import os
 import io
 import file
 import process
-import Diag, diagColorEnabled, diagAnsi, diagRenderWithColor, diagSuggest from diag
+import Diag, diagRender, diagSuggest from diag
 import loaderDirOf from loader
 import TypeRegistry from upx_d_type
 import usCheckProgram from upx_types
@@ -51,7 +51,15 @@ func cliHasFlag(args: List<str>, flag: str) -> bool {
 
 func cliUseColor(args: List<str>, jsonMode: bool) -> bool {
     if jsonMode || cliHasFlag(args, "--no-color") { return false }
-    return diagColorEnabled()
+    if os.env("NO_COLOR") != "" || os.env("UP_NO_COLOR") != "" || os.env("CLICOLOR") == "0" || os.env("TERM") == "dumb" {
+        return false
+    }
+    return os.env("FORCE_COLOR") != "" || os.env("CLICOLOR_FORCE") != ""
+}
+
+func cliAnsi(code: str, text: str, useColor: bool) -> str {
+    if !useColor { return text }
+    return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
 func cliFormatBytes(n: int) -> str {
@@ -138,15 +146,15 @@ func cliBuildJsonSummary(ok: bool, command: str, target: str, elapsedMs: int, ou
 }
 
 func cliPrintError(prefix: str, msg: str, hint: str, useColor: bool) -> nil {
-    io.eprintln(diagAnsi("1;31", prefix, useColor) + ": " + msg)
+    io.eprintln(cliAnsi("1;31", prefix, useColor) + ": " + msg)
     if hint != "" {
-        io.eprintln(diagAnsi("1;36", "hint", useColor) + ": " + hint)
+        io.eprintln(cliAnsi("1;36", "hint", useColor) + ": " + hint)
     }
 }
 
 func cliPrintWarnings(warnings: List<str>, useColor: bool) -> nil {
     for i in range(len(warnings)) {
-        io.eprintln(diagAnsi("1;33", "warning", useColor) + ": " + warnings[i])
+        io.eprintln(cliAnsi("1;33", "warning", useColor) + ": " + warnings[i])
     }
 }
 
@@ -174,7 +182,12 @@ func cliUnknownFlag(command: str, target: str, badFlag: str, allowed: List<str>,
 
 func uptransPrintDiags(diags: List<Diag>, sources: Map<str, str>, useColor: bool) -> nil {
     for i in range(len(diags)) {
-        io.eprintln(diagRenderWithColor(diags[i], sources, useColor))
+        rendered = diagRender(diags[i], sources)
+        if useColor {
+            io.eprintln(cliAnsi("31", rendered, true))
+        } else {
+            io.eprintln(rendered)
+        }
     }
 }
 
@@ -255,7 +268,7 @@ func uptransCmdCheck(args: List<str>) -> int {
             return 0
         }
         if errs > 0 { return 1 }
-        print(diagAnsi("1;32", "uptrans check", useColor) + ": " + str(checked) + " file(s) OK (" + str(elapsed) + "ms, 0 warnings)")
+        print(cliAnsi("1;32", "uptrans check", useColor) + ": " + str(checked) + " file(s) OK (" + str(elapsed) + "ms, 0 warnings)")
         return 0
     }
     if uptransCheckOneFile(target, reg, jsonMode, useColor, allDiags, allErrs) != 0 {
@@ -272,7 +285,7 @@ func uptransCmdCheck(args: List<str>) -> int {
         print(cliBuildJsonSummary(true, "check", "check", elapsed, List<str>(), List<str>(), List<str>(), List<Diag>(), ""))
         return 0
     }
-    print(diagAnsi("1;32", "uptrans check", useColor) + ": " + target + " OK (" + str(elapsed) + "ms, 0 warnings)")
+    print(cliAnsi("1;32", "uptrans check", useColor) + ": " + target + " OK (" + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
@@ -326,7 +339,7 @@ func uptransCmdEmitJs(args: List<str>) -> int {
             return 0
         }
         cliPrintWarnings(r.warnings, useColor)
-        print(diagAnsi("1;32", "uptrans emit-js", useColor) + ": emitted " + str(r.moduleCount) + " module(s) to " + outPath + " (" + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
+        print(cliAnsi("1;32", "uptrans emit-js", useColor) + ": emitted " + str(r.moduleCount) + " module(s) to " + outPath + " (" + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
         return 0
     }
     if outPath == "" { outPath = inPath + ".js" }
@@ -351,7 +364,7 @@ func uptransCmdEmitJs(args: List<str>) -> int {
         return 0
     }
     cliPrintWarnings(r.warnings, useColor)
-    print(diagAnsi("1;32", "uptrans emit-js", useColor) + ": " + outPath + " (" + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
+    print(cliAnsi("1;32", "uptrans emit-js", useColor) + ": " + outPath + " (" + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
     return 0
 }
 
@@ -427,7 +440,7 @@ func uptransCmdWebBundle(args: List<str>) -> int {
         return 0
     }
     cliPrintWarnings(r.warnings, useColor)
-    print(diagAnsi("1;32", "uptrans web bundle", useColor) + ": " + r.outJsPath + " (" + cliFormatBytes(cliSafeFileSize(r.outJsPath)) + ", " + str(r.moduleCount) + " module(s), " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
+    print(cliAnsi("1;32", "uptrans web bundle", useColor) + ": " + r.outJsPath + " (" + cliFormatBytes(cliSafeFileSize(r.outJsPath)) + ", " + str(r.moduleCount) + " module(s), " + str(elapsed) + "ms, " + cliFormatWarnings(len(r.warnings)) + ")")
     if r.outMapPath != "" { print("  sourcemap: " + r.outMapPath + " (" + cliFormatBytes(cliSafeFileSize(r.outMapPath)) + ")") }
     if r.outCssPath != "" { print("  css:       " + r.outCssPath + " (" + cliFormatBytes(cliSafeFileSize(r.outCssPath)) + ")") }
     return 0
@@ -501,7 +514,7 @@ func uptransCmdEmitJava(args: List<str>) -> int {
         print(cliBuildJsonSummary(true, "emit-java", "java", elapsed, outs, List<str>(), List<str>(), List<Diag>(), ""))
         return 0
     }
-    print(diagAnsi("1;32", "uptrans emit-java", useColor) + ": " + outPath + " (class " + res.className + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
+    print(cliAnsi("1;32", "uptrans emit-java", useColor) + ": " + outPath + " (class " + res.className + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
@@ -563,7 +576,7 @@ func uptransCmdAndroidBridge(args: List<str>) -> int {
         return 0
     }
     cliPrintWarnings(res.warnings, useColor)
-    print(diagAnsi("1;32", "uptrans android bridge", useColor) + ": generated " + res.bridgeJavaPath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
+    print(cliAnsi("1;32", "uptrans android bridge", useColor) + ": generated " + res.bridgeJavaPath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
     print("  sdk adapter: " + res.sdkAdapterPath)
     if res.jniIrPath != "" {
         print("  native jni:  " + res.jniIrPath)
@@ -638,7 +651,7 @@ func uptransCmdEmitSwift(args: List<str>) -> int {
         print(cliBuildJsonSummary(true, "emit-swift", "swift", elapsed, outs, List<str>(), List<str>(), List<Diag>(), ""))
         return 0
     }
-    print(diagAnsi("1;32", "uptrans emit-swift", useColor) + ": " + outPath + " (module " + res.moduleName + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
+    print(cliAnsi("1;32", "uptrans emit-swift", useColor) + ": " + outPath + " (module " + res.moduleName + ", " + cliFormatBytes(cliSafeFileSize(outPath)) + ", " + str(elapsed) + "ms, 0 warnings)")
     return 0
 }
 
@@ -693,7 +706,7 @@ func uptransCmdIosBridge(args: List<str>) -> int {
         return 0
     }
     cliPrintWarnings(res.warnings, useColor)
-    print(diagAnsi("1;32", "uptrans ios bridge", useColor) + ": generated " + res.swiftBridgePath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
+    print(cliAnsi("1;32", "uptrans ios bridge", useColor) + ": generated " + res.swiftBridgePath + " (" + str(len(outs)) + " files, " + cliFormatBytes(cliTotalOutBytes(outs)) + ", " + str(elapsed) + "ms, " + cliFormatWarnings(len(res.warnings)) + ")")
     print("  header:    " + res.headerPath)
     print("  modulemap: " + res.moduleMapPath)
     if res.iosIrPath != "" {

@@ -10,7 +10,7 @@ import uptransEmitJava from java_emit
 import uptransEmitSwift from swift_emit
 import uptransGenerateAndroidBridge from android_bridge
 import uptransGenerateIosBridge from ios_bridge
-import uptransRunCli, cliFormatBytes, cliFormatWarnings, cliUseColor, cliBuildJsonSummary from cli
+import uptransRunCli, cliFormatBytes, cliFormatWarnings, cliUseColor, cliAnsi, cliBuildJsonSummary from cli
 
 func diagUxTmpDir(name: str) -> str {
     td = file.tempDir().replace("\\", "/")
@@ -207,6 +207,8 @@ test "CLI supports --json, --no-color, Did-you-mean suggestions, and target buil
     noColArgs = ["uptrans", "version", "--no-color"]
     assertFalse(cliUseColor(noColArgs, false))
     assertFalse(cliUseColor(["uptrans", "version"], true))
+    assertEq(cliAnsi("1;32", "ok", false), "ok")
+    assertTrue(cliAnsi("1;32", "ok", true).contains("[1;32mok"))
 
     # Build JSON summary directly with Diag + help + hint
     d = Diag("E_SAMPLE", "sample error", "fix it", "a.up", 2, 5, 10, 12)
