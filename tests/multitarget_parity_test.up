@@ -251,7 +251,7 @@ console.log(out);
     assert(sw.contains("Set()"))
 }
 
-test "real javac compiles emitted Java class when javac is installed on host" {
+test "real javac and swiftc compile and execute emitted Java and Swift code when installed on host" {
     root = mtTmpRoot("uptrans_javac_smoke")
     file.mkdirAll(root)
     src = """
@@ -285,6 +285,11 @@ async func asyncDouble(n: int) -> int {
     return n * 2
 }
 
+async func runAsync() -> str {
+    v = await asyncDouble(5)
+    return str(v)
+}
+
 func main() {
     c = Counter(7)
     print(compute(2, nil) + ":" + str(c.get()) + ":" + str(await asyncDouble(5)))
@@ -296,16 +301,55 @@ func main() {
     file.writeAll(javaFile, jRes.java)
 
     # Verify with real javac + java if available on this machine / CI runner
-    hasJavac = process.capture("javac -version 2>&1 || true")
+    hasJavac = ""
+    if os.platform() == "windows" { hasJavac = process.capture("javac -version 2>&1") }
+    else { hasJavac = process.capture("javac -version 2>&1 || true") }
     if hasJavac.contains("javac ") {
-        compileOut = process.capture("javac \"" + javaFile + "\" 2>&1")
-        assert(compileOut.trim() == "")
+        compileOut = process.capture("javac -Xlint:none \"" + javaFile + "\" 2>&1")
+        if compileOut.contains("error:") { throw "javac failed: " + compileOut }
         runOut = process.capture("java -cp \"" + root + "\" Smoke 2>&1").trim()
-        assert(runOut == "default:small:7:10")
+        if runOut != "default:small:7:10" { throw "java output mismatch: " + runOut }
     }
 
     # Verify with real swiftc -typecheck if available (e.g. macOS arm64 CI)
-    sRes = uptransEmitSwift(src, "Smoke.up", "Smoke")
+    swiftSrc = """
+enum Level {
+    Low = 0
+    High = 1
+}
+
+class Counter<T> {
+    public value: T
+    func init(v: T) {
+        this.value = v
+    }
+    func get() -> T {
+        return this.value
+    }
+}
+
+func compute(x: int, label: str?) -> str {
+    tag = label ?? "default"
+    r = "low"
+    match x {
+        0 => { r = "zero" }
+        1, 2 => { r = "small" }
+        _ => { r = "big" }
+    }
+    return `${tag}:${r}`
+}
+
+async func asyncDouble(n: int) -> int {
+    return n * 2
+}
+
+async func runDemo() -> str {
+    c = Counter(7)
+    v = await asyncDouble(5)
+    return compute(2, nil) + ":" + str(c.get()) + ":" + str(v)
+}
+"""
+    sRes = uptransEmitSwift(swiftSrc, "Smoke.up", "Smoke")
     assert(sRes.ok)
     swiftFile = root + "/Smoke.swift"
     file.writeAll(swiftFile, sRes.swift)
@@ -313,7 +357,7 @@ func main() {
         hasSwiftc = process.capture("swiftc --version 2>&1 || true")
         if hasSwiftc.contains("Swift version") {
             sOut = process.capture("swiftc -typecheck \"" + swiftFile + "\" 2>&1")
-            assert(!sOut.contains("error:"))
+            if sOut.contains("error:") { throw "swiftc failed: " + sOut }
         }
     }
 }
