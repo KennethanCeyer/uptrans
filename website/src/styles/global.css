@@ -229,6 +229,8 @@ pre {
   font-size: 18px;
   letter-spacing: -0.03em;
   min-height: 44px;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .brand-mark {
@@ -460,10 +462,18 @@ pre {
 }
 
 .install-cmd {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   white-space: nowrap;
   color: var(--text-primary);
   scrollbar-width: none;
+}
+
+.install-bar .code-action-btn {
+  flex-shrink: 0;
 }
 
 .metric-strip {
@@ -633,6 +643,12 @@ html[data-theme="dark"] .demo-img-dark {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.code-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .code-actions {
@@ -2188,7 +2204,9 @@ html[data-theme="dark"] .demo-img-dark {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .accordion-title .inline-code {
@@ -2419,8 +2437,9 @@ html[data-theme="dark"] .demo-img-dark {
 
 .install-cmd {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   white-space: nowrap;
 }
 
@@ -3292,5 +3311,36 @@ html[data-theme="dark"] .demo-img-dark {
   .chart-row > :nth-child(2) {
     grid-column: 1 / -1;
     order: 3;
+  }
+}
+
+@media (max-width: 400px) {
+  .header-inner {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .brand-link {
+    min-width: 0;
+    flex-shrink: 1;
+    gap: 6px;
+    font-size: 16px;
+  }
+  .header-actions {
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .icon-btn,
+  .search-trigger {
+    width: 34px;
+    height: 34px;
+    font-size: 17px;
+  }
+  .termrec-player-mount .trp-controls {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .termrec-player-mount .trp-scrubber {
+    min-width: 60px;
   }
 }
