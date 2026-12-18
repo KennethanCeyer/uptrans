@@ -61,6 +61,7 @@ class JsEmitter {
     usedUpMathBuiltins: bool
     usedUpBytes: bool
     inBitMask32: bool
+    discardLoopId: int
     stdModNames: List<str>
     stdModAliases: List<str>
     classFieldTypes: Map<str, str>
@@ -97,6 +98,7 @@ class JsEmitter {
         this.usedUpMathBuiltins = false
         this.usedUpBytes = false
         this.inBitMask32 = false
+        this.discardLoopId = 0
         this.stdModNames = List<str>()
         this.stdModAliases = List<str>()
         this.classFieldTypes = Map<str, str>()
@@ -152,8 +154,17 @@ class JsEmitter {
         if nid < 0 || nid >= len(this.p.nodes) { return false }
         nd = this.p.nodes[nid]
         if nd.kind != NodeKind.IntLit { return false }
-        if len(nd.s1) > 10 { return false }
-        if len(nd.s1) == 10 && nd.s1 > "4294967295" { return false }
+        nlen = len(nd.s1)
+        if nlen == 0 || nlen > 10 { return false }
+        if nlen == 10 {
+            lim = "4294967295"
+            for i in range(10) {
+                b = nd.s1.byteAt(i)
+                lb = lim.byteAt(i)
+                if b > lb { return false }
+                if b < lb { return true }
+            }
+        }
         return true
     }
     func inferExprType(nid: int) -> str {
@@ -422,7 +433,7 @@ class JsEmitter {
                     this.wIndent()
                     this.mapNode(st)
                     this.w("export const " + st.s1 + " = __upxClass(")
-                    this.emitClassDeclInner(st, false)
+                    this.emitClassDeclInner(st, true)
                     this.wLn(");")
                     continue
                 }
@@ -457,7 +468,7 @@ class JsEmitter {
                     this.wIndent()
                     this.mapNode(st)
                     this.w("const " + st.s1 + " = __upxClass(")
-                    this.emitClassDeclInner(st, false)
+                    this.emitClassDeclInner(st, true)
                     this.wLn(");")
                     continue
                 }
@@ -700,6 +711,11 @@ class JsEmitter {
         if k == NodeKind.VarAssign {
             this.wIndent()
             this.mapNode(n)
+            if this.isUpFile && n.s1 == "_" && n.i1 == TokKind.Assign {
+                this.emitExpr(n.a)
+                if this.minify { this.w(";") } else { this.wLn(";") }
+                return
+            }
             if n.i1 == TokKind.Assign && !this.isDeclared(n.s1) {
                 this.markDeclaredTyped(n.s1, this.inferExprType(n.a))
                 if this.minify { this.w("let " + n.s1 + "=") } else { this.w("let " + n.s1 + " = ") }
@@ -831,19 +847,24 @@ class JsEmitter {
             this.mapNode(n)
             this.pushScope()
             if n.i1 == 0 {
-                this.markDeclaredTyped(n.s1, "int")
+                lvar = n.s1
+                if this.isUpFile && lvar == "_" {
+                    lvar = "__u" + str(this.discardLoopId)
+                    this.discardLoopId += 1
+                }
+                this.markDeclaredTyped(lvar, "int")
                 if this.minify {
-                    this.w("for(let " + n.s1 + "=")
+                    this.w("for(let " + lvar + "=")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w(";" + n.s1 + "<")
+                    this.w(";" + lvar + "<")
                     this.emitExpr(n.b)
-                    this.w(";" + n.s1 + "++)")
+                    this.w(";" + lvar + "++)")
                 } else {
-                    this.w("for (let " + n.s1 + " = ")
+                    this.w("for (let " + lvar + " = ")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w("; " + n.s1 + " < ")
+                    this.w("; " + lvar + " < ")
                     this.emitExpr(n.b)
-                    this.w("; " + n.s1 + "++) ")
+                    this.w("; " + lvar + "++) ")
                 }
                 this.emitSubStmt(n.c)
             } else if n.s2 != "" {
@@ -1407,7 +1428,7 @@ class JsEmitter {
             }
         }
         this.w("class")
-        if n.s1 != "" { this.w(" " + n.s1) }
+        if !isExpr && n.s1 != "" { this.w(" " + n.s1) }
         if n.s2 != "" { this.w(" extends " + n.s2) }
         this.wLn(" {")
         this.indent += 1
