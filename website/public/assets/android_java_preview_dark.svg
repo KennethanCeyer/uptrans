@@ -1,31 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="780" height="434" viewBox="0 0 780 434">
   <style>
-    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #e4e4e7; }
-    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
-    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #e4e4e7; }
-    .kw { fill: #d2a8ff; font-weight: 600; }
-    .ty { fill: #79c0ff; font-weight: 600; }
-    .fn { fill: #d2a8ff; }
-    .st { fill: #7ee787; }
-    .nm { fill: #ffa657; font-weight: 600; }
-    .an { fill: #f2cc60; font-weight: 600; }
-    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
+    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #F2F5FA; }
+    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7A8496; }
+    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F2F5FA; }
+    .kw { fill: #6EB8FF; font-weight: 600; }
+    .ty { fill: #7BE5C2; font-weight: 600; }
+    .fn { fill: #7FE5F2; }
+    .st { fill: #A6E89F; }
+    .nm { fill: #F9C48C; font-weight: 600; }
+    .an { fill: #F7A6BE; font-weight: 600; }
+    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7A8496; }
   </style>
-  <rect width="780" height="434" rx="12" fill="#000000"/>
+  <rect width="780" height="434" rx="12" fill="#0A0C10"/>
   <g transform="translate(22 15) scale(0.85)">
-    <line x1="12.5" y1="6.5" x2="9" y2="1.5" stroke="#e4e4e7" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="23.5" y1="6.5" x2="27" y2="1.5" stroke="#e4e4e7" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z" fill="#e4e4e7"/>
-    <circle cx="14" cy="10.8" r="1.5" fill="#000000"/>
-    <circle cx="22" cy="10.8" r="1.5" fill="#000000"/>
-    <rect x="8" y="16.2" width="20" height="15.2" rx="3.2" fill="#e4e4e7"/>
-    <rect x="2.8" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#e4e4e7"/>
-    <rect x="29.4" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#e4e4e7"/>
-    <rect x="12" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#e4e4e7"/>
-    <rect x="19.8" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#e4e4e7"/>
+    <line x1="12.5" y1="6.5" x2="9" y2="1.5" stroke="#F2F5FA" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="23.5" y1="6.5" x2="27" y2="1.5" stroke="#F2F5FA" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M8 14.5 C8 8.5 12.2 5 18 5 C23.8 5 28 8.5 28 14.5 Z" fill="#F2F5FA"/>
+    <circle cx="14" cy="10.8" r="1.5" fill="#0A0C10"/>
+    <circle cx="22" cy="10.8" r="1.5" fill="#0A0C10"/>
+    <rect x="8" y="16.2" width="20" height="15.2" rx="3.2" fill="#F2F5FA"/>
+    <rect x="2.8" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#F2F5FA"/>
+    <rect x="29.4" y="16.4" width="3.8" height="11.2" rx="1.9" fill="#F2F5FA"/>
+    <rect x="12" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#F2F5FA"/>
+    <rect x="19.8" y="30.5" width="4.2" height="6.5" rx="2.1" fill="#F2F5FA"/>
   </g>
   <text x="60" y="38" class="t">Android SDK (emit-java)</text>
-  <rect x="24" y="64" width="348" height="326" rx="10" fill="#111113"/>
+  <rect x="24" y="64" width="348" height="326" rx="10" fill="#101217"/>
   <text x="42" y="90" class="lbl">SdkDemo.up</text>
   <text x="42" y="118" class="cl" xml:space="preserve"><tspan class="kw">class</tspan> <tspan class="ty">SdkDemo</tspan> : <tspan class="ty">Activity</tspan> {</text>
   <text x="42" y="140" class="cl" xml:space="preserve">  clicks: <tspan class="ty">int</tspan> = <tspan class="nm">0</tspan></text>
@@ -39,8 +39,8 @@
   <text x="42" y="316" class="cl" xml:space="preserve">    })</text>
   <text x="42" y="338" class="cl" xml:space="preserve">  }</text>
   <text x="42" y="360" class="cl" xml:space="preserve">}</text>
-  <g transform="translate(381 218) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#52525b"/></g>
-  <rect x="408" y="64" width="348" height="326" rx="10" fill="#111113"/>
+  <g transform="translate(381 218) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#7A8496"/></g>
+  <rect x="408" y="64" width="348" height="326" rx="10" fill="#101217"/>
   <text x="426" y="90" class="lbl">SdkDemo.java</text>
   <text x="426" y="118" class="cl" xml:space="preserve"><tspan class="kw">class</tspan> <tspan class="ty">SdkDemo</tspan> <tspan class="kw">extends</tspan> <tspan class="ty">Activity</tspan> {</text>
   <text x="426" y="140" class="cl" xml:space="preserve">  <tspan class="kw">public</tspan> <tspan class="ty">int</tspan> clicks = <tspan class="nm">0</tspan>;</text>

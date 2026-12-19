@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="780" height="456" viewBox="0 0 780 456">
   <style>
-    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #e4e4e7; }
-    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
-    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #e4e4e7; }
-    .kw { fill: #d2a8ff; font-weight: 600; }
-    .ty { fill: #79c0ff; font-weight: 600; }
-    .fn { fill: #d2a8ff; }
-    .st { fill: #7ee787; }
-    .nm { fill: #ffa657; font-weight: 600; }
-    .an { fill: #f2cc60; font-weight: 600; }
-    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #a1a1aa; }
+    .t { font: 700 19px 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; fill: #F2F5FA; }
+    .lbl { font: 600 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7A8496; }
+    .cl { font: 400 13px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F2F5FA; }
+    .kw { fill: #6EB8FF; font-weight: 600; }
+    .ty { fill: #7BE5C2; font-weight: 600; }
+    .fn { fill: #7FE5F2; }
+    .st { fill: #A6E89F; }
+    .nm { fill: #F9C48C; font-weight: 600; }
+    .an { fill: #F7A6BE; font-weight: 600; }
+    .ft { font: 500 12.5px 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7A8496; }
   </style>
-  <rect width="780" height="456" rx="12" fill="#000000"/>
-  <g transform="translate(24 18) scale(1.08333)"><path d="M15.778 8.20793C15.3053 8.1711 14.7974 8.28434 14.0197 8.58067C14.085 8.55577 13.2775 8.87173 13.0511 8.95077C12.5494 9.12593 12.1364 9.22198 11.6734 9.22198C11.2151 9.22198 10.7925 9.13042 10.3078 8.96683C10.1524 8.91441 9.99616 8.8564 9.80283 8.7809C9.71993 8.74852 9.41997 8.62947 9.3544 8.60379C8.70626 8.34996 8.34154 8.25434 8.03885 8.26181C6.88626 8.2765 5.79557 8.9421 5.16246 10.0442C3.87037 12.2875 4.58583 16.3428 6.47459 19.075C7.4802 20.5189 8.03062 21.035 8.25199 21.0279C8.4743 21.0183 8.63777 20.9713 9.03567 20.8026C9.11485 20.7689 9.11485 20.7689 9.202 20.7317C10.2077 20.3032 10.9118 20.114 11.9734 20.114C12.9944 20.114 13.6763 20.2997 14.6416 20.7159C14.7302 20.7542 14.7302 20.7542 14.8097 20.7884C15.2074 20.9588 15.3509 20.9962 15.6016 20.9902C15.9591 20.9846 16.4003 20.5726 17.3791 19.1362C17.6471 18.7447 17.884 18.3333 18.0895 17.9168C17.9573 17.8077 17.826 17.6917 17.6975 17.5693C16.4086 16.3408 15.6114 14.6845 15.5895 12.6391C15.5756 11.0186 16.1057 9.61487 16.999 8.45797C16.6293 8.3142 16.2216 8.23805 15.778 8.20793ZM15.9334 6.21398C16.6414 6.26198 18.6694 6.47798 19.9894 8.40998C19.8814 8.46998 17.5654 9.81397 17.5894 12.622C17.6254 15.982 20.5294 17.098 20.5654 17.11C20.5414 17.194 20.0974 18.706 19.0294 20.266C18.1054 21.622 17.1454 22.966 15.6334 22.99C14.1454 23.026 13.6654 22.114 11.9734 22.114C10.2694 22.114 9.74138 22.966 8.33738 23.026C6.87338 23.074 5.76938 21.562 4.83338 20.218C2.92538 17.458 1.47338 12.442 3.42938 9.04597C4.40138 7.35397 6.12938 6.28598 8.01338 6.26198C9.44138 6.22598 10.7974 7.22198 11.6734 7.22198C12.5374 7.22198 14.0854 6.06998 15.9334 6.21398ZM14.7934 4.38998C14.0134 5.32598 12.7414 6.05798 11.5054 5.96198C11.3374 4.68998 11.9614 3.35798 12.6814 2.52998C13.4854 1.59398 14.8294 0.897976 15.9454 0.849976C16.0894 2.14598 15.5734 3.45398 14.7934 4.38998Z" fill="#e4e4e7"/></g>
+  <rect width="780" height="456" rx="12" fill="#0A0C10"/>
+  <g transform="translate(24 18) scale(1.08333)"><path d="M15.778 8.20793C15.3053 8.1711 14.7974 8.28434 14.0197 8.58067C14.085 8.55577 13.2775 8.87173 13.0511 8.95077C12.5494 9.12593 12.1364 9.22198 11.6734 9.22198C11.2151 9.22198 10.7925 9.13042 10.3078 8.96683C10.1524 8.91441 9.99616 8.8564 9.80283 8.7809C9.71993 8.74852 9.41997 8.62947 9.3544 8.60379C8.70626 8.34996 8.34154 8.25434 8.03885 8.26181C6.88626 8.2765 5.79557 8.9421 5.16246 10.0442C3.87037 12.2875 4.58583 16.3428 6.47459 19.075C7.4802 20.5189 8.03062 21.035 8.25199 21.0279C8.4743 21.0183 8.63777 20.9713 9.03567 20.8026C9.11485 20.7689 9.11485 20.7689 9.202 20.7317C10.2077 20.3032 10.9118 20.114 11.9734 20.114C12.9944 20.114 13.6763 20.2997 14.6416 20.7159C14.7302 20.7542 14.7302 20.7542 14.8097 20.7884C15.2074 20.9588 15.3509 20.9962 15.6016 20.9902C15.9591 20.9846 16.4003 20.5726 17.3791 19.1362C17.6471 18.7447 17.884 18.3333 18.0895 17.9168C17.9573 17.8077 17.826 17.6917 17.6975 17.5693C16.4086 16.3408 15.6114 14.6845 15.5895 12.6391C15.5756 11.0186 16.1057 9.61487 16.999 8.45797C16.6293 8.3142 16.2216 8.23805 15.778 8.20793ZM15.9334 6.21398C16.6414 6.26198 18.6694 6.47798 19.9894 8.40998C19.8814 8.46998 17.5654 9.81397 17.5894 12.622C17.6254 15.982 20.5294 17.098 20.5654 17.11C20.5414 17.194 20.0974 18.706 19.0294 20.266C18.1054 21.622 17.1454 22.966 15.6334 22.99C14.1454 23.026 13.6654 22.114 11.9734 22.114C10.2694 22.114 9.74138 22.966 8.33738 23.026C6.87338 23.074 5.76938 21.562 4.83338 20.218C2.92538 17.458 1.47338 12.442 3.42938 9.04597C4.40138 7.35397 6.12938 6.28598 8.01338 6.26198C9.44138 6.22598 10.7974 7.22198 11.6734 7.22198C12.5374 7.22198 14.0854 6.06998 15.9334 6.21398ZM14.7934 4.38998C14.0134 5.32598 12.7414 6.05798 11.5054 5.96198C11.3374 4.68998 11.9614 3.35798 12.6814 2.52998C13.4854 1.59398 14.8294 0.897976 15.9454 0.849976C16.0894 2.14598 15.5734 3.45398 14.7934 4.38998Z" fill="#F2F5FA"/></g>
   <text x="58" y="38" class="t">iOS Swift (emit-swift)</text>
-  <rect x="24" y="64" width="348" height="348" rx="10" fill="#111113"/>
+  <rect x="24" y="64" width="348" height="348" rx="10" fill="#101217"/>
   <text x="42" y="90" class="lbl">ProfileVC.up</text>
   <text x="42" y="118" class="cl" xml:space="preserve"><tspan class="kw">func</tspan> <tspan class="ty">int</tspan>.<tspan class="fn">doubled</tspan>() -&gt; <tspan class="ty">int</tspan> =&gt; <tspan class="kw">it</tspan> * <tspan class="nm">2</tspan></text>
   <text x="42" y="140" class="cl" xml:space="preserve"></text>
@@ -24,12 +24,12 @@
   <text x="42" y="228" class="cl" xml:space="preserve">    <tspan class="kw">super</tspan>.<tspan class="fn">viewDidLoad</tspan>()</text>
   <text x="42" y="250" class="cl" xml:space="preserve">    taps = <tspan class="ty">UserDefaults</tspan>.standard</text>
   <text x="42" y="272" class="cl" xml:space="preserve">      .<tspan class="fn">integer</tspan>(forKey = <tspan class="st">&quot;taps&quot;</tspan>)</text>
-  <text x="42" y="294" class="cl" xml:space="preserve">    lbl.text = <tspan class="st">`Taps: ${taps}`</tspan></text>
+  <text x="42" y="294" class="cl" xml:space="preserve">    lbl.text = <tspan class="st">`Taps: {taps}`</tspan></text>
   <text x="42" y="316" class="cl" xml:space="preserve">  }</text>
   <text x="42" y="338" class="cl" xml:space="preserve">  <tspan class="kw">func</tspan> <tspan class="fn">next</tspan>() -&gt; <tspan class="ty">int</tspan> =&gt; taps.<tspan class="fn">doubled</tspan>()</text>
   <text x="42" y="360" class="cl" xml:space="preserve">}</text>
-  <g transform="translate(381 229) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#52525b"/></g>
-  <rect x="408" y="64" width="348" height="348" rx="10" fill="#111113"/>
+  <g transform="translate(381 229) scale(0.75)"><path d="M16.1716 10.9999L10.8076 5.63589L12.2218 4.22168L20 11.9999L12.2218 19.778L10.8076 18.3638L16.1716 12.9999H4V10.9999H16.1716Z" fill="#7A8496"/></g>
+  <rect x="408" y="64" width="348" height="348" rx="10" fill="#101217"/>
   <text x="426" y="90" class="lbl">ProfileVC.swift</text>
   <text x="426" y="118" class="cl" xml:space="preserve"><tspan class="kw">public</tspan> <tspan class="kw">extension</tspan> <tspan class="ty">Int</tspan> {</text>
   <text x="426" y="140" class="cl" xml:space="preserve">  <tspan class="kw">func</tspan> <tspan class="fn">doubled</tspan>() -&gt; <tspan class="ty">Int</tspan> { <tspan class="kw">self</tspan> * <tspan class="nm">2</tspan> }</text>
