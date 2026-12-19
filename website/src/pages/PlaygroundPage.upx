@@ -7,6 +7,7 @@ import {
     PLAYGROUND_PRESETS
 } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
+import { trackCodeRun } from '../lib/analytics.upx'
 import { PlaygroundEditor } from '../components/PlaygroundEditor.upx'
 import { highlightCode } from '../components/CodeBlock.upx'
 
@@ -412,13 +413,29 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         }
     }, [])
 
-    const runTranspile = useCallback(async (srcCode, targetFile, nextTarget, presetFallback, presetBridge) => {
+    const runTranspile = useCallback(async (srcCode, targetFile, nextTarget, presetFallback, presetBridge, gaMeta) => {
         const resolvedTarget = inferTarget(srcCode, nextTarget)
         const apiTarget = resolvedTarget === "ts" ? "js" : resolvedTarget
         const resolvedFile = inferFilename(srcCode, targetFile, apiTarget)
         const reqId = reqIdRef.current + 1
         reqIdRef.current = reqId
         setLoading(true)
+
+        const emitTelemetry = (ok, engineName, elapsedMs, errMsg, fallbackReason) => {
+            if !gaMeta || !gaMeta.track { return }
+            trackCodeRun({
+                site: "uptrans",
+                surface: "playground",
+                preset: gaMeta.preset || resolvedTarget || "custom",
+                modified: !!gaMeta.modified,
+                code: srcCode,
+                ok: ok,
+                engine: engineName,
+                elapsedMs: elapsedMs,
+                error: errMsg || "",
+                fallbackReason: fallbackReason || "none"
+            })
+        }
 
         const fallbackBridge = presetBridge || (resolvedTarget === "java"
             ? ANDROID_BRIDGE_SUMMARY
@@ -452,6 +469,8 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
 
             if !data.ok {
                 setFilename(outFilename)
+                const errEngine = data.engine || "uptrans emit-" + apiTarget
+                const errText = data.error || "uptrans transpilation failed."
                 setResult({
                     ok: false,
                     target: resolvedTarget,
@@ -460,15 +479,16 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     sourcemap: data.sourcemap || fallbackBridge,
                     output: "",
                     outputError: "",
-                    error: data.error || "uptrans transpilation failed.",
+                    error: errText,
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || "uptrans emit-" + apiTarget,
+                    engine: errEngine,
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(false, errEngine, data.elapsedMs || 0, errText, "none")
                 setLoading(false)
                 return
             }
@@ -476,6 +496,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
             setFilename(outFilename)
 
             if resolvedTarget === "java" || resolvedTarget === "swift" {
+                const eng = data.engine || (resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift")
                 setResult({
                     ok: true,
                     target: resolvedTarget,
@@ -486,15 +507,17 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: "",
                     error: "",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: data.engine || (resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift"),
+                    engine: eng,
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(true, eng, data.elapsedMs || 0, "", "none")
             } else if isUpx {
                 const compiled = compileUpxComponent(emittedCode)
+                const eng = resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js")
                 setResult({
                     ok: true,
                     target: resolvedTarget,
@@ -505,15 +528,17 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: "",
                     error: "",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js"),
+                    engine: eng,
                     filename: outFilename,
                     previewComponent: compiled.component,
                     previewName: compiled.name,
                     previewError: compiled.error,
                     runKey: reqId
                 })
+                emitTelemetry(!compiled.error, eng, data.elapsedMs || 0, compiled.error || "", "none")
             } else {
                 const localRun = runUpInBrowser(srcCode, false)
+                const eng = resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js")
                 setResult({
                     ok: true,
                     target: resolvedTarget,
@@ -524,18 +549,20 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: localRun.ok ? "" : localRun.error,
                     error: "",
                     elapsedMs: data.elapsedMs || 0,
-                    engine: resolvedTarget === "ts" ? "uptrans emit-js (.d.ts)" : (data.engine || "uptrans emit-js"),
+                    engine: eng,
                     filename: outFilename,
                     previewComponent: null,
                     previewName: "",
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(localRun.ok, eng, data.elapsedMs || 0, localRun.ok ? "" : localRun.error, "none")
             }
             setLoading(false)
         } catch (err) {
             if reqId !== reqIdRef.current { return }
             if resolvedTarget === "java" || resolvedTarget === "swift" {
+                const eng = resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift"
                 setResult({
                     ok: true,
                     target: resolvedTarget,
@@ -546,19 +573,21 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: "",
                     error: "",
                     elapsedMs: 1.4,
-                    engine: resolvedTarget === "java" ? "uptrans emit-java --android" : "uptrans emit-swift",
+                    engine: eng,
                     filename: resolvedFile,
                     previewComponent: null,
                     previewName: "",
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(true, eng, 1.4, "", "api_unreachable")
                 setLoading(false)
                 return
             }
             const isUpx = resolvedFile.endsWith(".upx")
             if !isUpx {
                 const fallback = runUpInBrowser(srcCode, false)
+                const eng = resolvedTarget === "ts" ? "local fallback (.d.ts)" : "local fallback"
                 setResult({
                     ok: fallback.ok,
                     target: resolvedTarget,
@@ -569,14 +598,16 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     outputError: fallback.ok ? "" : fallback.error,
                     error: fallback.error,
                     elapsedMs: fallback.elapsedMs || 0,
-                    engine: resolvedTarget === "ts" ? "local fallback (.d.ts)" : "local fallback",
+                    engine: eng,
                     filename: resolvedFile,
                     previewComponent: null,
                     previewName: "",
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(fallback.ok, eng, fallback.elapsedMs || 0, fallback.error || "", "api_unreachable")
             } else {
+                const errMsg = "Unable to reach /api/transpile for .upx compilation."
                 setResult({
                     ok: false,
                     target: resolvedTarget,
@@ -585,7 +616,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     sourcemap: "",
                     output: "",
                     outputError: "",
-                    error: "Unable to reach /api/transpile for .upx compilation.",
+                    error: errMsg,
                     elapsedMs: 0,
                     engine: "uptrans emit-js",
                     filename: resolvedFile,
@@ -594,6 +625,7 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                     previewError: "",
                     runKey: reqId
                 })
+                emitTelemetry(false, "uptrans emit-js", 0, errMsg, "api_unreachable")
             }
             setLoading(false)
         }
@@ -628,7 +660,12 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         const nextT = inferTarget(code, target)
         const nextFile = inferFilename(code, filename, nextT)
         setTarget(nextT)
-        runTranspile(code, nextFile, nextT, "", "")
+        const matched = findMatchingPreset(code)
+        runTranspile(code, nextFile, nextT, "", "", {
+            track: true,
+            preset: presetId || nextT || "custom",
+            modified: !matched
+        })
     }
 
     const selectPreset = (preset) => {
@@ -865,6 +902,9 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
                         onClick={handleRun}
                         disabled={loading}
                         aria-label="Transpile and run source code"
+                        data-ga-event="code_run"
+                        data-ga-site="uptrans"
+                        data-ga-surface="playground"
                     >
                         <span className="pg-run-bar-main">
                             <i className={loading ? "ri-loader-4-line" : "ri-play-fill"} aria-hidden="true" />

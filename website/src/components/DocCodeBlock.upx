@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { highlightCode } from 'wrapup'
 import { runUpInBrowser, transpileUpToJs } from '../lib/upRunner.upx'
+import { trackCodeRun } from '../lib/analytics.upx'
 
 func formatBytes(n) {
     if !n || n <= 0 { return "" }
@@ -95,13 +96,25 @@ export func DocCodeBlock({
             const htmlPreview = tgt === "ui_dsl" && runRes.ok && runRes.output.indexOf("<") >= 0
                 ? runRes.output
                 : ""
-            setLiveResult({
+            const liveObj = {
                 ok: runRes.ok,
                 engine: apiData && apiData.ok ? (apiData.engine + " + sandbox") : "in-browser sandbox",
                 elapsedMs: runRes.elapsedMs,
                 output: runRes.ok ? runRes.output : "",
                 error: runRes.ok ? "" : runRes.error,
                 htmlPreview: htmlPreview
+            }
+            setLiveResult(liveObj)
+            trackCodeRun({
+                site: "uptrans",
+                surface: "code_block",
+                preset: title || tgt || "snippet",
+                modified: editing && draftCode !== code,
+                code: src,
+                ok: liveObj.ok,
+                engine: liveObj.engine,
+                elapsedMs: liveObj.elapsedMs,
+                error: liveObj.error
             })
             setLiveBusy(false)
             return
@@ -110,26 +123,49 @@ export func DocCodeBlock({
         // Non-executable targets (.upx JSX, Java, Swift, .d.ts): live transpile
         if apiData && apiData.ok {
             setLiveOverrideCode(apiData.code || apiData.js || "")
-            setLiveResult({
+            const okObj = {
                 ok: true,
                 engine: apiData.engine || ("uptrans emit-" + tgt),
                 elapsedMs: apiData.elapsedMs,
                 output: "Transpiled cleanly (" + String((apiData.code || "").length) + " bytes).",
                 error: "",
                 htmlPreview: ""
+            }
+            setLiveResult(okObj)
+            trackCodeRun({
+                site: "uptrans",
+                surface: "code_block",
+                preset: title || tgt || "snippet",
+                modified: editing && draftCode !== code,
+                code: src,
+                ok: true,
+                engine: okObj.engine,
+                elapsedMs: okObj.elapsedMs
             })
             setLiveBusy(false)
             return
         }
 
         if apiData && !apiData.ok && apiData.error {
-            setLiveResult({
+            const errObj = {
                 ok: false,
                 engine: apiData.engine || ("uptrans emit-" + tgt),
                 elapsedMs: apiData.elapsedMs || 0,
                 output: "",
                 error: apiData.error,
                 htmlPreview: ""
+            }
+            setLiveResult(errObj)
+            trackCodeRun({
+                site: "uptrans",
+                surface: "code_block",
+                preset: title || tgt || "snippet",
+                modified: editing && draftCode !== code,
+                code: src,
+                ok: false,
+                engine: errObj.engine,
+                elapsedMs: errObj.elapsedMs,
+                error: errObj.error
             })
             setLiveBusy(false)
             return
@@ -150,14 +186,38 @@ export func DocCodeBlock({
                     error: "",
                     htmlPreview: ""
                 })
+                trackCodeRun({
+                    site: "uptrans",
+                    surface: "code_block",
+                    preset: title || tgt || "snippet",
+                    modified: editing && draftCode !== code,
+                    code: src,
+                    ok: true,
+                    engine: "local_transpiler",
+                    elapsedMs: ms,
+                    fallbackReason: "api_unreachable"
+                })
             } catch (err) {
+                const errMsg = err && err.message ? err.message : String(err)
                 setLiveResult({
                     ok: false,
                     engine: "local transpiler",
                     elapsedMs: 0,
                     output: "",
-                    error: err && err.message ? err.message : String(err),
+                    error: errMsg,
                     htmlPreview: ""
+                })
+                trackCodeRun({
+                    site: "uptrans",
+                    surface: "code_block",
+                    preset: title || tgt || "snippet",
+                    modified: editing && draftCode !== code,
+                    code: src,
+                    ok: false,
+                    engine: "local_transpiler",
+                    elapsedMs: 0,
+                    error: errMsg,
+                    fallbackReason: "api_unreachable"
                 })
             }
         } else {
@@ -168,6 +228,16 @@ export func DocCodeBlock({
                 output: "Verified verbatim uptrans output displayed in Output pane. Open in Playground for full interactive multi-target editing.",
                 error: "",
                 htmlPreview: ""
+            })
+            trackCodeRun({
+                site: "uptrans",
+                surface: "code_block",
+                preset: title || tgt || "snippet",
+                modified: editing && draftCode !== code,
+                code: src,
+                ok: true,
+                engine: "uptrans_snapshot_" + tgt,
+                elapsedMs: 0.1
             })
         }
         setLiveBusy(false)
@@ -220,6 +290,9 @@ export func DocCodeBlock({
                             onClick={handleLiveAction}
                             disabled={liveBusy}
                             aria-label={canExecute ? "Live transpile and run snippet" : "Live transpile snippet"}
+                            data-ga-event="code_run"
+                            data-ga-site="uptrans"
+                            data-ga-surface="code_block"
                         >
                             <i className={liveBusy ? "ri-loader-4-line" : "ri-play-fill"} aria-hidden="true" />
                             <span>{liveBusy ? "Running..." : (canExecute ? "Run Live" : "Transpile")}</span>

@@ -6,6 +6,7 @@ import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 import { UPTRANS_HOME_CAST } from '../data/casts.upx'
 import { PLAYGROUND_PRESETS } from '../data/presets.upx'
 import { runUpInBrowser } from '../lib/upRunner.upx'
+import { trackCodeRun } from '../lib/analytics.upx'
 import { highlightCode } from '../components/CodeBlock.upx'
 
 func looksLikeHtml(text) {
@@ -196,7 +197,19 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
     }
 
     const runHero = () => {
-        setHeroResult(runUpInBrowser(activeHero.code, false))
+        const res = runUpInBrowser(activeHero.code, false)
+        setHeroResult(res)
+        trackCodeRun({
+            site: "uptrans",
+            surface: "hero",
+            preset: activeHero.id || "hero",
+            modified: false,
+            code: activeHero.code,
+            ok: res.ok,
+            engine: "uptrans_browser",
+            elapsedMs: res.elapsedMs,
+            error: res.error
+        })
     }
 
     return <div>
@@ -258,7 +271,7 @@ export func HomePage({ navigate, openPlaygroundWith, theme, onZoomImage }) {
 
                         <pre className="hero-runner-code"><code>{highlightCode(activeHero.code, "up")}</code></pre>
 
-                        <button type="button" className="pg-run-bar" onClick={runHero}>
+                        <button type="button" className="pg-run-bar" onClick={runHero} data-ga-event="code_run" data-ga-site="uptrans" data-ga-surface="hero">
                             <span className="pg-run-bar-main">
                                 <i className="ri-play-fill" aria-hidden="true" />
                                 <span>Transpile & Run {activeHero.file}</span>
