@@ -77,6 +77,16 @@ func buildIndex() {
                     blob = blob + " " + sec.table.rows[r].join(" ")
                 }
             }
+            if sec.steps {
+                for (let s = 0; s < sec.steps.length; s = s + 1) {
+                    blob = blob + " " + sec.steps[s].title + " " + sec.steps[s].text
+                }
+            }
+            if sec.pitfalls {
+                for (let pf = 0; pf < sec.pitfalls.length; pf = pf + 1) {
+                    blob = blob + " " + sec.pitfalls[pf].title + " " + sec.pitfalls[pf].symptom + " " + sec.pitfalls[pf].fix
+                }
+            }
             items.push({
                 id: "sec-" + ch.slug + "-" + sec.id,
                 kind: "section",

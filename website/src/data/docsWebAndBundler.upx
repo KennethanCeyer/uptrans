@@ -1,0 +1,672 @@
+// Documentation chapters: React & Web UI + Bundler & Assets (8 chapters)
+import { UPTRANS_HOME_CAST } from './casts.upx'
+
+export const DOC_CHAPTERS_WEB_AND_BUNDLER = [
+    {
+        slug: "upx-jsx",
+        group: "React & Web UI",
+        title: ".upx JSX Syntax",
+        subtitle: "Decoupled JSX plugin with automatic React runtime transform",
+        description: "Author declarative UI components in .upx files using uptrans's decoupled JSX plugin while keeping plain .up modules 100% pure up syntax.",
+        related: ["react-hooks", "ssr-hydration", "ui-dsl", "plugins-hooks"],
+        sections: [
+            {
+                id: "jsx-how-it-maps",
+                heading: "How .upx JSX Lowers to React Automatic Runtime",
+                body: "JSX parsing is isolated inside plugins/jsx/jsx_plugin.up and activates only for .upx, .usx, .tsx, and .jsx extensions. Lowercase tags emit string intrinsics (\"div\"), capitalized tags emit component references (Badge), and fragments lower to Fragment from react/jsx-runtime with zero manual React imports required.",
+                table: {
+                    headers: [".upx JSX Syntax", "Emitted ES2022 JS", "Details"],
+                    rows: [
+                        ["<div className=\"card\">{title}</div>", "_jsx(\"div\", { className: \"card\", children: title })", "Single child uses _jsx; multiple children emit _jsxs."],
+                        ["<><h1>A</h1><p>B</p></>", "_jsxs(_Fragment, { children: [...] })", "Fragments emit zero extra DOM wrapper nodes."],
+                        ["<Badge label={name} active />", "_jsx(Badge, { label: name, active: true })", "Shorthand boolean attributes default to true."],
+                        ["<input {...props} />", "_jsx(\"input\", { ...props })", "Spread attributes lower directly to ES2022 object spread."]
+                    ]
+                }
+            },
+            {
+                id: "jsx-example",
+                heading: "Live .upx Component Lowering",
+                body: "Inspect the exact React 19 automatic runtime JavaScript emitted by uptrans emit-js from a typed .upx component. Click Live Transpile to re-run against the compiler or open in Playground.",
+                codeTitle: "StatusCard.upx",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "js",
+                outputKey: "upx-jsx/jsx-example",
+                emitTargets: ["js", "dts"],
+                code: `export func StatusBadge({ label, ready }) {
+    return <span className={ready ? "badge is-ready" : "badge"}>
+        {label}
+    </span>
+}
+
+export func StatusCard({ title, items }) {
+    return <section className="status-card">
+        <header className="status-head">
+            <h3>{title}</h3>
+            <StatusBadge label="Live" ready />
+        </header>
+        <ul>
+            {items.map((item) => <li key={item}>{item}</li>)}
+        </ul>
+    </section>
+}`
+            },
+            {
+                id: "jsx-authoring-steps",
+                heading: "Authoring Clean .upx Files",
+                steps: [
+                    { title: "Keep pure logic in .up, markup in .upx", text: "Put models, formatters, and data pipelines in .up files so they stay reusable across native LLVM, Node.js, Android, and iOS." },
+                    { title: "Use standard ES imports between .upx and .up", text: "Import helpers directly with extensions (import { formatClock } from './duration.up')." },
+                    { title: "Rely on uptrans lsp for prop validation", text: "The built-in LSP inspects JSX component props in .upx and flags unknown, mistyped, or missing required props live." }
+                ]
+            },
+            {
+                id: "jsx-decision",
+                heading: "Choosing Between .upx JSX and ui_dsl",
+                table: {
+                    headers: ["Requirement", "Use .upx (JSX + React 19)", "Use ui_dsl (.up)"],
+                    rows: [
+                        ["Interactive client state & hooks", "Best fit (full React 19 reconciliation)", "Manual DOM updates required"],
+                        ["Cross-compiling to native LLVM binary", "Web/Node.js target only", "Compiles identically to native binary and JS"],
+                        ["Zero third-party runtime dependencies", "Links react / react-dom from node_modules", "Zero external packages required"]
+                    ]
+                }
+            },
+            {
+                id: "jsx-pitfalls",
+                heading: ".upx JSX Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Regex literals colliding with JSX closing tags",
+                        symptom: "Parser misinterprets /pattern/g inside a .upx expression as a closing JSX slash.",
+                        fix: "Construct regular expressions with new RegExp(\"pattern\", \"g\") inside .upx files."
+                    },
+                    {
+                        title: "Raw HTML entities inside JSX text strings",
+                        symptom: "Escaped entities render literally when double-encoded during SSR.",
+                        fix: "Write plain Unicode characters or JS string expressions like {\"<in.up>\"} inside JSX text nodes."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "react-hooks",
+        group: "React & Web UI",
+        title: "React 19 Components & Hooks",
+        subtitle: "useState, useEffect, useMemo, and typed event handlers in .upx",
+        description: "Build interactive React 19 interfaces in .upx using hooks, derived state, keyboard accessibility, and clean Light/Dark monochrome styling.",
+        related: ["upx-jsx", "ssr-hydration", "web-bundle", "lsp"],
+        sections: [
+            {
+                id: "rh-mapping",
+                heading: "How Hooks and Event Handlers Lower in .upx",
+                body: "Destructured array bindings (const [count, setCount] = useState(0)), dependency arrays, arrow callbacks, and memoized selectors emit straight to ES2022 without wrapping hooks in proxy layers, keeping React 19 Fast Refresh and hook rules 100% intact.",
+                preview: {
+                    light: "/assets/docs_react_hooks_light.png",
+                    dark: "/assets/docs_react_hooks_dark.png",
+                    alt: "Real Chromium capture of a React 19 .upx FilterableTaskList component in Light and Dark themes",
+                    caption: "Real headless Chromium capture of FilterableTaskList.upx bundled by uptrans web bundle in Light (#FFFFFF) and Dark (#000000) themes."
+                }
+            },
+            {
+                id: "rh-example",
+                heading: "Interactive React 19 Hooks Component",
+                body: "This self-contained .upx component uses useState and useMemo to filter tasks and update counts. Inspect the real uptrans ES2022 output side-by-side.",
+                codeTitle: "FilterableTaskList.upx",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "js",
+                outputKey: "react-hooks/rh-example",
+                emitTargets: ["js"],
+                code: `import { useMemo, useState } from 'react'
+
+const SEED_TASKS = [
+    { id: 1, title: "Emit ES2022 & .d.ts", done: true },
+    { id: 2, title: "Verify VLQ Source Map v3", done: true },
+    { id: 3, title: "Split dynamic import() chunks", done: false }
+]
+
+export func FilterableTaskList() {
+    const [filter, setFilter] = useState("all")
+    const [tasks, setTasks] = useState(SEED_TASKS)
+
+    const visible = useMemo(() => {
+        if filter === "all" { return tasks }
+        const wantDone = filter === "done"
+        return tasks.filter((t) => t.done === wantDone)
+    }, [tasks, filter])
+
+    const toggleTask = (id) => {
+        setTasks((prev) => prev.map((t) => t.id === id ? { ...t, done: !t.done } : t))
+    }
+
+    return <section className="task-panel">
+        <div className="task-tabs" role="tablist">
+            <button type="button" onClick={() => setFilter("all")}>All ({tasks.length})</button>
+            <button type="button" onClick={() => setFilter("open")}>Open</button>
+            <button type="button" onClick={() => setFilter("done")}>Done</button>
+        </div>
+        <ul>
+            {visible.map((t) => <li key={t.id}>
+                <button type="button" onClick={() => toggleTask(t.id)}>
+                    {t.done ? "[x] " : "[ ] "}{t.title}
+                </button>
+            </li>)}
+        </ul>
+    </section>
+}`
+            },
+            {
+                id: "rh-steps",
+                heading: "Structuring React 19 Apps with uptrans",
+                steps: [
+                    { title: "Keep hooks unconditionally at the top level", text: "Follow standard React hook ordering inside every exported .upx function component." },
+                    { title: "Use functional state updates for async/event callbacks", text: "Prefer setTasks((prev) => ...) over closing over stale local variables." },
+                    { title: "Guard browser globals inside useEffect", text: "Check typeof window !== \"undefined\" before touching localStorage, document, or matchMedia so SSR pre-rendering stays deterministic." }
+                ]
+            },
+            {
+                id: "rh-pitfalls",
+                heading: "React Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Accessing window or localStorage during initial render",
+                        symptom: "ReferenceError: window is not defined during Node.js SSR prerendering.",
+                        fix: "Initialize state with a deterministic default (such as \"light\") and synchronize browser preferences inside useEffect."
+                    },
+                    {
+                        title: "Missing react/jsx-runtime in node_modules",
+                        symptom: "uptrans web bundle warns that react/jsx-runtime cannot be resolved.",
+                        fix: "Run npm install react react-dom in the project directory before bundling .upx components."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "ssr-hydration",
+        group: "React & Web UI",
+        title: "SSR & Hydration",
+        subtitle: "Pre-render routes with emit-js and hydrate with web bundle",
+        description: "Combine uptrans emit-js for Node.js renderToString pre-rendering with uptrans web bundle for client hydrateRoot attachment—the exact architecture powering uptrans.uplang.dev.",
+        related: ["react-hooks", "web-bundle", "source-maps", "static-assets"],
+        sections: [
+            {
+                id: "ssr-architecture",
+                heading: "The Dual-Pipeline SSR Architecture",
+                body: "Server-side rendering in uptrans requires zero framework magic or custom Node.js loader hooks. You run two native commands: uptrans web bundle produces the minified browser bundle, and uptrans emit-js mirrors src/ into .ssr/ as plain ES2022 modules that Node.js imports directly and passes to react-dom/server.",
+                steps: [
+                    { title: "1. Bundle the browser client entry", text: "Run uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html --public-dir public." },
+                    { title: "2. Emit plain ES2022 modules for Node.js", text: "Run uptrans emit-js src -o .ssr --no-check so Node.js can dynamically import .ssr/ssr.js without a loader." },
+                    { title: "3. Pre-render every route with renderToString", text: "Call ssrMod.renderRoute(route) for each URL, inject title/meta/OG/JSON-LD tags and HTML into dist/<route>/index.html, and write sitemap.xml." },
+                    { title: "4. Hydrate seamlessly in the browser", text: "In src/main.upx, call hydrateRoot(root, <App />) when pre-rendered markup is present and fall back to createRoot during dev." }
+                ],
+                preview: {
+                    light: "/assets/docs_ssr_hydration_light.png",
+                    dark: "/assets/docs_ssr_hydration_dark.png",
+                    alt: "Real Chromium capture of an SSR pre-rendered and client-hydrated .upx page in Light and Dark themes",
+                    caption: "Real Chromium capture of a pre-rendered uptrans SSR page hydrated via React 19 hydrateRoot in Light and Dark themes."
+                }
+            },
+            {
+                id: "ssr-entry-example",
+                heading: "SSR Entry Module (ssr.upx) & Emitted Node.js Output",
+                body: "uptrans compiles ssr.upx to clean ES2022 that Node.js imports with native ESM. Inspect the real emitted JavaScript below.",
+                codeTitle: "src/ssr.upx",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "js",
+                outputKey: "ssr-hydration/ssr-entry-example",
+                emitTargets: ["js"],
+                code: `import { renderToString } from 'react-dom/server'
+import { App } from './App.upx'
+
+export func renderRoute(routePath) {
+    return renderToString(<App initialPath={routePath} />)
+}
+
+export func getPrerenderRoutes() {
+    return [
+        { path: "/", title: "Home" },
+        { path: "/docs/quick-start", title: "Quick Start" }
+    ]
+}`
+            },
+            {
+                id: "ssr-decision",
+                heading: "Static Pre-Rendering vs Dynamic SSR",
+                table: {
+                    headers: ["Pattern", "How to Run", "Best Fit"],
+                    rows: [
+                        ["Build-time SSG / Pre-rendering", "emit-js -> .ssr + Node script writing dist/*/index.html", "Docs, marketing sites, blogs on GCS/Cloudflare/Vercel CDN."],
+                        ["Request-time Node.js SSR", "emit-js -> .ssr imported inside Express/Fastify/Hono handler", "Authenticated dashboards and personalized pages."],
+                        ["Pure Client SPA", "web bundle only (createRoot)", "Internal tools or offline local web apps without SEO needs."]
+                    ]
+                }
+            },
+            {
+                id: "ssr-pitfalls",
+                heading: "SSR & Hydration Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "React Hydration Mismatch (#418) from non-deterministic values",
+                        symptom: "Console warning: Text content did not match server-rendered HTML.",
+                        fix: "Never call Date.now(), Math.random(), or performance.now() during initial render; compute runtime metrics only inside effects or user events."
+                    },
+                    {
+                        title: "Importing .css files in modules loaded by Node.js SSR",
+                        symptom: "Node.js fails importing .ssr/App.js because Node cannot parse raw .css imports.",
+                        fix: "Keep import './styles/global.css' strictly inside src/main.upx (client entry) and never inside App.upx or shared pages."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "ui-dsl",
+        group: "React & Web UI",
+        title: "Receiver UI DSL (ui_dsl)",
+        subtitle: "Pure .up escaped HTML trees without JSX or React",
+        description: "Construct XSS-safe HTML trees in pure .up using standard receiver methods—compiles identically to native LLVM binaries and ES2022 JavaScript with zero external dependencies.",
+        related: ["upx-jsx", "emit-js", "compiler-pipeline", "web-bundle"],
+        sections: [
+            {
+                id: "uidsl-mapping",
+                heading: "How ui_dsl Works Without JSX",
+                body: "src/ui_dsl.up builds an in-memory element tree using fluent receiver methods (uiRoot, .attr, .div, .span, .button, .text). Every attribute value, class name, and text node is escaped through uiEscapeHtml (&, <, >, \") during renderHtml() so untrusted strings cannot inject markup.",
+                preview: {
+                    light: "/assets/docs_ui_dsl_light.png",
+                    dark: "/assets/docs_ui_dsl_dark.png",
+                    alt: "Real browser capture of HTML rendered by uptrans ui_dsl in Light and Dark themes",
+                    caption: "Real headless Chromium render of the HTML emitted by uptrans emit-js + ui_dsl in Light (#FFFFFF) and Dark (#000000) themes."
+                }
+            },
+            {
+                id: "uidsl-live-example",
+                heading: "Live ui_dsl Example & Rendered HTML",
+                body: "Click Live Transpile & Run below to execute this pure .up UI tree in the browser sandbox and inspect both the escaped HTML string and live rendered preview.",
+                codeTitle: "release_card.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "ui_dsl",
+                outputKey: "ui-dsl/uidsl-live-example",
+                emitTargets: ["ui_dsl", "js"],
+                code: `import uiRoot from ui_dsl
+
+func renderReleaseCard(version: str, sizeKb: int) -> str {
+    card = uiRoot("section", "uptrans-card").attr("data-version", version)
+    head = card.div("uptrans-card-head")
+    head.span("uptrans-card-title", \`uptrans {version}\`)
+    head.span("uptrans-card-meta", \`{sizeKb} KB native\`)
+    body = card.div("uptrans-card-body")
+    body.text("Zero-dependency ES2022, Android, and iOS transpiler.")
+    actions = card.div("uptrans-card-actions")
+    actions.button("uptrans-btn-primary", "Install").attr("type", "button")
+    actions.button("uptrans-btn-secondary", "Read Docs").attr("type", "button")
+    return card.renderHtml()
+}
+
+func main() {
+    print(renderReleaseCard("v0.2.2", 1420))
+}`
+            },
+            {
+                id: "uidsl-api",
+                heading: "UiElement Receiver API",
+                table: {
+                    headers: ["Method", "Returns", "Behavior"],
+                    rows: [
+                        ["uiRoot(tag, cls)", "UiElement", "Creates a root HTML tag with an optional class attribute."],
+                        ["el.attr(key, val)", "UiElement", "Sets an HTML-escaped attribute and returns el for chaining."],
+                        ["el.child(node)", "UiElement", "Appends an existing UiElement child and returns el."],
+                        ["el.div(cls)", "UiElement", "Creates and appends a <div> child, returning the new child."],
+                        ["el.span(cls, text)", "UiElement", "Creates and appends a <span> with escaped text."],
+                        ["el.button(cls, label)", "UiElement", "Creates and appends a <button> with escaped label."],
+                        ["el.text(val)", "UiElement", "Appends an escaped #text child node."],
+                        ["el.renderHtml()", "str", "Serializes the tree into a single HTML string."]
+                    ]
+                }
+            },
+            {
+                id: "uidsl-pitfalls",
+                heading: "ui_dsl Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Chaining .div() when intending to add sibling elements",
+                        symptom: "Second element nests inside the first <div> instead of sitting beside it.",
+                        fix: "Remember that .div() returns the new child element; keep a variable reference to the parent container (card.div(...); card.div(...)) for siblings."
+                    },
+                    {
+                        title: "Passing raw HTML strings into .text()",
+                        symptom: "Tags appear literally as <strong> in the browser.",
+                        fix: "This is intentional XSS protection via uiEscapeHtml; build nested tags with .span() / .div() / .child() instead."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "web-bundle",
+        group: "Bundler & Assets",
+        title: "Web Bundler (web bundle)",
+        subtitle: "Zero-dep bundling, tree-shaking, code splitting, and manifest hashing",
+        description: "Bundle full browser applications—including node_modules, AST tree-shaking, dynamic import() code splitting, scope hoisting, minification, and Source Map v3—in milliseconds without esbuild, Vite, or Webpack.",
+        related: ["static-assets", "source-maps", "watch-dev", "ssr-hydration"],
+        sections: [
+            {
+                id: "wb-architecture",
+                heading: "Inside the 3-Stage Native Bundler",
+                body: "uptrans web bundle splits bundling into three clean stages compiled to native machine code: bundle_graph.up discovers static and dynamic import() edges and reads package.json sideEffects; bundle_opt.up runs AST tree-shaking, common chunk planning, scope hoisting, and identifier mangling; bundle_emit.up compiles modules across up to 8 parallel workers and streams Base64 VLQ source maps.",
+                steps: [
+                    { title: "1. Graph discovery & npm resolution", text: "Walks .up/.upx/.js/.mjs/.cjs/.css imports and resolves node_modules packages via src/npm_linker.up." },
+                    { title: "2. AST tree-shaking & code splitting", text: "Drops unused exports and side-effect-free dead code (--tree-shake), and splits dynamic import() targets plus shared modules into lazy/common chunks (--splitting)." },
+                    { title: "3. Scope hoisting, minification & content hashing", text: "Inlines acyclic modules into a flat scope (automatically falling back to a module table on circular graphs), minifies JS/CSS, and writes content-hashed filenames + manifest.json (--hash --manifest)." }
+                ],
+                preview: {
+                    cast: UPTRANS_HOME_CAST,
+                    castTitle: "uptrans web bundle & emit-js",
+                    alt: "Interactive terminal playback of uptrans emit-js, web bundle, and check",
+                    caption: "Real terminal workflow: single-file emit-js with VLQ Source Map v3, native web bundle, and static type checking."
+                }
+            },
+            {
+                id: "wb-tree-shake-example",
+                heading: "Tree-Shaking & Production Minification Example",
+                body: "Unused exported functions and unreachable branches (if false { ... }) are pruned automatically during --tree-shake --minify. Inspect the real minified bundle produced by uptrans web bundle below.",
+                codeTitle: "math_entry.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "web-bundle/wb-tree-shake-example",
+                emitTargets: ["bundle", "js"],
+                code: `export func usedTotal(a: int, b: int) -> int {
+    return a + b
+}
+
+export func unusedLegacyFormatter(x: int) -> str {
+    return \`LEGACY_DEAD_CODE_{x}\`
+}
+
+func main() {
+    if false {
+        print("DEAD_BRANCH_PRUNED")
+    }
+    print("bundle sum:", usedTotal(18, 24))
+}`
+            },
+            {
+                id: "wb-cli-flags",
+                heading: "web bundle Production Flags",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Full production build: tree-shaking + splitting + content hashes + manifest + sourcemaps
+uptrans web bundle src/main.upx \\
+  -o dist \\
+  --minify \\
+  --tree-shake \\
+  --splitting \\
+  --hash \\
+  --manifest \\
+  --sourcemap \\
+  --html index.html \\
+  --public-dir public`,
+                table: {
+                    headers: ["Flag", "Default", "Behavior"],
+                    rows: [
+                        ["-o <out>", "dist", "Output directory or single .js bundle path."],
+                        ["--minify", "disabled", "Minify JS, mangle locals, and minify CSS/inline SVG."],
+                        ["--tree-shake / --no-tree-shake", "enabled", "Prune unused exports, dead branches, and pure unused modules (honors package.json sideEffects)."],
+                        ["--splitting", "disabled", "Split dynamic import() targets into lazy chunks + automatic chunk-common extraction."],
+                        ["--hash", "disabled", "Append 8-char content hashes ([name].[hash].js / .css) for immutable CDN caching."],
+                        ["--manifest", "disabled", "Write dist/manifest.json mapping logical entries to hashed output paths."],
+                        ["--sourcemap / --no-sourcemap", "enabled", "Emit merged multi-module VLQ Source Map v3."],
+                        ["--compress", "disabled", "Emit pre-compressed .gz artifacts alongside bundles."],
+                        ["--html <file> / --public-dir <dir>", "none", "Inject hashed <script>/<link> tags into HTML and copy static public files."]
+                    ]
+                }
+            },
+            {
+                id: "wb-pitfalls",
+                heading: "Bundler Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Side-effectful polyfill module dropped by tree-shaking",
+                        symptom: "An imported setup module with no named bindings disappears in production.",
+                        fix: "Mark it in package.json \"sideEffects\": [\"./src/polyfills.up\", \"*.css\"] so bundle_opt preserves side-effect-only imports."
+                    },
+                    {
+                        title: "Circular imports disabling scope hoisting",
+                        symptom: "Build prints warning: circular import detected: a.up -> b.up -> a.up.",
+                        fix: "The bundle still runs safely via the module registry fallback; extract shared declarations to a third leaf file to restore flat scope hoisting."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "static-assets",
+        group: "Bundler & Assets",
+        title: "Static Assets & CSS Handling",
+        subtitle: "CSS @import inlining, deduplication, url() hashing, and public files",
+        description: "Process stylesheets, fonts, SVGs, images, HTML entry templates, and public directories directly inside uptrans web bundle with zero PostCSS or file-loader configuration.",
+        related: ["web-bundle", "ssr-hydration", "plugins-hooks", "troubleshooting"],
+        sections: [
+            {
+                id: "sa-pipeline",
+                heading: "How plugins/web_assets Processes Styles and Media",
+                body: "Whenever a .up or .upx module imports a .css file, plugins/web_assets/asset_pipeline.up recursively inlines local @import directives (with circular-import guards), deduplicates repeated CSS rule blocks, rewrites relative url(...) paths, and either base64-inlines small assets or emits content-hashed files into dist/assets/.",
+                steps: [
+                    { title: "1. Import CSS from your client entry", text: "Write import './styles/tokens.css' and import './styles/global.css' in src/main.upx." },
+                    { title: "2. Local @import resolution & rule deduplication", text: "Relative @import rules are merged into a single stylesheet; external https:// imports remain untouched." },
+                    { title: "3. Automatic url() inlining vs asset hashing", text: "Files at or below --inline-limit (default 4096 bytes) inline as base64 data URIs; larger .woff2, .png, .webp, and .svg files copy to hashed output paths." },
+                    { title: "4. Public directory passthrough & HTML injection", text: "Pass --public-dir public for root-level files (favicon.svg, og-image.png, robots.txt) and --html index.html to inject final stylesheet and script tags." }
+                ],
+                codeTitle: "styles/card.css",
+                codeLang: "css",
+                code: `@import "./tokens.css";
+
+/* Relative url() references are rewritten, inlined (<= 4 KB), or content-hashed */
+.hero-mark {
+  background-image: url("../assets/grid-dot.svg");
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}`
+            },
+            {
+                id: "sa-decision",
+                heading: "Imported Assets vs --public-dir Decision Matrix",
+                table: {
+                    headers: ["Asset Type", "Recommended Placement", "Why"],
+                    rows: [
+                        ["CSS stylesheets & local @imports", "src/styles/*.css imported from main.upx", "Inlined, deduplicated, minified, and content-hashed into one CSS file."],
+                        ["Small UI icons / patterns (<= 4 KB)", "Referenced via CSS url(...) or JS import", "Automatically base64-inlined to eliminate extra HTTP round-trips."],
+                        ["Favicons, og-image.png, robots.txt, self-hosted fonts", "public/ copied via --public-dir public", "Preserves stable root URLs (/favicon.svg, /og-image.png, /fonts/...)."]
+                    ]
+                }
+            },
+            {
+                id: "sa-cli",
+                heading: "Tuning Asset Thresholds",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Inline assets up to 8 KB, emit hashed files + manifest.json
+uptrans web bundle src/main.upx \\
+  -o dist \\
+  --minify \\
+  --inline-limit 8192 \\
+  --hash \\
+  --manifest \\
+  --html index.html \\
+  --public-dir public`
+            },
+            {
+                id: "sa-pitfalls",
+                heading: "CSS & Asset Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Unresolved @import path left in built CSS",
+                        symptom: "Browser fails to load a local @import URL or refuses stylesheet MIME type.",
+                        fix: "Verify every local @import target exists relative to the importing CSS file; uptrans fails fast on missing local CSS imports."
+                    },
+                    {
+                        title: "Fonts 404 after deploying to a CDN",
+                        symptom: "Custom Gilroy or Roboto Mono falls back to system fonts.",
+                        fix: "Store font files under public/fonts/ and pass --public-dir public so /fonts/*.woff2 paths resolve at the root."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "plugins-hooks",
+        group: "Bundler & Assets",
+        title: "Plugin & Transform Hooks",
+        subtitle: "Decoupled JSX, .d.ts, JS interop, and web asset plugins",
+        description: "Explore how uptrans isolates syntax extensions, TypeScript declaration parsing, npm module resolution, and asset pipelines into clean, composable plugins under plugins/.",
+        related: ["compiler-pipeline", "upx-jsx", "dts-interop", "static-assets"],
+        sections: [
+            {
+                id: "ph-architecture",
+                heading: "Decoupled Plugin Architecture",
+                body: "Core up syntax never absorbs framework-specific rules. Instead, uptrans wires four focused plugins into the compiler and bundler lifecycle so each ecosystem concern can evolve independently.",
+                table: {
+                    headers: ["Plugin Path", "Hook Point", "Responsibility"],
+                    rows: [
+                        ["plugins/jsx/jsx_plugin.up", "Parser & Emitter (.upx/.tsx/.jsx)", "JSX element/fragment parsing, automatic react/jsx-runtime lowering."],
+                        ["plugins/dts/dts_provider.up", "Declaration Loader", "Parses TypeScript .d.ts and @types/* into a neutral TypeRegistry."],
+                        ["plugins/js_interop/js_interop.up", "Module Resolver", "Resolves relative .up/.upx/.ts/.js/.mjs/.cjs imports and declaration priority."],
+                        ["plugins/web_assets/asset_pipeline.up", "Bundler Asset Hook", "CSS @import inlining, rule deduplication, url() rewriting, and base64/hash emission."]
+                    ]
+                }
+            },
+            {
+                id: "ph-npm-linker",
+                heading: "External CJS/ESM Linking via npm_linker.up",
+                body: "When a .up/.upx file imports an npm package (such as react, react-dom/client, or wrapup), src/npm_linker.up reads package.json exports/module/main fields, handles conditional browser/import/default exports, wraps CommonJS modules with deterministic __cjs wrappers, and emits actionable diagnostics if a package or subpath export is missing.",
+                steps: [
+                    { title: "1. Resolve package root & package.json", text: "Walks upward from the importing module to locate node_modules/<pkg>/package.json." },
+                    { title: "2. Match conditional exports map", text: "Evaluates \"browser\" -> \"import\" -> \"module\" -> \"default\" -> \"require\" entries." },
+                    { title: "3. Deterministic traversal & bundling", text: "Sorts directory copies and graph edges deterministically so Linux, macOS, and Windows produce byte-identical bundles." }
+                ]
+            },
+            {
+                id: "ph-example",
+                heading: "Multi-Module Interop Across Plugins",
+                body: "A single .upx module can invoke JSX lowering (plugins/jsx), npm package linking (npm_linker), and TypeScript declaration checks (plugins/dts) simultaneously. Inspect the emitted ES2022 JS and .d.ts below.",
+                codeTitle: "MetricTile.upx",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "js",
+                outputKey: "plugins-hooks/ph-example",
+                emitTargets: ["js", "dts"],
+                code: `## Compact metric tile rendered via React 19 automatic JSX runtime.
+export func MetricTile({ label, value, unit }) {
+    return <div className="metric-tile">
+        <span className="metric-label">{label}</span>
+        <strong className="metric-value tnum">{value}{unit || ""}</strong>
+    </div>
+}`
+            },
+            {
+                id: "ph-pitfalls",
+                heading: "Plugin & Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Subpath import blocked by package.json exports",
+                        symptom: "Warning: cannot resolve package subpath export during web bundle.",
+                        fix: "Import a documented public entry point listed in the package's exports field, or update the package version."
+                    },
+                    {
+                        title: "Mixing JSX into a .up file expecting the JSX plugin",
+                        symptom: "Unexpected token '<' in a .up module.",
+                        fix: "Use the .upx extension whenever JSX tags appear; the JSX plugin intentionally stays disabled on plain .up files."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "watch-dev",
+        group: "Bundler & Assets",
+        title: "Incremental Watch & HMR Graph",
+        subtitle: "WatchGraph reverse-dependency invalidation and live dev workflows",
+        description: "Leverage uptrans's WatchGraph reverse-dependency graph for millisecond incremental rebuilds and wire local dev servers or serverless /api/transpile endpoints cleanly.",
+        related: ["web-bundle", "ssr-hydration", "lsp", "cli-reference"],
+        sections: [
+            {
+                id: "wd-how-it-works",
+                heading: "How WatchGraph Computes Minimal Rebuilds",
+                body: "src/bundle_graph.up maintains a reverse-dependency adjacency map (WatchGraph) recording every importer -> importee edge alongside per-file mtimes and compiled module caches. When a file changes on disk, bundleWatchBuild walks only affected ancestors back to the entry point instead of reparsing untouched node_modules or sibling modules.",
+                steps: [
+                    { title: "1. Initial full graph build", text: "Parses the project graph, compiles all modules in parallel, and snapshots reverse edges in WatchGraph." },
+                    { title: "2. Changed file detection", text: "Given one or more edited paths, WatchGraph marks the changed file and its transitive importers dirty." },
+                    { title: "3. Selective re-emit & HMR invalidation set", text: "Only dirty modules re-run parsing/lowering; unchanged modules reuse cached JS and source map segments, emitting an exact HMR invalidation list." }
+                ]
+            },
+            {
+                id: "wd-dev-workflow",
+                heading: "Local Dev Loop & Live Transpile Endpoint",
+                body: "Because a full 90-module web bundle completes in under 350 ms (and incremental updates in low tens of milliseconds), you can pair uptrans with any lightweight file watcher or static preview server—and expose uptrans over HTTP with website/api/transpile.js for live playgrounds.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Fast dev rebuild (skip minification for sub-20ms turnaround)
+uptrans web bundle src/main.upx -o dist --sourcemap --html index.html --public-dir public --no-check
+
+# Watch src/ with entr or watchexec and rebuild on save
+find src -name '*.up' -o -name '*.upx' -o -name '*.css' | \\
+  entr -c uptrans web bundle src/main.upx -o dist --sourcemap --html index.html --public-dir public --no-check
+
+# Serve dist/ locally
+npx serve dist`
+            },
+            {
+                id: "wd-transpile-api",
+                heading: "Serverless Live Transpile API Contract",
+                body: "The /api/transpile endpoint accepts POST JSON payloads and runs the native uptrans binary in an isolated /tmp sandbox with strict byte and timeout guards—supporting js, dts, java, and swift targets.",
+                codeTitle: "transpile_request.json",
+                codeLang: "json",
+                code: `{
+  "code": "export func double(x: int) -> int => x * 2",
+  "target": "js",
+  "filename": "math.up"
+}`
+            },
+            {
+                id: "wd-decision",
+                heading: "Dev Build vs Production Build Flags",
+                table: {
+                    headers: ["Profile", "Flags", "Goal"],
+                    rows: [
+                        ["Local iterative dev", "--sourcemap --no-minify", "Fastest rebuild latency and readable stack traces."],
+                        ["Staging / PR preview", "--minify --sourcemap --tree-shake --json", "Production fidelity with DevTools debugging and CI telemetry."],
+                        ["Production edge CDN", "--minify --tree-shake --splitting --hash --manifest --compress", "Smallest payloads, long-term immutable caching, pre-gzipped files."]
+                    ]
+                }
+            },
+            {
+                id: "wd-pitfalls",
+                heading: "Watch & Dev Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Browser serves stale cached CSS or JS during local dev",
+                        symptom: "Edits rebuild cleanly on disk, yet the browser still displays old styles.",
+                        fix: "Enable DevTools 'Disable cache' while open, or pass --hash so every rebuild emits a fresh asset URL."
+                    },
+                    {
+                        title: "Stale .ssr/ modules after renaming a .upx file",
+                        symptom: "Node.js SSR script imports a deleted route file left over in .ssr/.",
+                        fix: "Clean .ssr/ before emitting fresh SSR trees (the provided build.mjs script handles this automatically)."
+                    }
+                ]
+            }
+        ]
+    }
+]

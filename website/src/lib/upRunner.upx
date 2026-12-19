@@ -1,22 +1,27 @@
 // Zero-server client-side up -> ES2022 transpiler and sandboxed evaluator.
 
 func stripTypeAnn(sig) {
-    // Strip ": Type" parameter annotations outside strings
+    // Strip ": Type" parameter annotations and optional "?" markers while preserving default "= val"
     let out = ""
     let i = 0
     let n = sig.length
     while i < n {
         const ch = sig[i]
+        if ch === "?" && i + 1 < n && (sig[i + 1] === ":" || sig[i + 1] === "," || sig[i + 1] === " " || sig[i + 1] === "=") {
+            i = i + 1
+            continue
+        }
         if ch === ":" {
             i = i + 1
             let depth = 0
             while i < n {
                 const c = sig[i]
-                if c === "<" || c === "[" || c === "(" { depth = depth + 1 }
-                else if c === ">" || c === "]" || c === ")" {
+                if c === "<" || c === "[" || c === "(" || c === "{" { depth = depth + 1 }
+                else if c === ">" || c === "]" || c === ")" || c === "}" {
                     if depth === 0 { break }
                     depth = depth - 1
-                } else if c === "," && depth === 0 {
+                } else if (c === "," || c === "=") && depth === 0 {
+                    if c === "=" { out = out + " " }
                     break
                 }
                 i = i + 1
@@ -85,6 +90,14 @@ export func transpileUpToJs(source) {
     let inClass = false
     let className = ""
     let classBraceDepth = 0
+    let classMethodVars = new Set()
+    let inSkipBlock = false
+    let skipBraceDepth = 0
+    let inEnum = false
+    let enumName = ""
+    let enumEntries = []
+    let enumNextVal = 0
+    let inBlockComment = false
     let inRecv = false
     let recvBraceDepth = 0
     let recvBuf = []
@@ -105,6 +118,21 @@ export func transpileUpToJs(source) {
 
     for (let i = 0; i < rawLines.length; i = i + 1) {
         let line = rawLines[i]
+        let preTrim = line.trim()
+        if inBlockComment {
+            if preTrim.indexOf("*/") >= 0 { inBlockComment = false }
+            out.push("")
+            continue
+        }
+        if preTrim.startsWith("/*") {
+            if preTrim.indexOf("*/") < 0 { inBlockComment = true }
+            out.push("")
+            continue
+        }
+        if preTrim.startsWith("//") {
+            out.push(line)
+            continue
+        }
         // Strip # line comments outside quotes
         let inQ = ""
         let cIdx = -1
@@ -156,7 +184,7 @@ export func transpileUpToJs(source) {
 
         // Normalize up expressions on the line
         line = line.replace(new RegExp("\\bnil\\b", "g"), "null")
-        line = line.replace(new RegExp("\\?:", "g"), "??")
+        line = line.replace(new RegExp("\\s\\?:\\s", "g"), " ?? ")
         line = line.replace(new RegExp("([0-9A-Za-z_\\)\\]]+)\\s*//\\s*([0-9A-Za-z_\\(]+)", "g"), "Math.trunc(($1) / ($2))")
         line = line.replace(new RegExp("\\bup\\s+([A-Za-z_][A-Za-z0-9_]*\\s*\\([^\\n]*\\))", "g"), "__upFlow(() => ($1))")
         line = line.replace(new RegExp("\\bdown\\s+([A-Za-z_][A-Za-z0-9_]*)", "g"), "__upDown($1)")
@@ -195,8 +223,15 @@ export func transpileUpToJs(source) {
                 inRecv = false
                 recvBuf = []
             } else {
+                const rvElif = new RegExp("^\\}?\\s*else\\s+if\\s+(.+?)\\s*\\{(.*)$").exec(trimmed)
+                const rvIf = new RegExp("^if\\s+(.+?)\\s*\\{(.*)$").exec(trimmed)
                 const rvVar = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^=].*)$").exec(trimmed)
-                if rvVar && rvVar[1] !== "this" {
+                if rvElif {
+                    const lead = trimmed.startsWith("}") ? "} " : ""
+                    recvBuf.push("  " + lead + "else if (" + rvElif[1] + ") {" + rvElif[2])
+                } else if rvIf {
+                    recvBuf.push("  if (" + rvIf[1] + ") {" + rvIf[2])
+                } else if rvVar && rvVar[1] !== "this" {
                     recvBuf.push("  let " + rvVar[1] + " = " + rvVar[2])
                 } else {
                     recvBuf.push("  " + trimmed)
@@ -205,18 +240,83 @@ export func transpileUpToJs(source) {
             continue
         }
 
+        // Skip interface / type blocks
+        if inSkipBlock {
+            for (let k = 0; k < trimmed.length; k = k + 1) {
+                if trimmed[k] === "{" { skipBraceDepth = skipBraceDepth + 1 }
+                else if trimmed[k] === "}" { skipBraceDepth = skipBraceDepth - 1 }
+            }
+            if skipBraceDepth <= 0 { inSkipBlock = false }
+            continue
+        }
+
+        // Enum block lowering
+        if inEnum {
+            if trimmed === "}" {
+                inEnum = false
+                out.push("const " + enumName + " = Object.freeze({ " + enumEntries.join(", ") + " });")
+                enumEntries = []
+                enumNextVal = 0
+                continue
+            }
+            const cleanItem = trimmed.endsWith(",") ? trimmed.slice(0, trimmed.length - 1).trim() : trimmed
+            const eqPos = cleanItem.indexOf("=")
+            if eqPos > 0 {
+                const kName = cleanItem.slice(0, eqPos).trim()
+                const kVal = cleanItem.slice(eqPos + 1).trim()
+                enumEntries.push(kName + ": " + kVal)
+                const num = Number(kVal)
+                if !isNaN(num) { enumNextVal = num + 1 }
+            } else if cleanItem !== "" {
+                enumEntries.push(cleanItem + ": " + String(enumNextVal))
+                enumNextVal = enumNextVal + 1
+            }
+            continue
+        }
+
+        // Interface / type alias declarations (erased at runtime)
+        if !inClass && !inRecv {
+            if new RegExp("^interface\\s+[A-Za-z_]").test(trimmed) {
+                inSkipBlock = true
+                skipBraceDepth = 0
+                for (let k = 0; k < trimmed.length; k = k + 1) {
+                    if trimmed[k] === "{" { skipBraceDepth = skipBraceDepth + 1 }
+                    else if trimmed[k] === "}" { skipBraceDepth = skipBraceDepth - 1 }
+                }
+                if skipBraceDepth <= 0 { inSkipBlock = false }
+                continue
+            }
+            if new RegExp("^type\\s+[A-Za-z_][A-Za-z0-9_<> ,]*=").test(trimmed) {
+                continue
+            }
+            const enumM = new RegExp("^enum\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{$").exec(trimmed)
+            if enumM {
+                inEnum = true
+                enumName = enumM[1]
+                enumEntries = []
+                enumNextVal = 0
+                continue
+            }
+        }
+
         // Match expression start
-        const mm = new RegExp("^(.*?\\b(?:return|=)\\s*)match\\s+(.+?)\\s*\\{$").exec(trimmed)
+        const mm = new RegExp("^(.*?(?:\\breturn|=)\\s*)match\\s+(.+?)\\s*\\{$").exec(trimmed)
         if mm {
             inMatch = true
-            matchPrefix = mm[1]
+            let pref = mm[1]
+            const mvVar = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*$").exec(pref.trim())
+            if mvVar && !declaredVars.has(mvVar[1]) {
+                declaredVars.add(mvVar[1])
+                pref = "let " + mvVar[1] + " = "
+            }
+            matchPrefix = pref
             matchVar = mm[2].trim()
             matchArms = []
             continue
         }
 
-        // Class declaration
-        const clsM = new RegExp("^class\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{$").exec(trimmed)
+        // Class declaration (with optional generic params)
+        const clsM = new RegExp("^class\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\{$").exec(trimmed)
         if clsM {
             inClass = true
             className = clsM[1]
@@ -226,28 +326,42 @@ export func transpileUpToJs(source) {
         }
 
         if inClass {
-            if classBraceDepth === 1 && new RegExp("^[A-Za-z_][A-Za-z0-9_]*\\s*:\\s*[^=]+$").test(trimmed) {
-                continue
+            if classBraceDepth === 1 {
+                const fieldInitM = new RegExp("^(?:(?:public|private|protected|readonly|static)\\s+)*([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*[^=]+=\\s*(.+)$").exec(trimmed)
+                if fieldInitM {
+                    const isStatic = trimmed.indexOf("static ") >= 0
+                    out.push("  " + (isStatic ? "static " : "") + fieldInitM[1] + " = " + fieldInitM[2] + ";")
+                    continue
+                }
+                if new RegExp("^(?:(?:public|private|protected|readonly|static)\\s+)*[A-Za-z_][A-Za-z0-9_]*\\??\\s*:\\s*[^=]+$").test(trimmed) {
+                    continue
+                }
             }
-            const methArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+            const methArrow = new RegExp("^(?:(?:public|private|protected|static|async)\\s+)*func\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>]+)?\\s*=>\\s*(.+)$").exec(trimmed)
             if methArrow && classBraceDepth === 1 {
                 const mName = methArrow[1] === "init" ? "constructor" : methArrow[1]
                 const params = stripTypeAnn(methArrow[2])
                 out.push("  " + mName + "(" + params + ") { return (" + methArrow[3] + "); }")
                 continue
             }
-            const methInline = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
+            const methInline = new RegExp("^(?:(?:public|private|protected|static|async)\\s+)*func\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
             if methInline && classBraceDepth === 1 {
                 const mName = methInline[1] === "init" ? "constructor" : methInline[1]
                 const params = stripTypeAnn(methInline[2])
                 out.push("  " + mName + "(" + params + ") {" + methInline[3] + "}")
                 continue
             }
-            const methM = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{=>]+)?\\s*\\{$").exec(trimmed)
+            const methM = new RegExp("^(?:(?:public|private|protected|static|async)\\s+)*func\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{=>]+)?\\s*\\{$").exec(trimmed)
             if methM && classBraceDepth === 1 {
                 const mName = methM[1] === "init" ? "constructor" : methM[1]
                 const params = stripTypeAnn(methM[2])
                 classBraceDepth = classBraceDepth + 1
+                classMethodVars = new Set()
+                const pParts = params.split(",")
+                for (let p = 0; p < pParts.length; p = p + 1) {
+                    const pn = pParts[p].split("=")[0].trim()
+                    if pn !== "" { classMethodVars.add(pn) }
+                }
                 out.push("  " + mName + "(" + params + ") {")
                 continue
             }
@@ -258,11 +372,32 @@ export func transpileUpToJs(source) {
             if classBraceDepth <= 0 {
                 inClass = false
                 className = ""
+                classMethodVars = new Set()
             }
             let fixed = line
             for (let c = 0; c < classNames.length; c = c + 1) {
                 const cn = classNames[c]
                 fixed = fixed.replace(new RegExp("(?<!new\\s|class\\s)\\b" + cn + "\\(", "g"), "new " + cn + "(")
+            }
+            if classBraceDepth >= 2 {
+                const ft = fixed.trim()
+                const cElif = new RegExp("^\\}?\\s*else\\s+if\\s+(.+?)\\s*\\{(.*)$").exec(ft)
+                const cIf = new RegExp("^if\\s+(.+?)\\s*\\{(.*)$").exec(ft)
+                const cVar = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^=].*)$").exec(ft)
+                if cElif {
+                    const lead = ft.startsWith("}") ? "} " : ""
+                    out.push("    " + lead + "else if (" + cElif[1] + ") {" + cElif[2])
+                    continue
+                }
+                if cIf {
+                    out.push("    if (" + cIf[1] + ") {" + cIf[2])
+                    continue
+                }
+                if cVar && cVar[1] !== "this" && !classMethodVars.has(cVar[1]) {
+                    classMethodVars.add(cVar[1])
+                    out.push("    let " + cVar[1] + " = " + cVar[2])
+                    continue
+                }
             }
             out.push(fixed)
             continue
@@ -293,15 +428,16 @@ export func transpileUpToJs(source) {
             continue
         }
 
-        // Single-line arrow func
-        const fnArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+        // Single-line arrow func (with optional generic params)
+        const fnArrow = new RegExp("^(?:async\\s+)?func\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>]+)?\\s*=>\\s*(.+)$").exec(trimmed)
         if fnArrow {
-            out.push("function " + fnArrow[1] + "(" + stripTypeAnn(fnArrow[2]) + ") { return (" + fnArrow[3] + "); }")
+            const isAsyncA = trimmed.startsWith("async ")
+            out.push((isAsyncA ? "async " : "") + "function " + fnArrow[1] + "(" + stripTypeAnn(fnArrow[2]) + ") { return (" + fnArrow[3] + "); }")
             continue
         }
 
-        // Standard function
-        const fnM = new RegExp("^(?:async\\s+)?func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{]+)?\\s*\\{$").exec(trimmed)
+        // Standard function (with optional generic params)
+        const fnM = new RegExp("^(?:async\\s+)?func\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^\\{]+)?\\s*\\{$").exec(trimmed)
         if fnM {
             const isAsync = trimmed.startsWith("async ")
             out.push((isAsync ? "async " : "") + "function " + fnM[1] + "(" + stripTypeAnn(fnM[2]) + ") {")

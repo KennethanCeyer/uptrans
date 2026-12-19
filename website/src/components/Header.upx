@@ -8,34 +8,30 @@ func UptransBrandSvg() {
 }
 
 export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
-    const webChapters = DOC_CHAPTERS.filter((c) => c.group === "Compiler" || c.group === "Bundler")
-    const mobileChapters = DOC_CHAPTERS.filter((c) => c.group === "Mobile Targets")
-    const toolingChapters = DOC_CHAPTERS.filter((c) => c.group === "Tooling")
+    const coreChapters = DOC_CHAPTERS.filter((c) => c.group === "Getting Started" || c.group === "JavaScript & TypeScript")
+    const webChapters = DOC_CHAPTERS.filter((c) => c.group === "React & Web UI" || c.group === "Bundler & Assets")
+    const mobileAndTooling = DOC_CHAPTERS.filter((c) => c.group === "Mobile Targets" || c.group === "Tooling & Operations")
 
     const docsColumns = [
         {
-            heading: "Web & Compiler",
-            wide: webChapters.length >= 4,
+            heading: "Core & JS / TS",
+            wide: false,
+            items: coreChapters.map((ch) => ({ slug: ch.slug, title: ch.title, subtitle: ch.subtitle, href: "/docs/" + ch.slug }))
+        },
+        {
+            heading: "React, UI & Bundler",
+            wide: true,
             items: webChapters.map((ch) => ({ slug: ch.slug, title: ch.title, subtitle: ch.subtitle, href: "/docs/" + ch.slug }))
         },
         {
-            heading: "Mobile Targets",
+            heading: "Mobile & Tooling",
             wide: false,
-            items: mobileChapters.map((ch) => ({ slug: ch.slug, title: ch.title, subtitle: ch.subtitle, href: "/docs/" + ch.slug }))
-        },
-        {
-            heading: "Tooling & Quick Links",
-            wide: false,
-            items: toolingChapters.map((ch) => ({ slug: ch.slug, title: ch.title, subtitle: ch.subtitle, href: "/docs/" + ch.slug })).concat([
-                { slug: "gallery", title: "Showcase Gallery", subtitle: "Android TODO, React 19, Next.js & iOS apps", href: "/gallery" },
-                { slug: "cli", title: "CLI & Bridge Reference", subtitle: "All emit-js, emit-java, emit-swift & bridge flags", href: "/reference/cli" },
-                { slug: "benchmarks", title: "Web & Mobile Benchmarks", subtitle: "Bundler, Android 14 emulator & iOS Mach-O metrics", href: "/benchmarks" }
-            ])
+            items: mobileAndTooling.map((ch) => ({ slug: ch.slug, title: ch.title, subtitle: ch.subtitle, href: "/docs/" + ch.slug }))
         }
     ]
 
     return <SiteHeader
-        brand={{ name: "uptrans", badge: "v0.1", href: "/", ariaLabel: "uptrans home", logoNode: <UptransBrandSvg /> }}
+        brand={{ name: "uptrans", badge: "v0.2", href: "/", ariaLabel: "uptrans home", logoNode: <UptransBrandSvg /> }}
         navItems={[
             { label: "Install", href: "/install" },
             { label: "Docs", href: "/docs", isDocs: true },
@@ -47,7 +43,7 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
         ]}
         docsColumns={docsColumns}
         docsChapters={DOC_CHAPTERS}
-        defaultDocSlug="emit-js"
+        defaultDocSlug="quick-start"
         route={route}
         navigate={navigate}
         theme={theme}

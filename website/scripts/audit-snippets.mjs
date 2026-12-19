@@ -52,17 +52,19 @@ function inferTarget(source, explicitTarget) {
   return "js";
 }
 
-function hasJsx(code) {
+function hasJsx(code, title) {
+  if (title && title.toLowerCase().endsWith(".upx")) return true;
   if (code.includes("<>") || code.includes("</>")) return true;
   if (/<\/[A-Za-z][A-Za-z0-9._-]*\s*>/.test(code)) {
     if (code.includes("`") && !code.includes("return <") && !code.includes("className=")) return false;
     return true;
   }
+  if (/(?:^|[\s(=,?:[{>&|])<[A-Za-z][A-Za-z0-9._-]*(?:\s+[^<>]*)?\/>/m.test(code)) return true;
   return false;
 }
 
-function compileWithUptrans(bin, tmpDir, id, code, target) {
-  const isJsx = target === "js" && hasJsx(code);
+function compileWithUptrans(bin, tmpDir, id, code, target, title) {
+  const isJsx = target === "js" && hasJsx(code, title);
   const inFile = path.join(tmpDir, `${id}${isJsx ? ".upx" : ".up"}`);
   const outExt = target === "java" ? ".java" : target === "swift" ? ".swift" : ".js";
   const outFile = path.join(tmpDir, `${id}${outExt}`);
@@ -99,6 +101,7 @@ async function main() {
   const { runUpInBrowser } = await import(pathToFileURL(path.join(ssrDir, "lib/upRunner.js")).href);
   const { PLAYGROUND_PRESETS } = await import(pathToFileURL(path.join(ssrDir, "data/presets.js")).href);
   const { DOC_CHAPTERS } = await import(pathToFileURL(path.join(ssrDir, "data/docs.js")).href);
+  const { DOC_OUTPUTS } = await import(pathToFileURL(path.join(ssrDir, "data/docOutputs.js")).href);
   const { GALLERY_ITEMS } = await import(pathToFileURL(path.join(ssrDir, "data/gallery.js")).href);
 
   // Extract HERO_TABS from HomePage.upx source
@@ -147,14 +150,34 @@ async function main() {
       }
     }
 
-    // 3. Docs runnable snippets
+    // 3. Docs structural quality & runnable snippets
+    const slugSet = new Set(DOC_CHAPTERS.map((c) => c.slug));
+    if (DOC_CHAPTERS.length < 18) {
+      failures.push(`DOCS: expected >= 18 chapters, got ${DOC_CHAPTERS.length}`);
+    }
     for (const ch of DOC_CHAPTERS) {
+      if (!Array.isArray(ch.related) || ch.related.length < 2 || ch.related.length > 4) {
+        failures.push(`DOC/${ch.slug}: expected 2-4 related docs, got ${ch.related ? ch.related.length : 0}`);
+      } else {
+        for (const rel of ch.related) {
+          if (!slugSet.has(rel) || rel === ch.slug) {
+            failures.push(`DOC/${ch.slug}: invalid related slug "${rel}"`);
+          }
+        }
+      }
       for (const sec of ch.sections) {
+        if (sec.outputKey) {
+          const arts = DOC_OUTPUTS[sec.outputKey];
+          if (!Array.isArray(arts) || arts.length === 0) {
+            failures.push(`DOC/${ch.slug}#${sec.id}: missing DOC_OUTPUTS entry for "${sec.outputKey}"`);
+          }
+        }
         if (!sec.runnable || !sec.code) continue;
         checked++;
-        const target = inferTarget(sec.code, "");
+        const explicitTgt = sec.liveTarget === "java" || sec.liveTarget === "swift" ? sec.liveTarget : "";
+        const target = inferTarget(sec.code, explicitTgt);
         try {
-          const { isJsx } = compileWithUptrans(bin, tmpDir, `doc_${ch.slug}_${sec.id}`, sec.code, target);
+          const { isJsx } = compileWithUptrans(bin, tmpDir, `doc_${ch.slug}_${sec.id}`, sec.code, target, sec.codeTitle);
           if (target === "js" && !isJsx) {
             const res = runUpInBrowser(sec.code, true);
             if (!res.ok) failures.push(`DOC/${ch.slug}#${sec.id}: runtime error: ${res.error}`);

@@ -11,11 +11,11 @@ const MAX_CODE_BYTES = 16384;
 const MAX_BODY_BYTES = 32768;
 const EXEC_TIMEOUT_MS = 2500;
 const EXEC_MAX_BUFFER = 256 * 1024;
-const TMP_BINARY_PATH = "/tmp/uptrans-0.2.0";
+const TMP_BINARY_PATH = "/tmp/uptrans-0.2.2";
 const UPTRANS_RELEASE_URLS = [
   process.env.UPTRANS_DOWNLOAD_URL,
   "https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64",
-  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.2.0/uptrans-linux-x86_64",
+  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.2.2/uptrans-linux-x86_64",
   "https://github.com/KennethanCeyer/uptrans/releases/download/v0.2.0/uptrans-linux-x86_64",
 ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
 
@@ -318,16 +318,19 @@ export default async function handler(req, res) {
   }
 
   const rawTarget = body && typeof body.target === "string" ? body.target.trim().toLowerCase() : "js";
-  const target = rawTarget === "java" || rawTarget === "swift" ? rawTarget : "js";
+  const target = rawTarget === "java" || rawTarget === "swift" || rawTarget === "dts" ? rawTarget : "js";
   const spec = resolveFileSpec(body.filename, code);
   const runId = crypto.randomUUID();
   const inFile = `/tmp/uptrans-in-${runId}${spec.ext}`;
   const outExt = target === "java" ? ".java" : (target === "swift" ? ".swift" : ".js");
   const outFile = `/tmp/uptrans-out-${runId}${outExt}`;
+  const dtsFile = `/tmp/uptrans-out-${runId}.d.ts`;
   const mapFile = `${outFile}.map`;
   const engineName = target === "java"
     ? "uptrans emit-java --android"
-    : (target === "swift" ? "uptrans emit-swift" : "uptrans emit-js");
+    : (target === "swift"
+      ? "uptrans emit-swift"
+      : (target === "dts" ? "uptrans emit-js --dts" : "uptrans emit-js"));
   const pathMeta = {
     inFile,
     inBase: path.basename(inFile),
@@ -336,7 +339,7 @@ export default async function handler(req, res) {
     mapFile,
     mapBase: path.basename(mapFile),
     safeFilename: spec.filename,
-    safeJsName: `${spec.stem}${outExt}`,
+    safeJsName: `${spec.stem}${target === "dts" ? ".d.ts" : outExt}`,
     safeMapName: `${spec.stem}${outExt}.map`,
   };
 
@@ -365,7 +368,9 @@ export default async function handler(req, res) {
       ? ["emit-java", inFile, "--package", "dev.uplang.sdkdemo", "--android", "-o", outFile]
       : (target === "swift"
         ? ["emit-swift", inFile, "-o", outFile]
-        : ["emit-js", inFile, "-o", outFile, "--sourcemap", "--no-check"]);
+        : (target === "dts"
+          ? ["emit-js", inFile, "-o", outFile, "--dts", "--no-sourcemap", "--no-check"]
+          : ["emit-js", inFile, "-o", outFile, "--sourcemap", "--no-check"]));
 
     await execFileAsync(
       uptransBin,
@@ -378,17 +383,19 @@ export default async function handler(req, res) {
     );
 
     const rawOut = fs.existsSync(outFile) ? fs.readFileSync(outFile, "utf8") : "";
+    const rawDts = target === "dts" && fs.existsSync(dtsFile) ? fs.readFileSync(dtsFile, "utf8") : "";
     const rawMap = target === "js" && fs.existsSync(mapFile) ? fs.readFileSync(mapFile, "utf8") : "";
     const elapsedMs = Math.max(
       0.01,
       Math.round((Number(process.hrtime.bigint() - startNs) / 1e6) * 100) / 100
     );
-    const cleanedOut = sanitizeOutput(rawOut, pathMeta).trimEnd();
+    const cleanedOut = sanitizeOutput(target === "dts" ? rawDts : rawOut, pathMeta).trimEnd();
 
     sendJson(res, 200, {
       ok: true,
       target,
-      js: cleanedOut,
+      js: target === "dts" ? sanitizeOutput(rawOut, pathMeta).trimEnd() : cleanedOut,
+      dts: target === "dts" ? cleanedOut : "",
       code: cleanedOut,
       sourcemap: sanitizeSourceMap(rawMap, pathMeta),
       error: "",
@@ -420,7 +427,7 @@ export default async function handler(req, res) {
       filename: spec.filename,
     });
   } finally {
-    for (const file of [inFile, outFile, mapFile]) {
+    for (const file of [inFile, outFile, dtsFile, mapFile]) {
       try {
         fs.unlinkSync(file);
       } catch {}

@@ -1,0 +1,625 @@
+// Documentation chapters: Getting Started & JavaScript / TypeScript (6 chapters)
+
+export const DOC_CHAPTERS_GETTING_STARTED = [
+    {
+        slug: "quick-start",
+        group: "Getting Started",
+        title: "Quick Start",
+        subtitle: "Install uptrans and compile your first module in 60 seconds",
+        description: "Install the standalone uptrans binary, transpile a .up module to ES2022 JavaScript with TypeScript declarations and Source Map v3, and bundle a browser app with zero JS build dependencies.",
+        related: ["compiler-pipeline", "emit-js", "web-bundle", "cli-reference"],
+        sections: [
+            {
+                id: "qs-install",
+                heading: "Install the Native Binary",
+                body: "uptrans ships as a single native executable compiled with LLVM 18. It does not require Node.js, Webpack, Babel, or Rollup to parse, type-check, transpile, or bundle .up and .upx sources.",
+                steps: [
+                    { title: "Download or build the binary", text: "Install the prebuilt native binary to ~/.local/bin/uptrans or build from source inside an up v0.4.2 workspace." },
+                    { title: "Verify the CLI and version", text: "Run uptrans version to confirm your PATH resolves the native binary." },
+                    { title: "Compile and run your first .up module", text: "Emit ES2022 JavaScript with --sourcemap and --dts, then run it directly in Node.js with native source map stack traces." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Install standalone binary (Linux x86_64 / macOS arm64)
+curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh
+
+# Verify installation
+uptrans version
+
+# Emit ES2022 JS + TypeScript .d.ts + Source Map v3 in one command
+uptrans emit-js src/metrics.up -o dist/metrics.js --dts --sourcemap
+
+# Execute in Node.js with automatic .up stack traces
+node --enable-source-maps dist/metrics.js`
+            },
+            {
+                id: "qs-first-module",
+                heading: "Your First Isomorphic .up Module",
+                body: "Standard up syntax—receiver methods, typed classes, null-coalescing, and template strings—lowers directly to idiomatic ES2022 without a runtime library. Inspect the real uptrans output side-by-side or click Live Run to execute it right in this page.",
+                codeTitle: "metrics.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "quick-start/qs-first-module",
+                emitTargets: ["js", "dts", "sourcemap"],
+                code: `func int.clamp(lo: int, hi: int) -> int {
+    if it < lo { return lo }
+    if it > hi { return hi }
+    return it
+}
+
+export class Budget {
+    limitMs: int
+    label: str
+
+    func init(label: str, limitMs: int) {
+        this.label = label
+        this.limitMs = limitMs
+    }
+
+    func evaluate(actualMs: int) -> str {
+        bounded = actualMs.clamp(0, 1000)
+        status = bounded <= this.limitMs ? "pass" : "over"
+        return \`{this.label}: {bounded}ms ({status})\`
+    }
+}
+
+func main() {
+    b = Budget("cold-bundle", 20)
+    print(b.evaluate(14))
+    print(b.evaluate(42))
+}`
+            },
+            {
+                id: "qs-choose-command",
+                heading: "Which Command Should You Start With?",
+                body: "Pick the CLI subcommand that matches where your code will run. All commands share the same parser, AST, and static checker.",
+                table: {
+                    headers: ["Goal", "Command", "Output Artifacts"],
+                    rows: [
+                        ["Library or Node.js / Next.js module", "uptrans emit-js src -o dist --dts --sourcemap", "ES2022 .js + .d.ts + .js.map"],
+                        ["Browser SPA or React 19 app", "uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html", "Minified JS/CSS bundle + hashed assets + HTML"],
+                        ["Pre-commit / CI type check", "uptrans check src/ --json", "Structured type & syntax diagnostics"],
+                        ["iOS UIKit / SwiftUI or Mach-O core", "uptrans emit-swift / uptrans ios bridge --spm", "Swift 5.9 + UpBridge.h + Package.swift"],
+                        ["Android Activity or NDK .so core", "uptrans emit-java --android / uptrans android bridge --gradle", "Java 8 SDK + JNI thunks + Gradle module"]
+                    ]
+                }
+            },
+            {
+                id: "qs-pitfalls",
+                heading: "Common First-Run Pitfalls",
+                body: "Avoid these three friction points when setting up your first uptrans repository.",
+                pitfalls: [
+                    {
+                        title: "Using .up extension for files containing JSX",
+                        symptom: "Parse error on opening <div ...> tags inside a .up file.",
+                        fix: "Rename files containing JSX markup to .upx so plugins/jsx/jsx_plugin.up activates while keeping pure .up files free of JSX ambiguity."
+                    },
+                    {
+                        title: "Importing CSS inside SSR-only entry points",
+                        symptom: "Node.js throws ERR_UNKNOWN_FILE_EXTENSION on .css when loading .ssr/ output.",
+                        fix: "Import global stylesheets once in the browser entry (src/main.upx) rather than shared SSR components like App.upx."
+                    },
+                    {
+                        title: "Forgetting --no-check on untyped JS interop glue",
+                        symptom: "uptrans emit-js rejects untyped third-party DOM shims without .d.ts companions.",
+                        fix: "Either install @types/<pkg> / add a sibling .up.d.type declaration, or pass --no-check specifically on untyped bootstrap glue."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "compiler-pipeline",
+        group: "Getting Started",
+        title: "Compiler Pipeline Overview",
+        subtitle: "How .up and .upx lower to JS, .d.ts, Java, Swift, and bundles",
+        description: "Understand every stage inside uptrans: lexical scanning, plugin-gated JSX parsing, static checking against .d.ts registries, multi-target code generation, and parallel web bundling.",
+        related: ["quick-start", "emit-js", "web-bundle", "plugins-hooks"],
+        sections: [
+            {
+                id: "cp-stages",
+                heading: "End-to-End Compilation Stages",
+                body: "Every uptrans command runs a deterministic, single-binary pipeline written in pure up. Parsing, symbol resolution, and emission never spawn external Node.js worker processes.",
+                steps: [
+                    { title: "1. File Classification & Parsing (upx_parser + plugins/jsx)", text: "Plain .up files parse with strict up grammar. Files ending in .upx, .usx, .tsx, or .jsx enable the decoupled JSX grammar extension for elements, fragments, and expressions." },
+                    { title: "2. Import Graph & Declaration Loading (plugins/js_interop + plugins/dts)", text: "Relative imports and node_modules packages are resolved from the project root. Companion .up.d.type and TypeScript .d.ts files populate a neutral TypeRegistry." },
+                    { title: "3. Static Type Verification (uptrans check)", text: "Validates identifiers, method receivers, nullable guards, and imported signatures before emitting any target code (unless --no-check is passed)." },
+                    { title: "4. Shared IR & Target Lowering (emit_common + target emitters)", text: "Shared lexical scopes, UTF-16 safe string escaping, generic extraction, and JSDoc harvesting feed emit-js, dts_emit, emit-java, and emit-swift consistently." },
+                    { title: "5. Graph Optimization & Bundling (bundle_graph -> bundle_opt -> bundle_emit)", text: "For web bundle, uptrans runs AST tree-shaking, dynamic import() chunk splitting, scope hoisting, CSS/asset processing, minification, and Base64 VLQ Source Map v3 emission across up to 8 parallel workers." }
+                ],
+                preview: {
+                    light: "/assets/ecosystem_arch_light.svg",
+                    dark: "/assets/ecosystem_arch_dark.svg",
+                    alt: "uptrans multi-target compiler and bundler architecture across Web, Android, and iOS",
+                    caption: "Single .up/.upx frontend lowering cleanly to ES2022 + .d.ts bundles, Android Java 8/JNI, and iOS Swift 5.9/Mach-O."
+                }
+            },
+            {
+                id: "cp-semantic-mapping",
+                heading: "Cross-Target Semantic Mapping",
+                body: "Core up language constructs map predictably across all four code generation targets so shared business logic keeps identical behavior.",
+                table: {
+                    headers: ["up Construct", "ES2022 JS", "TypeScript .d.ts", "Java 8 / Android", "Swift 5.9 / iOS"],
+                    rows: [
+                        ["func int.double() => it * 2", "Helper / receiver call", "Exported function signature", "Static utility method", "public extension Int"],
+                        ["a?.b ?? \"fallback\"", "a?.b ?? \"fallback\"", "string", "Null-checked ternary", "a?.b ?? \"fallback\""],
+                        ["enum State { Ready = 1 }", "Object.freeze({ Ready: 1 })", "export enum State", "public enum State", "public enum State: Int"],
+                        ["async func load() -> int", "async function load()", "Promise<number>", "CompletableFuture<Integer>", "func load() async -> Int"],
+                        ["`val: {x}`", "`val: ${x}`", "string", "(\"val: \" + (x))", "\"val: \\(x)\""]
+                    ]
+                }
+            },
+            {
+                id: "cp-parity-example",
+                heading: "One Source, Multiple Targets",
+                body: "Compile the exact same domain helper to ES2022 JS, TypeScript .d.ts, Java 8, and Swift 5.9. Switch the output tabs on the right to inspect verbatim artifacts emitted by the real uptrans binary.",
+                codeTitle: "policy.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "compiler-pipeline/cp-parity-example",
+                emitTargets: ["js", "dts", "java", "swift"],
+                code: `## SLA health tiers shared across Web, Android, and iOS.
+export enum HealthTier {
+    Fast = 0
+    Degraded = 1
+    Critical = 2
+}
+
+export func classifyLatency(ms: int, budget?: int) -> str {
+    limit = budget ?? 100
+    if ms <= limit {
+        return \`ok ({ms}ms <= {limit}ms)\`
+    }
+    if ms <= limit * 2 {
+        return \`warn ({ms}ms)\`
+    }
+    return \`critical ({ms}ms)\`
+}
+
+func main() {
+    print(HealthTier.Fast, classifyLatency(42, 100))
+    print(HealthTier.Degraded, classifyLatency(160, 100))
+}`
+            },
+            {
+                id: "cp-mode-choice",
+                heading: "Choosing Between emit-js, web bundle, and ui_dsl",
+                body: "Select the smallest pipeline layer that solves your deployment constraints.",
+                table: {
+                    headers: ["Mode", "Best Fit", "Trade-off"],
+                    rows: [
+                        ["emit-js", "Node.js services, SSR modules, Next.js App Router, npm packages", "Preserves 1:1 file structure and ES module imports; relies on host runtime or downstream bundler."],
+                        ["web bundle", "Standalone browser apps, React 19 SPAs, edge static sites", "Self-contained minified bundle with npm linking, tree-shaking, code splitting, and CSS/asset hashing."],
+                        ["ui_dsl", "Isomorphic HTML fragments shared between native LLVM binaries and JS", "Zero JSX or React dependency; imperative receiver chains instead of virtual DOM diffing."],
+                        ["emit-java / emit-swift", "Native Android Activities and iOS UIKit/SwiftUI views", "Zero bridge overhead for UI; pair with native bridge (--gradle / --spm) for heavy CPU kernels."]
+                    ]
+                }
+            },
+            {
+                id: "cp-pitfalls",
+                heading: "Pipeline Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Mixing target-only APIs in shared modules",
+                        symptom: "Importing android.widget.Toast or UIKit in a file compiled with emit-js produces unresolved runtime references.",
+                        fix: "Keep domain models and pure functions in target-agnostic .up files, and isolate platform SDK imports in thin adapter files."
+                    },
+                    {
+                        title: "Expecting circular imports to scope-hoist",
+                        symptom: "Warning: circular import detected during web bundle.",
+                        fix: "uptrans automatically falls back from scope hoisting to the module registry table for safe execution; break cycles by moving shared types into a leaf module."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "emit-js",
+        group: "JavaScript & TypeScript",
+        title: "ES2022 JS Emission (emit-js)",
+        subtitle: "Single-file and directory-tree ES2022 compilation",
+        description: "Compile individual .up/.upx files or full directory trees into clean, readable ES2022 JavaScript with optional TypeScript .d.ts files and Base64 VLQ Source Map v3.",
+        related: ["dts-interop", "source-maps", "type-check", "web-bundle"],
+        sections: [
+            {
+                id: "ej-mapping",
+                heading: "How .up Syntax Maps to ES2022",
+                body: "src/js_emit.up lowers up AST nodes directly to modern ES2022 without helper polyfills for features V8, SpiderMonkey, and JavaScriptCore already support natively. Types are erased cleanly while control flow, classes, async/await, optional chaining, and template strings stay human-readable.",
+                table: {
+                    headers: ["up Feature", "ES2022 Lowering", "Notes"],
+                    rows: [
+                        ["func int.cube() => it * it * it", "Standalone receiver helper function", "No global prototype mutation in emitted modules."],
+                        ["a // b (floor division)", "Math.trunc((a) / (b))", "Preserves integer division semantics in IEEE-754 JS."],
+                        ["match x { 0 => ... _ => ... }", "Strict branch chain / IIFE expression", "Supports both statement and expression positions."],
+                        ["a?.b ?? fallback", "a?.b ?? fallback", "Direct ES2022 optional chaining & nullish coalescing."],
+                        ["Set() / Map()", "new Set() / new Map()", "Automatically inserts ES2022 new operator."],
+                        ["UTF-16 emoji & U+2028/U+2029", "Surrogate pair & line-separator escapes", "Safe for JSON embedding and strict JS parsers."]
+                    ]
+                }
+            },
+            {
+                id: "ej-example",
+                heading: "Live ES2022 Lowering Example",
+                body: "This module combines generics, match expressions, nullish coalescing, floor division, and class constructors. Inspect the verbatim ES2022 output and execute it live.",
+                codeTitle: "duration.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "emit-js/ej-example",
+                emitTargets: ["js", "dts", "sourcemap"],
+                code: `func formatClock(totalSec: int) -> str {
+    mins = totalSec // 60
+    secs = totalSec % 60
+    m = mins < 10 ? \`0{mins}\` : \`{mins}\`
+    s = secs < 10 ? \`0{secs}\` : \`{secs}\`
+    return \`{m}:{s}\`
+}
+
+export func describeStatus(code: int, fallback?: str) -> str {
+    label = match code {
+        200 => "ok"
+        404 => "not-found"
+        500 => "server-error"
+        _ => fallback ?? "unknown"
+    }
+    return \`[{code}] {label}\`
+}
+
+func main() {
+    print(formatClock(125))
+    print(describeStatus(200))
+    print(describeStatus(503, "maintenance"))
+}`
+            },
+            {
+                id: "ej-cli",
+                heading: "Single File vs Directory Tree Emission",
+                body: "Pass a single .up/.upx file to emit one JS module, or pass a source directory to mirror the entire tree (rewriting .up/.upx import specifiers to .js automatically) for Node.js, SSR, or npm publishing.",
+                steps: [
+                    { title: "Single file with .map and .d.ts", text: "uptrans emit-js src/duration.up -o dist/duration.js --dts --sourcemap writes duration.js, duration.d.ts, and duration.js.map." },
+                    { title: "Full directory tree for Node.js or SSR", text: "uptrans emit-js src -o .ssr --no-check mirrors every subdirectory and rewrites relative .up/.upx imports to .js." },
+                    { title: "Machine-readable CI summary", text: "Append --json to emit output file sizes, elapsed milliseconds, warnings, and diagnostics as JSON." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Single module + .d.ts + Source Map v3
+uptrans emit-js src/duration.up -o dist/duration.js --dts --sourcemap
+
+# Mirror an entire source tree for Node.js SSR
+uptrans emit-js src -o .ssr --no-check
+
+# Structured JSON build report for CI pipelines
+uptrans emit-js src/duration.up -o dist/duration.js --json`
+            },
+            {
+                id: "ej-flags",
+                heading: "emit-js Flags Reference",
+                table: {
+                    headers: ["Flag", "Default", "Behavior"],
+                    rows: [
+                        ["-o <out.js|dir>", "<in>.js or dist", "Target JavaScript file path or output directory."],
+                        ["--sourcemap / --no-sourcemap", "enabled", "Control companion .js.map generation and sourceMappingURL."],
+                        ["--dts", "disabled", "Emit companion TypeScript .d.ts declaration file alongside .js."],
+                        ["--no-check", "disabled", "Bypass strict static type-checking before JS emission."],
+                        ["--json", "disabled", "Emit structured JSON summary and diagnostics to stdout."],
+                        ["--no-color", "auto (NO_COLOR)", "Disable ANSI styling in CLI diagnostics."]
+                    ]
+                }
+            },
+            {
+                id: "ej-pitfalls",
+                heading: "JS Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Package.json missing type: module for Node.js",
+                        symptom: "Node.js throws SyntaxError: Cannot use import statement outside a module when running emitted .js.",
+                        fix: "Add \"type\": \"module\" to package.json or emit to a .mjs filename (uptrans emit-js main.up -o main.mjs)."
+                    },
+                    {
+                        title: "Forgetting receiver calls on numeric literals",
+                        symptom: "Writing 4.cube() parses as a floating-point literal syntax error.",
+                        fix: "Wrap integer literals in parentheses: (4).cube(), or bind to a variable first."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "dts-interop",
+        group: "JavaScript & TypeScript",
+        title: "TypeScript .d.ts Emission & Interop",
+        subtitle: "Generate rich .d.ts files and consume npm TypeScript types",
+        description: "Publish typed libraries from .up with emit-js --dts (preserving generics, constraints, unions, optional parameters, and JSDoc) and consume npm .d.ts declarations inside .up/.upx projects.",
+        related: ["emit-js", "type-check", "lsp", "migration"],
+        sections: [
+            {
+                id: "dts-mapping",
+                heading: "How .up Types Map to TypeScript .d.ts",
+                body: "src/dts_emit.up translates exported up declarations into strict TypeScript .d.ts definitions while preserving ## and /** ... */ doc comments as JSDoc so VS Code and tsc consumers get full IntelliSense.",
+                table: {
+                    headers: ["up Declaration", "Emitted TypeScript .d.ts", "Preserved Details"],
+                    rows: [
+                        ["int / float / f64", "number", "Numeric primitives collapse cleanly to TS number."],
+                        ["str / bool / nil", "string / boolean / void", "Exact TypeScript primitive mapping."],
+                        ["T? (nullable)", "T | null", "Preserves explicit nullability for strictNullChecks."],
+                        ["List<T> / Map<K, V>", "T[] / Map<K, V>", "Union elements wrap as Array<A | B>."],
+                        ["async func f() -> T", "export declare function f(): Promise<T>;", "Automatic Promise wrapping for async functions."],
+                        ["<T extends Named>", "<T extends Named>", "Preserves generic bounds, default params, and optional ?."],
+                        ["## Doc line", "/** Doc line */", "Converted directly to standard JSDoc comments."]
+                    ]
+                }
+            },
+            {
+                id: "dts-example",
+                heading: "Generating .d.ts with Generics, Unions & JSDoc",
+                body: "Run uptrans emit-js --dts on any .up library module to produce a drop-in .d.ts file ready for TypeScript projects. Switch between the .d.ts and ES2022 JS tabs to inspect both real outputs.",
+                codeTitle: "repository.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "dts",
+                outputKey: "dts-interop/dts-example",
+                emitTargets: ["dts", "js"],
+                code: `## Status lifecycle for queued jobs.
+export enum JobState {
+    Queued = 0
+    Running = 1
+    Done = 2
+}
+
+/** Minimal entity contract for generic lookups. */
+export interface Identifiable {
+    id: str
+    tag?: str
+}
+
+## Generic repository box with readonly label.
+export class RecordBox<T> {
+    public value: T
+    public readonly kind: str = "record"
+
+    func init(v: T) {
+        this.value = v
+    }
+
+    func unwrap() -> T {
+        return this.value
+    }
+}
+
+## Format an identifiable record with optional suffix and priority.
+export func describeRecord<T extends Identifiable>(item: T, suffix?: str, level: int = 1) -> str | int {
+    tag = suffix ?? "default"
+    return \`{item.id}:{tag}:{level}\`
+}
+
+func main() {
+    box = RecordBox("job-42")
+    print(box.unwrap(), JobState.Running)
+}`
+            },
+            {
+                id: "dts-consuming",
+                heading: "Consuming npm .d.ts Packages in .up",
+                body: "plugins/dts/dts_provider.up parses sibling .d.ts files and node_modules/<pkg>/*.d.ts (including @types/*) into a compiler-neutral TypeRegistry. This lets uptrans check and uptrans lsp type-check React, Express, or Node APIs without bundling the TypeScript compiler.",
+                steps: [
+                    { title: "Install package and type definitions", text: "Install any npm library and its @types/* package if it does not ship bundled .d.ts files." },
+                    { title: "Import directly in .up or .upx", text: "Use standard ES import syntax: import { useState } from 'react'." },
+                    { title: "Override with .up.d.type when needed", text: "Place a sibling <module>.up.d.type file next to untyped local .js helpers to give uptrans exact signatures." }
+                ],
+                table: {
+                    headers: ["Priority", "Declaration Source", "When to Use"],
+                    rows: [
+                        ["1 (highest)", "<module>.up.d.type", "Hand-authored native up declarations for local untyped JS."],
+                        ["2", "<module>.us.d.type", "Legacy UpScript companion declarations."],
+                        ["3", "<module>.d.ts", "Sibling TypeScript declarations next to local JS/TS."],
+                        ["4", "node_modules/<pkg> (types / @types/*)", "Third-party npm libraries (React, wrapup, etc.)."]
+                    ]
+                }
+            },
+            {
+                id: "dts-pitfalls",
+                heading: "TypeScript Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Forgetting --dts when publishing an npm package",
+                        symptom: "TypeScript consumers see TS7016: Could not find a declaration file for module.",
+                        fix: "Pass --dts to uptrans emit-js and add \"types\": \"./dist/index.d.ts\" in package.json."
+                    },
+                    {
+                        title: "Using // instead of ## for exported documentation",
+                        symptom: "Single-line // comments are not attached to generated .d.ts JSDoc blocks.",
+                        fix: "Use ## doc comments or /** ... */ JSDoc blocks directly above exported functions, classes, interfaces, and enums."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "type-check",
+        group: "JavaScript & TypeScript",
+        title: "Static Type Checking (check)",
+        subtitle: "Catch type drift and missing symbols before emission",
+        description: "Run uptrans check across single files or full source trees to validate types, null safety, receiver calls, and external .d.ts contracts with machine-readable JSON output for CI.",
+        related: ["dts-interop", "lsp", "cli-reference", "troubleshooting"],
+        sections: [
+            {
+                id: "tc-workflow",
+                heading: "How uptrans check Works",
+                body: "uptrans check walks every .up and .upx file (automatically skipping node_modules and build directories), resolves relative imports and TypeScript .d.ts packages, and runs the strict static checker without writing output files to disk.",
+                steps: [
+                    { title: "Run locally before committing", text: "Execute uptrans check src/ to validate all modules in a few milliseconds." },
+                    { title: "Gate CI with --json diagnostics", text: "Run uptrans check src/ --json to emit structured file/line/column/message payloads for GitHub Actions annotations." },
+                    { title: "Keep strict checks enabled in emit-js & web bundle", text: "Both emit-js and web bundle run static checking automatically unless you explicitly pass --no-check." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Check a single module
+uptrans check src/App.upx
+
+# Recursively check an entire project tree
+uptrans check src/
+
+# Machine-readable JSON output for CI annotations
+uptrans check src/ --json`
+            },
+            {
+                id: "tc-example",
+                heading: "Type-Safe Nullable & Receiver Checking",
+                body: "The static checker verifies receiver method signatures, nullable fallbacks, and class field types before code generation. Inspect the real uptrans check --json and ES2022 output below.",
+                codeTitle: "checked_config.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "type-check/tc-example",
+                emitTargets: ["check_json", "js"],
+                code: `class BuildConfig {
+    outDir: str
+    minify: bool
+
+    func init(outDir: str, minify: bool) {
+        this.outDir = outDir
+        this.minify = minify
+    }
+
+    func summary(prefix: str?) -> str {
+        head = prefix ?? "build"
+        mode = this.minify ? "prod" : "dev"
+        return \`{head} -> {this.outDir} ({mode})\`
+    }
+}
+
+func main() {
+    cfg = BuildConfig("dist", true)
+    print(cfg.summary("web"))
+    print(cfg.summary(nil))
+}`
+            },
+            {
+                id: "tc-when-nocheck",
+                heading: "Strict Check vs --no-check Decision Guide",
+                table: {
+                    headers: ["Scenario", "Recommended Mode", "Rationale"],
+                    rows: [
+                        ["Core domain logic & libraries", "Default strict check (uptrans check + emit-js)", "Catches signature drift and nullable bugs immediately."],
+                        ["CI pull request verification", "uptrans check src/ --json", "Zero output files; clean non-zero exit code on any type error."],
+                        ["Browser SSR glue importing untyped JS", "uptrans emit-js src -o .ssr --no-check", "Fast emit when runtime shims lack .d.ts files; keep check on pure .up modules."]
+                    ]
+                }
+            },
+            {
+                id: "tc-pitfalls",
+                heading: "Type-Checking Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Unresolved npm module during check",
+                        symptom: "Check warns or fails when importing a package whose types are not installed.",
+                        fix: "Run npm install in the workspace root so node_modules/<pkg>/*.d.ts is present, or add a local <pkg>.up.d.type stub."
+                    },
+                    {
+                        title: "Passing --no-check everywhere in CI",
+                        symptom: "Broken imports or misspelled identifiers slip into production bundles.",
+                        fix: "Run uptrans check on domain modules as a dedicated CI step even if your web bundle glue uses --no-check."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "source-maps",
+        group: "JavaScript & TypeScript",
+        title: "Source Maps (VLQ v3)",
+        subtitle: "Exact Base64 VLQ debugging in DevTools and Node.js",
+        description: "Generate, inspect, and verify ECMA-426 Source Map v3 files with monotonic VLQ encoding and embedded sourcesContent for single files and minified multi-module bundles.",
+        related: ["emit-js", "web-bundle", "ssr-hydration", "troubleshooting"],
+        sections: [
+            {
+                id: "sm-how-it-works",
+                heading: "How Base64 VLQ Mapping Works in uptrans",
+                body: "src/sourcemap.up encodes 0-based (genLine, genCol) -> (srcIdx, srcLine, srcCol) deltas using standard Base64 VLQ, enforcing strictly monotonic column ordering and deduplicating zero-width segments so every segment decodes cleanly in Chrome DevTools, Firefox, and Node.js --enable-source-maps.",
+                table: {
+                    headers: ["Field", "Example Value", "Purpose"],
+                    rows: [
+                        ["version", "3", "ECMA-426 Source Map v3 specification version."],
+                        ["file", "bundle.js", "Emitted JavaScript artifact bound to this map."],
+                        ["sources", "[\"src/entry.up\", \"src/math.up\"]", "Normalized project-relative original .up/.upx paths (zero host path leaks)."],
+                        ["sourcesContent", "[\"import ...\", ...]", "Embedded original source code so breakpoints work without mounting local disks."],
+                        ["mappings", "AAAA,SAAS...", "Semicolon-separated lines and comma-separated VLQ delta segments."]
+                    ]
+                }
+            },
+            {
+                id: "sm-example",
+                heading: "Inspect a Real Emitted Source Map v3",
+                body: "Compare the .up source, emitted ES2022 JS, and real VLQ Source Map v3 JSON produced by uptrans emit-js --sourcemap. Notice the normalized relative source path and embedded sourcesContent.",
+                codeTitle: "trace_demo.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "source-maps/sm-example",
+                emitTargets: ["sourcemap", "js"],
+                code: `export func computeRate(hits: int, total: int) -> float {
+    if total <= 0 {
+        return 0.0
+    }
+    return (hits * 100.0) / total
+}
+
+func main() {
+    print("hit rate:", computeRate(48, 50))
+}`
+            },
+            {
+                id: "sm-debugging-steps",
+                heading: "Debugging in Node.js & Browser DevTools",
+                steps: [
+                    { title: "Emit with --sourcemap", text: "Run uptrans emit-js src/app.up -o dist/app.js --sourcemap or uptrans web bundle src/main.upx -o dist --minify --sourcemap." },
+                    { title: "Run Node.js with --enable-source-maps", text: "Uncaught stack traces automatically resolve minified JS offsets back to exact .up line and column numbers." },
+                    { title: "Set breakpoints directly in .up / .upx in Chrome DevTools", text: "Open DevTools -> Sources -> Page tree, open your original .up/.upx file from sourcesContent, and click any gutter line." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Emit minified bundle + merged multi-file Source Map v3
+uptrans web bundle src/main.upx -o dist --minify --sourcemap --html index.html
+
+# Node.js 18+: resolve stack traces directly to original .up line:col
+node --enable-source-maps dist/app.js`
+            },
+            {
+                id: "sm-strategy",
+                heading: "Choosing a Production Source Map Strategy",
+                table: {
+                    headers: ["Deployment Strategy", "CLI Flags", "Behavior"],
+                    rows: [
+                        ["Open-source / documentation sites", "--minify --sourcemap", "Serves .js.map publicly alongside hashed bundles."],
+                        ["Private SaaS error tracking", "--minify --sourcemap (upload .map, strip from CDN)", "Error trackers decode .up stack traces without exposing source to browsers."],
+                        ["Minimal edge artifact", "--minify --no-sourcemap", "Skips .js.map emission and omits //# sourceMappingURL."]
+                    ]
+                }
+            },
+            {
+                id: "sm-pitfalls",
+                heading: "Source Map Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Stack traces still show generated .js lines in Node.js",
+                        symptom: "Error stacks point to dist/app.js:12 instead of src/app.up:4.",
+                        fix: "Pass --enable-source-maps (or NODE_OPTIONS=--enable-source-maps) when invoking node."
+                    },
+                    {
+                        title: "404 on .js.map behind a reverse proxy or CDN",
+                        symptom: "DevTools logs Failed to load source map.",
+                        fix: "Ensure your static host serves .map files with application/json or intentionally strip them via --no-sourcemap."
+                    }
+                ]
+            }
+        ]
+    }
+]

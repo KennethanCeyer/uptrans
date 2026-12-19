@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { HeadingAnchor, scrollToCurrentHash, scrollToElementById } from 'wrapup'
-import { DOC_CHAPTERS, findDocChapter } from '../data/docs.upx'
-import { CodeBlock } from '../components/CodeBlock.upx'
+import { DOC_CHAPTERS, DOC_GROUPS, findDocChapter, getRelatedChapters } from '../data/docs.upx'
+import { DOC_OUTPUTS } from '../data/docOutputs.upx'
+import { DocCodeBlock } from '../components/DocCodeBlock.upx'
 import { TermrecCastPlayer } from '../components/TermrecCastPlayer.upx'
 
 export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage }) {
     const [query, setQuery] = useState("")
     const [mobileChaptersOpen, setMobileChaptersOpen] = useState(false)
-    const chapter = findDocChapter(slug || "emit-js")
+    const chapter = findDocChapter(slug || "quick-start")
     const firstSecId = chapter && chapter.sections && chapter.sections.length > 0 ? chapter.sections[0].id : ""
     const [activeSectionId, setActiveSectionId] = useState(firstSecId)
 
@@ -42,13 +43,13 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
         if q === "" { return true }
         if ch.title.toLowerCase().indexOf(q) >= 0 { return true }
         if ch.description.toLowerCase().indexOf(q) >= 0 { return true }
+        if ch.group.toLowerCase().indexOf(q) >= 0 { return true }
         for (let i = 0; i < ch.sections.length; i = i + 1) {
             if ch.sections[i].heading.toLowerCase().indexOf(q) >= 0 { return true }
         }
         return false
     })
 
-    const groups = ["Compiler", "Bundler", "Mobile Targets", "Tooling"]
     let curIdx = 0
     for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
         if DOC_CHAPTERS[i].slug === chapter.slug {
@@ -58,13 +59,14 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
     }
     const prevCh = curIdx > 0 ? DOC_CHAPTERS[curIdx - 1] : null
     const nextCh = curIdx + 1 < DOC_CHAPTERS.length ? DOC_CHAPTERS[curIdx + 1] : null
+    const relatedChapters = getRelatedChapters(chapter)
 
     const goDoc = (targetSlug) => {
         setMobileChaptersOpen(false)
         navigate("/docs/" + targetSlug)
     }
 
-    const editUrl = "https://github.com/KennethanCeyer/uptrans/edit/main/website/src/data/docs.upx"
+    const editUrl = "https://github.com/KennethanCeyer/uptrans/tree/main/website/src/data"
     const issueUrl = "https://github.com/KennethanCeyer/uptrans/issues/new?title=" + encodeURIComponent("[Docs] " + chapter.title)
 
     return <div className="docs-shell">
@@ -80,12 +82,12 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
                     <span>{chapter.title}</span>
                 </span>
                 <span className="docs-mobile-toggle-right">
-                    <span>Chapters</span>
+                    <span>Chapters ({DOC_CHAPTERS.length})</span>
                     <i className={mobileChaptersOpen ? "ri-arrow-up-s-line" : "ri-arrow-down-s-line"} aria-hidden="true" />
                 </span>
             </button>
             {mobileChaptersOpen && <div className="docs-mobile-drawer">
-                {groups.map((grp) => {
+                {DOC_GROUPS.map((grp) => {
                     const items = DOC_CHAPTERS.filter((c) => c.group === grp)
                     if items.length === 0 { return null }
                     return <div key={grp} className="docs-group">
@@ -109,14 +111,16 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
                 <input
                     type="search"
                     className="docs-search-input"
-                    placeholder="Filter chapters..."
+                    placeholder={"Filter " + String(DOC_CHAPTERS.length) + " chapters..."}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     aria-label="Filter documentation chapters"
                 />
             </div>
 
-            {groups.map((grp) => {
+            {filtered.length === 0 && <p className="docs-filter-empty">No chapters match "{query}".</p>}
+
+            {DOC_GROUPS.map((grp) => {
                 const items = filtered.filter((c) => c.group === grp)
                 if items.length === 0 { return null }
                 return <div key={grp} className="docs-group">
@@ -134,109 +138,153 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
         </aside>
 
         <article className="docs-article">
-            <p className="section-eyebrow">{chapter.group}</p>
+            <div className="docs-header-meta">
+                <p className="section-eyebrow">{chapter.group}</p>
+                <span className="docs-chapter-pos tnum">{String(curIdx + 1) + " / " + String(DOC_CHAPTERS.length)}</span>
+            </div>
             <h1>{chapter.title}</h1>
-            <p>{chapter.description}</p>
+            <p className="docs-lead">{chapter.description}</p>
 
-            {chapter.sections.map((sec) => <section key={sec.id}>
-                <HeadingAnchor id={sec.id} as="h2" title={sec.heading}>{sec.heading}</HeadingAnchor>
-                {sec.body && <p>{sec.body}</p>}
-                {sec.steps && <ol className="docs-steps">
-                    {sec.steps.map((st, sIdx) => <li key={sIdx} className="docs-step-item">
-                        <span className="docs-step-num tnum">{sIdx + 1}</span>
-                        <div className="docs-step-body">
-                            <strong>{st.title}</strong>
-                            <p>{st.text}</p>
-                        </div>
-                    </li>)}
-                </ol>}
-                {sec.bullets && <ul className="docs-list">
-                    {sec.bullets.map((b, bIdx) => <li key={bIdx}>{b}</li>)}
-                </ul>}
-                {sec.code && <CodeBlock
-                    title={sec.codeTitle}
-                    lang={sec.codeLang || "up"}
-                    code={sec.code}
-                    runnable={!!sec.runnable}
-                    onRun={openPlaygroundWith}
-                />}
-                {sec.preview && <figure className="docs-figure">
-                    {sec.preview.cast
-                        ? <div className="docs-figure-frame">
-                            <TermrecCastPlayer
-                                cast={sec.preview.cast}
-                                title={sec.preview.castTitle || "terminal"}
-                                autoplay={true}
-                                loop={true}
-                            />
-                        </div>
-                        : <div className={(sec.preview.phoneImage || sec.preview.phoneDark) ? "docs-figure-split" : "docs-figure-frame"}>
-                        <button
-                            type="button"
-                            className="zoomable-media-btn"
-                            onClick={() => {
-                                if onZoomImage {
-                                    onZoomImage(
-                                        theme === "dark" ? sec.preview.dark : sec.preview.light,
-                                        sec.preview.alt,
-                                        sec.preview.caption || sec.preview.alt
-                                    )
-                                }
-                            }}
-                            aria-label={"Zoom " + (sec.preview.alt || "diagram")}
-                        >
-                            <img
-                                src={theme === "dark" ? sec.preview.dark : sec.preview.light}
-                                alt={sec.preview.alt}
-                                className="docs-figure-img"
-                                loading="lazy"
-                            />
-                        </button>
-                        {(sec.preview.phoneImage || sec.preview.phoneDark) && <button
-                            type="button"
-                            className="zoomable-media-btn"
-                            onClick={() => {
-                                if onZoomImage {
-                                    const pSrc = sec.preview.phoneDark
-                                        ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight)
-                                        : sec.preview.phoneImage
-                                    onZoomImage(pSrc, sec.preview.phoneAlt || sec.preview.alt, sec.preview.phoneAlt || sec.preview.caption || "")
-                                }
-                            }}
-                            aria-label={"Zoom " + (sec.preview.phoneAlt || "mobile capture")}
-                        >
-                            <img
-                                src={sec.preview.phoneDark ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight) : sec.preview.phoneImage}
-                                alt={sec.preview.phoneAlt || sec.preview.alt}
-                                className="docs-figure-phone"
-                                loading="lazy"
-                            />
-                        </button>}
+            {chapter.sections.map((sec) => {
+                const secOutputs = sec.outputKey && DOC_OUTPUTS[sec.outputKey] ? DOC_OUTPUTS[sec.outputKey] : null
+                return <section key={sec.id}>
+                    <HeadingAnchor id={sec.id} as="h2" title={sec.heading}>{sec.heading}</HeadingAnchor>
+                    {sec.body && <p>{sec.body}</p>}
+                    {sec.steps && <ol className="docs-steps">
+                        {sec.steps.map((st, sIdx) => <li key={sIdx} className="docs-step-item">
+                            <span className="docs-step-num tnum">{sIdx + 1}</span>
+                            <div className="docs-step-body">
+                                <strong>{st.title}</strong>
+                                <p>{st.text}</p>
+                            </div>
+                        </li>)}
+                    </ol>}
+                    {sec.bullets && <ul className="docs-list">
+                        {sec.bullets.map((b, bIdx) => <li key={bIdx}>{b}</li>)}
+                    </ul>}
+                    {sec.code && <DocCodeBlock
+                        title={sec.codeTitle}
+                        lang={sec.codeLang || "up"}
+                        code={sec.code}
+                        runnable={!!sec.runnable}
+                        canExecute={!!sec.canExecute}
+                        liveTarget={sec.liveTarget || "js"}
+                        outputs={secOutputs}
+                        onOpenPlayground={openPlaygroundWith}
+                    />}
+                    {sec.preview && <figure className="docs-figure">
+                        {sec.preview.cast
+                            ? <div className="docs-figure-frame">
+                                <TermrecCastPlayer
+                                    cast={sec.preview.cast}
+                                    title={sec.preview.castTitle || "terminal"}
+                                    autoplay={true}
+                                    loop={true}
+                                />
+                            </div>
+                            : <div className={(sec.preview.phoneImage || sec.preview.phoneDark) ? "docs-figure-split" : "docs-figure-frame"}>
+                            <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        onZoomImage(
+                                            theme === "dark" ? sec.preview.dark : sec.preview.light,
+                                            sec.preview.alt,
+                                            sec.preview.caption || sec.preview.alt
+                                        )
+                                    }
+                                }}
+                                aria-label={"Zoom " + (sec.preview.alt || "capture")}
+                            >
+                                <img
+                                    src={theme === "dark" ? sec.preview.dark : sec.preview.light}
+                                    alt={sec.preview.alt}
+                                    className="docs-figure-img"
+                                    loading="lazy"
+                                />
+                            </button>
+                            {(sec.preview.phoneImage || sec.preview.phoneDark) && <button
+                                type="button"
+                                className="zoomable-media-btn"
+                                onClick={() => {
+                                    if onZoomImage {
+                                        const pSrc = sec.preview.phoneDark
+                                            ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight)
+                                            : sec.preview.phoneImage
+                                        onZoomImage(pSrc, sec.preview.phoneAlt || sec.preview.alt, sec.preview.phoneAlt || sec.preview.caption || "")
+                                    }
+                                }}
+                                aria-label={"Zoom " + (sec.preview.phoneAlt || "mobile capture")}
+                            >
+                                <img
+                                    src={sec.preview.phoneDark ? (theme === "dark" ? sec.preview.phoneDark : sec.preview.phoneLight) : sec.preview.phoneImage}
+                                    alt={sec.preview.phoneAlt || sec.preview.alt}
+                                    className="docs-figure-phone"
+                                    loading="lazy"
+                                />
+                            </button>}
+                        </div>}
+                        {sec.preview.caption && <figcaption className="docs-figure-cap">{sec.preview.caption}</figcaption>}
+                    </figure>}
+                    {sec.table && <div className="docs-table-wrap">
+                        <table className="docs-table">
+                            <thead>
+                                <tr>
+                                    {sec.table.headers.map((h) => <th key={h}>{h}</th>)}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {sec.table.rows.map((r, rIdx) => <tr key={rIdx}>
+                                    {r.map((cell, cIdx) => <td key={cIdx}>
+                                        {cIdx === 0 ? <code>{cell}</code> : cell}
+                                    </td>)}
+                                </tr>)}
+                            </tbody>
+                        </table>
                     </div>}
-                    {sec.preview.caption && <figcaption className="docs-figure-cap">{sec.preview.caption}</figcaption>}
-                </figure>}
-                {sec.table && <div style={{ overflowX: "auto" }}>
-                    <table className="docs-table">
-                        <thead>
-                            <tr>
-                                {sec.table.headers.map((h) => <th key={h}>{h}</th>)}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {sec.table.rows.map((r, rIdx) => <tr key={rIdx}>
-                                {r.map((cell, cIdx) => <td key={cIdx}>
-                                    {cIdx === 0 ? <code>{cell}</code> : cell}
-                                </td>)}
-                            </tr>)}
-                        </tbody>
-                    </table>
-                </div>}
-            </section>)}
+                    {sec.pitfalls && <div className="docs-pitfalls">
+                        {sec.pitfalls.map((pf, pIdx) => <div key={pIdx} className="docs-pitfall-item">
+                            <div className="docs-pitfall-title">
+                                <i className="ri-error-warning-line" aria-hidden="true" />
+                                <strong>{pf.title}</strong>
+                            </div>
+                            <p className="docs-pitfall-row">
+                                <span className="docs-pitfall-label">Symptom</span>
+                                <span>{pf.symptom}</span>
+                            </p>
+                            <p className="docs-pitfall-row">
+                                <span className="docs-pitfall-label">Fix</span>
+                                <span>{pf.fix}</span>
+                            </p>
+                        </div>)}
+                    </div>}
+                </section>
+            })}
+
+            {relatedChapters.length > 0 && <section className="docs-related" aria-label="Related documentation">
+                <p className="docs-related-heading">Related Docs</p>
+                <div className="docs-related-grid">
+                    {relatedChapters.map((rel) => <button
+                        key={rel.slug}
+                        type="button"
+                        className="docs-related-card"
+                        onClick={() => goDoc(rel.slug)}
+                    >
+                        <span className="docs-related-group">{rel.group}</span>
+                        <span className="docs-related-title">
+                            <span>{rel.title}</span>
+                            <i className="ri-arrow-right-line" aria-hidden="true" />
+                        </span>
+                        <span className="docs-related-sub">{rel.subtitle}</span>
+                    </button>)}
+                </div>
+            </section>}
 
             <div className="docs-contrib-bar">
                 <a href={editUrl} className="docs-contrib-link" target="_blank" rel="noopener noreferrer">
                     <i className="ri-edit-line" aria-hidden="true" />
-                    <span>Edit this page on GitHub</span>
+                    <span>Edit docs on GitHub</span>
                     <i className="ri-arrow-right-up-line" aria-hidden="true" />
                 </a>
                 <a href={issueUrl} className="docs-contrib-link" target="_blank" rel="noopener noreferrer">
@@ -251,7 +299,7 @@ export func DocsPage({ slug, navigate, openPlaygroundWith, theme, onZoomImage })
                     <span className="docs-pager-dir">Previous</span>
                     <span className="docs-pager-title">{prevCh.title}</span>
                 </button> : <span />}
-                {nextCh ? <button type="button" className="docs-pager-btn" style={{ textAlign: "right" }} onClick={() => goDoc(nextCh.slug)}>
+                {nextCh ? <button type="button" className="docs-pager-btn is-next" onClick={() => goDoc(nextCh.slug)}>
                     <span className="docs-pager-dir">Next</span>
                     <span className="docs-pager-title">{nextCh.title}</span>
                 </button> : <span />}

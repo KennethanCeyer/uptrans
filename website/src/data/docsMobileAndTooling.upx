@@ -1,0 +1,559 @@
+// Documentation chapters: Mobile Targets + Tooling & Operations (6 chapters)
+import { UPTRANS_IOS_WORKFLOW_CAST } from './casts.upx'
+
+export const DOC_CHAPTERS_MOBILE_AND_TOOLING = [
+    {
+        slug: "ios-interop",
+        group: "Mobile Targets",
+        title: "iOS Native Interop (Swift / UIKit / SwiftUI)",
+        subtitle: "Swift 5.9 lowering, Mach-O arm64 C-ABI bridge, and Xcode SPM",
+        description: "Transpile UIKit/SwiftUI views to Swift 5.9 with uptrans emit-swift, generate Swift Package Manager C-ABI bridges with uptrans ios bridge --spm, or compile directly to native iOS Mach-O arm64 libraries via LLVM 18.",
+        related: ["android-interop", "compiler-pipeline", "cli-reference", "migration"],
+        sections: [
+            {
+                id: "ios-mapping",
+                heading: "How .up Maps to Swift 5.9 & Mach-O C-ABI",
+                body: "src/swift_emit.up lowers .up classes, receiver extensions, template interpolation, generics, async/await, and Swift labeled arguments (forKey = ...) directly into clean Swift 5.9 that passes Apple Swift 6.1 type-checking with zero warnings. For high-throughput native cores, src/ios_bridge.up emits UpBridge.h, module.modulemap, LLVM 18 _ios.ll thunks, an ObservableObject Swift wrapper, and a dual-platform (iOS 15+ / macOS 13+) Package.swift.",
+                table: {
+                    headers: ["up Construct", "Emitted Swift 5.9 / C-ABI Output", "Notes"],
+                    rows: [
+                        ["import UIKit / SwiftUI", "import UIKit / import SwiftUI", "Supports Foundation, UIKit, SwiftUI, Combine, StoreKit."],
+                        ["func int.doubled() -> int => it * 2", "public extension Int { func doubled() -> Int ... }", "Receiver methods lower to native Swift extensions without redundant public modifiers."],
+                        ["integer(forKey = \"up_taps\")", "integer(forKey: \"up_taps\")", "Named arguments preserve idiomatic Swift external parameter labels."],
+                        ["`taps: {this.tapCount}`", "\"taps: \\(self.tapCount)\"", "Direct Swift string interpolation."],
+                        ["uptrans ios bridge --spm", "UpBridge.h + module.modulemap + *_ios.ll + Package.swift", "Guarded with #if canImport(UIKit) so swift build works on both macOS and iOS Simulator."]
+                    ]
+                },
+                preview: {
+                    light: "/assets/ios_swift_preview_light.svg?v=4",
+                    dark: "/assets/ios_swift_preview_dark.svg?v=4",
+                    alt: "uptrans emit-swift lowering .up UIViewController to Swift 5.9 UIKit",
+                    phoneImage: "/assets/ios_sdk_demo.webp",
+                    phoneAlt: "Real iPhone 16 Pro iOS 18.5 Simulator capture of ProfileViewController saving taps to UserDefaults",
+                    caption: "Left: ProfileViewController.up lowered to Swift 5.9 UIKit. Right: Real iPhone 16 Pro (iOS 18.5) Simulator capture verifying UserDefaults persistence and int.doubled()."
+                }
+            },
+            {
+                id: "ios-step-by-step",
+                heading: "Step-by-Step iOS Build & XCFramework Workflow",
+                steps: [
+                    { title: "1. Transpile UIKit / SwiftUI controllers to Swift 5.9", text: "Run uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift." },
+                    { title: "2. Generate C-ABI bridge and Swift Package", text: "Run uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc." },
+                    { title: "3. Cross-compile Mach-O arm64 & simulator archives", text: "Compile with UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll up build -O2 --target aarch64-apple-ios (device) and aarch64-apple-ios-simulator." },
+                    { title: "4. Verify exported Mach-O symbols and zero heap leaks", text: "Inspect _up_ios_* symbols with llvm-nm and confirm up_ios_mem_live() stays at 0 across calls." },
+                    { title: "5. Package XCFramework & verify in Xcode Simulator", text: "Run xcodebuild -create-xcframework on macOS and link the local Swift Package in Xcode." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Transpile a UIKit controller to Swift 5.9
+uptrans emit-swift examples/ios_sdk/ProfileViewController.up -o build/ProfileViewController.swift
+
+# Generate UpBridge.h, module.modulemap, LLVM 18 _ios.ll thunks & Package.swift
+uptrans ios bridge examples/native_bridge/calc_engine.up --module CalcEngine --spm -o build/ios-calc
+
+# Cross-compile iPhone Mach-O arm64 static archive (.a) from Linux or macOS
+UP_EXTRA_IR=build/ios-calc/CalcEngine_ios.ll \\
+  up build -O2 --target aarch64-apple-ios \\
+  -o build/ios-calc/libcalcengine_arm64.a examples/native_bridge/calc_engine.up
+
+# Build SwiftPM package on macOS host & iOS Simulator
+cd build/ios-calc && swift build`,
+                preview: {
+                    light: "/assets/gallery_ios_todo_light.webp",
+                    dark: "/assets/gallery_ios_todo_dark.webp",
+                    alt: "Real iPhone 16 Pro iOS 18.5 Simulator capture of TodoViewController in Light and Dark themes",
+                    caption: "Real iPhone 16 Pro (iOS 18.5) Simulator capture rendered from unmodified uptrans emit-swift output in Light (#FFFFFF) and Dark (#000000) themes."
+                }
+            },
+            {
+                id: "ios-source",
+                heading: "UIKit Controller in .up & Real Emitted Swift 5.9",
+                body: "Inspect the real Swift 5.9 emitted directly by uptrans emit-swift side-by-side, or click Live Transpile to verify against the compiler.",
+                codeTitle: "ProfileViewController.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "swift",
+                outputKey: "ios-interop/ios-source",
+                emitTargets: ["swift"],
+                code: `import Foundation
+import UIKit
+
+func int.doubled() -> int => it * 2
+
+class ProfileViewController : UIViewController {
+    tapCount: int = 0
+
+    func viewDidLoad() -> nil {
+        super.viewDidLoad()
+        this.tapCount = UserDefaults.standard.integer(forKey = "up_taps")
+        label = UILabel()
+        label.text = \`iOS Device: {UIDevice.current.model} (taps: {this.tapCount})\`
+        this.view.addSubview(label)
+    }
+
+    func incrementAndSave() -> int {
+        this.tapCount += 1
+        UserDefaults.standard.set(this.tapCount, forKey = "up_taps")
+        return this.tapCount.doubled()
+    }
+}`
+            },
+            {
+                id: "ios-architecture-choice",
+                heading: "Choosing Your iOS Architecture Path",
+                body: "You do not have to route through Swift to ship native iOS code in up. Pick the layer that matches your app's UI vs compute needs.",
+                table: {
+                    headers: ["iOS Path", "Toolchain", "When to Choose"],
+                    rows: [
+                        ["Model A: Swift Source Lowering", "uptrans emit-swift", "UIKit/SwiftUI view controllers, Combine pipelines, and Swift extensions authored in .up."],
+                        ["Model B: Native Mach-O + SwiftPM Bridge", "up build --target aarch64-apple-ios + uptrans ios bridge --spm", "CPU/memory-sensitive .up engine compiled to native Mach-O and called from SwiftUI."],
+                        ["Pure LLVM Mach-O (zero Swift)", "up build --target aarch64-apple-ios + @c.extern (libobjc)", "Metal renderers, audio/crypto kernels, or direct Objective-C runtime calls."]
+                    ]
+                },
+                preview: {
+                    cast: UPTRANS_IOS_WORKFLOW_CAST,
+                    castTitle: "up + uptrans iOS Mach-O & Swift",
+                    alt: "Interactive terminal playback of uptrans emit-swift, SwiftPM bridge generation, and Mach-O arm64 compilation",
+                    caption: "Interactive terminal recording: emit-swift, ios bridge --spm, Mach-O arm64 archive build, and llvm-nm symbol verification."
+                }
+            },
+            {
+                id: "ios-pitfalls",
+                heading: "iOS Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Exporting non-C-ABI types in uptrans ios bridge",
+                        symptom: "Bridge warns that a function returning a complex nested Map or closure was skipped.",
+                        fix: "Keep C-ABI bridge entry points using primitive scalars (int, float, bool, str) or JSON-serialized payloads; uptrans reports exact skipped signatures as warnings."
+                    },
+                    {
+                        title: "Forgetting to free bridged C strings in manual C callers",
+                        symptom: "Heap allocations grow across FFI calls.",
+                        fix: "Use the generated Swift wrapper (which calls defer { up_ios_free_str(ptr) } automatically) or free returned pointers with up_ios_free_str."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "android-interop",
+        group: "Mobile Targets",
+        title: "Android Native Interop (Java / Kotlin / Compose)",
+        subtitle: "Java 8 Activities, DEX bytecode, JNI thunks, and Gradle modules",
+        description: "Transpile Android Activities directly to Java 8 with uptrans emit-java --android, or generate zero-leak native LLVM 18 JNI .so bridges and Kotlin/Compose Gradle modules with uptrans android bridge --gradle.",
+        related: ["ios-interop", "compiler-pipeline", "cli-reference", "migration"],
+        sections: [
+            {
+                id: "and-mapping",
+                heading: "How .up Maps to Android Java 8 & Native JNI",
+                body: "src/java_emit.up lowers .up classes, Android SDK imports, lifecycle overrides, string interpolation, and click lambdas into clean Java 8 source that compiles straight against android.jar with zero wrapper JARs. For heavy native computation, src/android_bridge.up generates public static native JNI declarations, LLVM 18 _jni.ll thunks (with zero-leak scope frames), Kotlin/Compose wrappers, and a ready-to-include build.gradle.kts module.",
+                table: {
+                    headers: ["up Construct", "Emitted Java 8 / JNI Output", "Notes"],
+                    rows: [
+                        ["import Toast from android.widget", "import android.widget.Toast;", "Works with android.*, androidx.*, java.*, kotlin.*."],
+                        ["class SdkDemo : Activity", "public class SdkDemo extends Activity", "Android lifecycle methods receive @Override automatically."],
+                        ["btn.setOnClickListener((v) => { ... })", "btn.setOnClickListener((v) -> { ... });", "Direct Java 8 SAM lambda conversion."],
+                        ["uptrans android bridge --gradle", "public static native + *_jni.ll + build.gradle.kts", "Wraps every JNI call in a zero-leak memory scope (memLive = 0)."]
+                    ]
+                },
+                preview: {
+                    light: "/assets/android_java_preview_light.svg?v=3",
+                    dark: "/assets/android_java_preview_dark.svg?v=3",
+                    alt: "uptrans emit-java lowering .up Activity to Android Java 8 SDK code",
+                    phoneImage: "/assets/android_sdk_demo.webp",
+                    phoneAlt: "Real Android 14 emulator capture of SdkDemoActivity saving clicks to SharedPreferences and showing Toast popups",
+                    caption: "Left: SdkDemoActivity.up lowered to Android Java 8 SDK. Right: Real Android 14 (API 34) emulator capture of live taps, SharedPreferences persistence, and native Toast notifications."
+                }
+            },
+            {
+                id: "and-step-by-step",
+                heading: "Step-by-Step Android Build & Native Bridge Workflow",
+                steps: [
+                    { title: "1. Install Android SDK 34, Build-Tools 35, and NDK 27+", text: "Export ANDROID_SDK_ROOT and ANDROID_NDK_HOME so javac, d8, and NDK clang are available." },
+                    { title: "2. Transpile Activity (Model A) or generate JNI bridge (Model B)", text: "Use uptrans emit-java --android for Java 8 Activities, or uptrans android bridge --gradle for native NDK .so + Kotlin/Compose adapters." },
+                    { title: "3. Compile Java 8 bytecode and DEX", text: "Compile with javac -source 8 -target 8 -classpath android-34/android.jar and package classes.dex with d8 --release --min-api 24." },
+                    { title: "4. Compile native arm64-v8a / x86_64 .so slices (Model B)", text: "Pass UP_EXTRA_IR=<Name>_jni.ll to up build --shared -O2 --target aarch64-linux-android." },
+                    { title: "5. Install and verify on Emulator or Device", text: "Deploy via adb install -r and verify SharedPreferences persistence across force-stop restarts." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Model A: Transpile an Android Activity to Java 8 & compile against android-34
+uptrans emit-java examples/android_sdk/SdkDemoActivity.up \\
+  --package dev.uplang.sdkdemo --android -o build/dev/uplang/sdkdemo/SdkDemoActivity.java
+
+javac -source 8 -target 8 -classpath "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" \\
+  -d build/classes build/dev/uplang/sdkdemo/SdkDemoActivity.java
+
+# Model B: Generate native JNI bridge, LLVM 18 _jni.ll thunks & Gradle module
+uptrans android bridge examples/native_bridge/calc_engine.up \\
+  --package dev.uplang.calc --lib calcengine --gradle -o build/android-calc
+
+UP_EXTRA_IR=build/android-calc/CalcEngine_jni.ll \\
+  up build --shared -O2 --target aarch64-linux-android \\
+  -o build/android-calc/src/main/jniLibs/arm64-v8a/libcalcengine.so \\
+  examples/native_bridge/calc_engine.up`,
+                preview: {
+                    light: "/assets/gallery_android_todo_light.webp",
+                    dark: "/assets/gallery_android_todo_dark.webp",
+                    alt: "Real Android 14 emulator capture of TodoActivity in Light and Dark themes",
+                    caption: "Real Android 14 (API 34) emulator capture of TodoActivity.up (17 KB signed APK) in Light (#FFFFFF) and Dark (#000000) themes."
+                }
+            },
+            {
+                id: "and-source",
+                heading: "Android Activity in .up & Real Emitted Java 8",
+                body: "Inspect the verbatim Java 8 emitted by uptrans emit-java --android side-by-side, or click Live Transpile to compile live.",
+                codeTitle: "SdkDemoActivity.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: false,
+                liveTarget: "java",
+                outputKey: "android-interop/and-source",
+                emitTargets: ["java"],
+                code: `import Activity from android.app
+import Context, SharedPreferences from android.content
+import Build, Bundle from android.os
+import Button, LinearLayout, TextView, Toast from android.widget
+
+class SdkDemoActivity : Activity {
+    clicks: int = 0
+
+    func onCreate(savedInstanceState: Bundle?) -> nil {
+        super.onCreate(savedInstanceState)
+        prefs = this.getSharedPreferences("up_sdk_demo", Context.MODE_PRIVATE)
+        this.clicks = prefs.getInt("clicks", 0)
+
+        root = LinearLayout(this)
+        root.setOrientation(LinearLayout.VERTICAL)
+
+        counter = TextView(this)
+        counter.setText(\`Saved clicks: {this.clicks}\`)
+        root.addView(counter)
+
+        btn = Button(this)
+        btn.setText("Increment & Save to SharedPreferences")
+        btn.setOnClickListener((v) => {
+            this.clicks += 1
+            prefs.edit().putInt("clicks", this.clicks).apply()
+            counter.setText(\`Saved clicks: {this.clicks}\`)
+            Toast.makeText(this, \`Saved click #{this.clicks}\`, Toast.LENGTH_SHORT).show()
+        })
+        root.addView(btn)
+        this.setContentView(root)
+    }
+}`
+            },
+            {
+                id: "and-decision",
+                heading: "Model A (emit-java) vs Model B (android bridge --gradle)",
+                table: {
+                    headers: ["Architecture", "Artifacts", "Best Fit"],
+                    rows: [
+                        ["Model A: emit-java --android", "Java 8 .java -> classes.dex (no NDK required)", "Direct Android SDK UI, Activities, BroadcastReceivers, tiny 17 KB APKs."],
+                        ["Model B: android bridge --gradle", "JNI .java + *_jni.ll + lib<name>.so + Kotlin/Compose Gradle module", "Compute-heavy shared .up engines plugged directly into existing Kotlin/Jetpack Compose apps."]
+                    ]
+                }
+            },
+            {
+                id: "and-pitfalls",
+                heading: "Android Interop Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Invalid Java package or native library identifier",
+                        symptom: "uptrans android bridge fails immediately with a package/lib validation error.",
+                        fix: "Pass a valid dot-separated lowercase Java package (--package dev.uplang.app) and alphanumeric/underscore library name (--lib calcengine)."
+                    },
+                    {
+                        title: "Missing x86_64 slice when running on desktop Android Emulator",
+                        symptom: "UnsatisfiedLinkError: dlopen failed: libcalcengine.so not found on x86_64 AVD.",
+                        fix: "Build both arm64-v8a (physical phones) and x86_64 (emulators) slices into src/main/jniLibs/<abi>/."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "lsp",
+        group: "Tooling & Operations",
+        title: "Language Server (uptrans lsp)",
+        subtitle: "Sub-5ms diagnostics, JSX prop checking, completions & definitions",
+        description: "Configure the built-in stdio JSON-RPC language server for live syntax/type diagnostics, .upx JSX prop validation, unused import warnings, hover docs, auto-completion, and Go-to-Definition.",
+        related: ["type-check", "upx-jsx", "dts-interop", "cli-reference"],
+        sections: [
+            {
+                id: "lsp-overview",
+                heading: "How uptrans lsp Analyzes Open Documents",
+                body: "src/uptrans_lsp.up runs as a single native stdio JSON-RPC server with zero Node.js runtime overhead. On every textDocument/didOpen and didChange event, it parses the in-memory buffer, caches npm TypeRegistry lookups from node_modules, and publishes exact line/character diagnostics in under 5 ms.",
+                steps: [
+                    { title: "1. Point your editor to uptrans lsp", text: "Configure VS Code, Neovim (lspconfig), Zed, or Helix to launch uptrans lsp over stdio for .up and .upx filetypes." },
+                    { title: "2. Receive live diagnostics while typing", text: "Syntax errors, static type mismatches, unknown/missing JSX props, and unused imports update immediately." },
+                    { title: "3. Navigate symbols across .up, .upx, and .d.ts", text: "Hover for inferred signatures and Ctrl+Click (Go-to-Definition) to jump straight to component or npm declaration lines." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Launched over stdio by your editor LSP client
+uptrans lsp`
+            },
+            {
+                id: "lsp-capabilities",
+                heading: "Supported LSP Capabilities & Diagnostic Codes",
+                table: {
+                    headers: ["Capability / Code", "Scope", "Behavior"],
+                    rows: [
+                        ["Syntax & Type Diagnostics", ".up and .upx", "Reports parse and static check ranges using shared diagFormatLspItem spans."],
+                        ["E_JSX_UNKNOWN_PROP / E_JSX_PROP_TYPE / E_JSX_MISSING_PROP", ".upx components", "Validates JSX component prop names, types, and required attributes."],
+                        ["W_UNUSED_IMPORT", ".up and .upx", "Highlights imported symbols that are never referenced in the file."],
+                        ["textDocument/completion", "Locals, imports, JSX props", "Offers context-aware prop completions inside <Component ... /> tags and local/import symbols."],
+                        ["textDocument/hover & definition", ".up, .upx, .d.ts", "Shows inferred types/docs on hover and jumps to component or .d.ts declarations."]
+                    ]
+                }
+            },
+            {
+                id: "lsp-neovim-config",
+                heading: "Editor Setup Snippet (Neovim / Generic Client)",
+                codeTitle: "lsp_client.json",
+                codeLang: "json",
+                code: `{
+  "name": "uptrans",
+  "cmd": ["uptrans", "lsp"],
+  "filetypes": ["up", "upx"],
+  "rootMarkers": ["upkg.toml", "package.json", ".git"]
+}`
+            },
+            {
+                id: "lsp-pitfalls",
+                heading: "LSP Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "LSP cannot resolve npm types in a monorepo",
+                        symptom: "Hover shows unknown type for React or third-party imports.",
+                        fix: "Ensure your editor sets the workspace rootUri to the directory containing package.json and node_modules."
+                    },
+                    {
+                        title: "Editor opens .upx with plain text mode",
+                        symptom: "uptrans lsp never starts for .upx files.",
+                        fix: "Associate both *.up and *.upx file extensions with the uptrans language server in your editor settings."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "cli-reference",
+        group: "Tooling & Operations",
+        title: "CLI Reference & JSON Diagnostics",
+        subtitle: "Every subcommand, global flags, NO_COLOR, and CI JSON schema",
+        description: "Complete reference for all uptrans subcommands, global --json structured output, NO_COLOR compliance, typo suggestions, and exit codes for terminal and CI pipelines.",
+        related: ["quick-start", "emit-js", "web-bundle", "troubleshooting"],
+        sections: [
+            {
+                id: "cli-commands",
+                heading: "All Subcommands",
+                table: {
+                    headers: ["Command", "Purpose", "Key Flags"],
+                    rows: [
+                        ["uptrans emit-js <in> -o <out>", "Emit ES2022 JS (+ optional .d.ts and .js.map)", "--sourcemap, --no-sourcemap, --dts, --no-check, --json"],
+                        ["uptrans web bundle <entry> -o <out>", "Native browser bundler with npm linking & assets", "--minify, --tree-shake, --splitting, --hash, --manifest, --compress, --html, --public-dir"],
+                        ["uptrans emit-java <in> -o <out>", "Emit Java 8+ / Android SDK source", "--package <pkg>, --class <Name>, --android"],
+                        ["uptrans emit-swift <in> -o <out>", "Emit Swift 5.9+ / UIKit / SwiftUI source", "--module <Name>"],
+                        ["uptrans android bridge <in> -o <dir>", "Generate JNI bridge, _jni.ll thunks & Gradle module", "--package <pkg>, --lib <name>, --gradle"],
+                        ["uptrans ios bridge <in> -o <dir>", "Generate C-ABI UpBridge.h, _ios.ll & Swift Package", "--module <Name>, --spm"],
+                        ["uptrans check <file|dir>", "Strict static type-check without emitting files", "--json, --no-color"],
+                        ["uptrans lsp", "Start stdio JSON-RPC Language Server", "stdio transport"],
+                        ["uptrans version", "Print version and target summary", "--json"]
+                    ]
+                }
+            },
+            {
+                id: "cli-dx-features",
+                heading: "Terminal & CI Ergonomics",
+                body: "src/cli.up is built for both interactive terminals and automated CI pipelines. Every command prints emitted file sizes, elapsed milliseconds, and warning counts, suggests corrections for mistyped commands or flags (Did you mean '...'?), and honors NO_COLOR=1, CLICOLOR=0, TERM=dumb, and --no-color.",
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Machine-readable JSON build report for CI
+uptrans web bundle src/main.upx -o dist --minify --tree-shake --hash --manifest --json
+
+# Respect NO_COLOR in log collectors
+NO_COLOR=1 uptrans check src/
+
+# Typo suggestion example
+uptrans emit-j src/app.up
+# -> error: unknown command 'emit-j' (hint: Did you mean 'emit-js'?)`
+            },
+            {
+                id: "cli-json-schema",
+                heading: "--json Output Schema",
+                body: "Passing --json to any command writes a single deterministic JSON object to stdout, making CI annotation scripts trivial to write without scraping ANSI text.",
+                codeTitle: "uptrans_json_output.json",
+                codeLang: "json",
+                code: `{
+  "ok": true,
+  "command": "emit-js",
+  "elapsedMs": 3.4,
+  "totalBytes": 1482,
+  "outputs": [
+    { "path": "dist/metrics.js", "bytes": 962 },
+    { "path": "dist/metrics.d.ts", "bytes": 520 }
+  ],
+  "warnings": [],
+  "errors": [],
+  "diagnostics": []
+}`
+            },
+            {
+                id: "cli-pitfalls",
+                heading: "CLI Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Forgetting flag arguments (e.g. -o with no value)",
+                        symptom: "CLI exits non-zero reporting missing required argument for -o.",
+                        fix: "Always pair value-taking flags (-o, --package, --module, --html, --public-dir, --inline-limit) with their value immediately following."
+                    },
+                    {
+                        title: "Parsing ANSI color escapes in CI scripts",
+                        symptom: "JSON parser fails or regex matches break on escape codes.",
+                        fix: "Pass --json (which automatically emits clean JSON with no ANSI codes) or --no-color / NO_COLOR=1."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "troubleshooting",
+        group: "Tooling & Operations",
+        title: "Troubleshooting & Error Cookbook",
+        subtitle: "Fast diagnosis and fixes for common compiler, bundler, and interop issues",
+        description: "Diagnose and resolve the most frequent build, JSX, SSR hydration, npm linker, source map, and mobile bridge issues encountered in real uptrans projects.",
+        related: ["cli-reference", "type-check", "source-maps", "migration"],
+        sections: [
+            {
+                id: "ts-cookbook",
+                heading: "Diagnostic Cookbook",
+                body: "Match the error or warning emitted by uptrans against this checklist to pinpoint the root cause immediately.",
+                table: {
+                    headers: ["Symptom / Diagnostic", "Root Cause", "Exact Fix"],
+                    rows: [
+                        ["unexpected expression token '//'", "Used // or /// comments in a .up file where # / ## is expected in strict contexts.", "Use # for comments and ## (or /** ... */) for doc comments in .up."],
+                        ["warning: circular import detected: a -> b -> a", "Two modules import each other directly or transitively.", "Bundler automatically falls back safely from scope hoisting; move shared types to a leaf module to break the cycle."],
+                        ["missing npm package or react/jsx-runtime", "node_modules is missing or package exports do not expose the subpath.", "Run npm install in the project root and verify the subpath in package.json exports."],
+                        ["React hydration error #418", "Server HTML differs from first browser render.", "Avoid Date.now(), Math.random(), or window reads during render; move them to useEffect."],
+                        ["Stack trace points to dist/bundle.js line 1", "Node.js did not enable source maps or .js.map was omitted.", "Emit with --sourcemap and run node --enable-source-maps."],
+                        ["Android/iOS bridge skipped a function", "Function signature contains a non-JNI/C-ABI type (closures, nested maps).", "Expose primitive/string/JSON boundary functions for FFI and keep rich objects internal."]
+                    ]
+                }
+            },
+            {
+                id: "ts-debug-steps",
+                heading: "4-Step Isolation Checklist",
+                steps: [
+                    { title: "1. Isolate with uptrans check --json", text: "Run uptrans check <file> --json to separate syntax/type errors from bundler or runtime issues." },
+                    { title: "2. Inspect single-file emit-js output", text: "Run uptrans emit-js <file> -o /tmp/out.js --no-sourcemap and inspect the generated ES2022 directly." },
+                    { title: "3. Verify Node.js execution with source maps", text: "Run node --enable-source-maps /tmp/out.js to see exact .up line numbers on runtime exceptions." },
+                    { title: "4. Toggle --no-tree-shake or --no-minify for bundle diffs", text: "If a production bundle behaves differently from dev, rebuild without --minify or --tree-shake to check whether package.json sideEffects needs an entry." }
+                ],
+                codeTitle: "shell",
+                codeLang: "bash",
+                code: `# Step 1: structured syntax & type check
+uptrans check src/App.upx --json
+
+# Step 2: inspect raw lowered ES2022 without minification
+uptrans emit-js src/App.upx -o /tmp/App.js --no-check
+
+# Step 3: bundle without minification to inspect module graph cleanly
+uptrans web bundle src/main.upx -o /tmp/debug-dist --sourcemap --no-check`
+            },
+            {
+                id: "ts-pitfalls",
+                heading: "Subtle Cross-OS & Environment Issues",
+                pitfalls: [
+                    {
+                        title: "Different bundle hashes on Linux vs macOS",
+                        symptom: "Absolute host paths leaking into module IDs or unsorted directory traversals.",
+                        fix: "Upgrade to uptrans v0.2.2+, which normalizes all __upxModules keys relative to projectRoot and sorts directory entries deterministically (verified 100% SHA-256 identical across Linux and macOS arm64)."
+                    },
+                    {
+                        title: "Old cached uptrans binary used by website build scripts",
+                        symptom: "New flags like --dts, --tree-shake, or --splitting are rejected.",
+                        fix: "Run uptrans version and check which uptrans; remove stale website/.cache/uptrans if it predates your installed ~/.local/bin/uptrans."
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        slug: "migration",
+        group: "Tooling & Operations",
+        title: "Migration Guide",
+        subtitle: "Adopt uptrans incrementally from TypeScript, Vite/esbuild, Android, or iOS",
+        description: "Migrate existing JavaScript/TypeScript web apps, React codebases, Android Gradle projects, and Xcode iOS apps to uptrans incrementally without big-bang rewrites.",
+        related: ["quick-start", "dts-interop", "web-bundle", "ios-interop"],
+        sections: [
+            {
+                id: "mig-mapping",
+                heading: "From Existing Toolchains to uptrans",
+                body: "Because uptrans emits standard ES2022 + TypeScript .d.ts, standard Java 8 / Gradle JNI modules, and standard Swift 5.9 / SwiftPM packages, you can adopt it file-by-file alongside existing TypeScript, Kotlin, or Swift code.",
+                table: {
+                    headers: ["Existing Tool / Stack", "uptrans Equivalent", "Incremental Adoption Path"],
+                    rows: [
+                        ["tsc + esbuild / SWC", "uptrans emit-js --dts --sourcemap", "Emit .js + .d.ts for new .up modules and import them directly from existing .ts files."],
+                        ["Vite / Webpack / Rollup", "uptrans web bundle --minify --tree-shake --splitting --hash --manifest", "Swap the build command while keeping existing React 19, CSS, and node_modules packages."],
+                        ["Android Kotlin / Java app", "uptrans android bridge --gradle", "Include the generated Gradle submodule and call native .up engines from Kotlin/Compose."],
+                        ["iOS SwiftUI / Xcode app", "uptrans ios bridge --spm / emit-swift", "Add the generated local Swift Package in Xcode and bind ObservableObject views directly."]
+                    ]
+                }
+            },
+            {
+                id: "mig-steps",
+                heading: "Incremental 4-Step Migration Playbook",
+                steps: [
+                    { title: "1. Move one pure domain module to .up", text: "Start with a deterministic utility (pricing, formatting, validation) and emit both .js and .d.ts via uptrans emit-js --dts." },
+                    { title: "2. Import the emitted module from existing TS/JS", text: "Existing TypeScript callers immediately get full autocomplete and type safety from the generated .d.ts." },
+                    { title: "3. Migrate UI views to .upx (or native mobile views)", text: "Rename React components to .upx, keep existing npm packages (react, react-dom, CSS), and switch the bundler to uptrans web bundle." },
+                    { title: "4. Share the same .up domain module on Android and iOS", text: "Emit Swift 5.9 / Java 8 or native Mach-O / JNI bridges from the exact same .up source file." }
+                ]
+            },
+            {
+                id: "mig-example",
+                heading: "Drop-In Shared Utility (Before -> After in .up)",
+                body: "A TypeScript utility rewritten in .up emits clean ES2022 JavaScript plus an identical TypeScript .d.ts contract so downstream TS files require zero changes.",
+                codeTitle: "slugify.up",
+                codeLang: "up",
+                runnable: true,
+                canExecute: true,
+                liveTarget: "js",
+                outputKey: "migration/mig-example",
+                emitTargets: ["js", "dts"],
+                code: `## Normalize a title into a URL-safe slug.
+export func toSlug(input: str, fallback: str = "untitled") -> str {
+    cleaned = input.trim().toLower()
+    if cleaned == "" {
+        return fallback
+    }
+    return cleaned.replace(" ", "-")
+}
+
+func main() {
+    print(toSlug("  Docs Overhaul  "))
+    print(toSlug("   ", "home"))
+}`
+            },
+            {
+                id: "mig-pitfalls",
+                heading: "Migration Pitfalls & Fixes",
+                pitfalls: [
+                    {
+                        title: "Copying JS/TS files with /regex/ literals verbatim into .upx",
+                        symptom: "JSX parser flags slash ambiguity in complex regexes.",
+                        fix: "Convert inline /regex/ literals to new RegExp(\"...\") when porting TSX components to .upx."
+                    },
+                    {
+                        title: "Leaving dual bundlers fighting over dist/",
+                        symptom: "Stale Vite/Webpack chunks remain in dist/ alongside uptrans outputs.",
+                        fix: "Clean dist/ before running uptrans web bundle (as in website/scripts/build.mjs) and verify built assets with an automated check."
+                    }
+                ]
+            }
+        ]
+    }
+]
