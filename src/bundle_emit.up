@@ -9,7 +9,7 @@ import crypto
 import loaderDirOf from loader
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
-import usCheckProgram from upx_types
+import usCheckProgramWeb from upx_types
 import usEmitJsWithOpts from js_emit
 import SourceMapBuilder, SmSegment, SmLineCursor, SmVlqStream, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, smAppendJsonEscape, jsUpdateLexState from sourcemap
 import jsxEscapeStr from jsx_plugin
@@ -143,7 +143,7 @@ func bundleCompileChunkMemEx(payload: str, outBase: str, rootSlash: str, project
         p = bgParseAny(src, mp)
         if len(p.errs) > 0 { return "ERR\n" + p.errs[0] }
         if strictTypes {
-            td = usCheckProgram(p, reg)
+            td = usCheckProgramWeb(p, reg)
             if len(td) > 0 { return "ERR\n" + td[0].code + ": " + td[0].msg }
         }
         em = usEmitJsWithOpts(p, src, mp, outBase, false, minify)
@@ -390,7 +390,7 @@ func bundleCompileParallel(cm: CompiledMods, g: ModuleGraph, opts: BundleOptions
             cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return
         }
         if opts.strictTypes {
-            td = usCheckProgram(p, reg)
+            td = usCheckProgramWeb(p, reg)
             if len(td) > 0 {
                 for w in range(len(flows)) { _ = down flows[w] }
                 for cf in range(len(cm.cssFlows)) { _ = down cm.cssFlows[cf] }
@@ -439,7 +439,7 @@ func bundleCompileAllModules(g: ModuleGraph, opts: BundleOptions, reg: TypeRegis
         p = bgParseAny(src, mp)
         if len(p.errs) > 0 { cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return cm }
         if opts.strictTypes {
-            td = usCheckProgram(p, reg)
+            td = usCheckProgramWeb(p, reg)
             if len(td) > 0 { cm.ok = false; res.diags = td; res.errMsg = td[0].code + ": " + td[0].msg; return cm }
         }
         parsers.push(p)
@@ -808,6 +808,10 @@ func bundleEmitModuleTable(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions
     }
     emptyDyn = Map<str, str>()
     genLine = 0
+    if opts.format == "iife" {
+        sb.append("(() => {\n")
+        genLine += 1
+    }
     if opts.minify {
         sb.append("const __m=[],__c={};function __r(i){return __c[i]||(__m[i](__c[i]={},__r),__c[i])}\n")
         genLine += 1
@@ -823,6 +827,9 @@ func bundleEmitModuleTable(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions
     entryId = interopStripJsExt(smNormalizeSourcePath(opts.entry, opts.projectRoot, ""))
     if opts.minify && modIdToIdx.has(entryId) { sb.append("__r(" + str(modIdToIdx[entryId]) + ");\n") }
     else { sb.append("__upxReq(" + jsxEscapeStr(entryId) + ");\n") }
+    if opts.format == "iife" {
+        sb.append("})();\n")
+    }
 }
 
 func bundleWriteChunkFile(outDir: str, stem: str, body: str, hashNames: bool) -> str {

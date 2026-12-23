@@ -29,6 +29,7 @@ class BundleOptions {
     hashNames: bool
     manifest: bool
     watch: bool
+    format: str
 
     func init(entry: str, outPath: str) {
         this.entry = entry
@@ -47,6 +48,7 @@ class BundleOptions {
         this.hashNames = false
         this.manifest = false
         this.watch = false
+        this.format = "esm"
     }
 }
 

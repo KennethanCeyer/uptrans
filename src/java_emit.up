@@ -3,13 +3,14 @@
 # and standard JVM 8-21, with generics, async/await (CompletableFuture), optional chaining/nullish
 # coalescing, enums, match (stmt & expr), try/catch/finally/throw, collections, and Android SDK interop.
 
+import file
 import TokKind from token
 import NodeKind, Node from ast
 import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams from emit_common
+import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent from emit_common
 
 class JavaEmitResult {
     ok: bool
@@ -103,11 +104,12 @@ func javaMapType(upTy: str) -> str {
         return "CompletableFuture<" + inner + ">"
     }
     base = match t {
-        "int", "i32" => "int"
-        "i64" => "long"
-        "u8", "byte" => "byte"
-        "float", "f64" => "double"
-        "f32" => "float"
+        "int", "i32", "int32", "uint16", "u16" => "int"
+        "i64", "int64", "uint32", "u32", "uint64", "u64" => "long"
+        "i16", "int16" => "short"
+        "u8", "i8", "int8", "uint8", "byte" => "byte"
+        "float", "f64", "float64" => "double"
+        "f32", "float32" => "float"
         "bool" => "boolean"
         "str" => "String"
         "any", "unknown" => "Object"
@@ -141,6 +143,7 @@ class JavaEmitter {
     curClassHasSuper: bool
     usedConcurrency: bool
     usedLenHelper: bool
+    tmpSeq: int
 
     func init(p: UsParser, srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) {
         this.p = p
@@ -166,6 +169,7 @@ class JavaEmitter {
         this.curClassHasSuper = false
         this.usedConcurrency = false
         this.usedLenHelper = false
+        this.tmpSeq = 0
     }
 
     func pushScope() -> nil { this.scope.push() }
@@ -324,8 +328,27 @@ class JavaEmitter {
             if len(n.kids) > 0 { return "ArrayList<" + javaBoxType(this.inferExprType(n.kids[0])) + ">" }
             return "ArrayList<Object>"
         }
+        if k == NodeKind.TupleLit { return "Object[]" }
+        if k == UsNode.ObjLit && n.i1 == 1 { return "LinkedHashSet<Object>" }
         if k == NodeKind.MapLit || k == UsNode.ObjLit { return "LinkedHashMap<String, Object>" }
         if k == NodeKind.SetLit { return "LinkedHashSet<Object>" }
+        if k == NodeKind.NewGen {
+            targs = n.slist
+            if len(targs) == 0 && n.s2 != "" { targs = n.s2.split(",") }
+            if n.s1 == "List" {
+                if len(targs) >= 1 { return "ArrayList<" + javaBoxType(javaMapType(targs[0].trim())) + ">" }
+                return "ArrayList<Object>"
+            }
+            if n.s1 == "Map" {
+                if len(targs) >= 2 { return "LinkedHashMap<" + javaBoxType(javaMapType(targs[0].trim())) + ", " + javaBoxType(javaMapType(targs[1].trim())) + ">" }
+                return "LinkedHashMap<Object, Object>"
+            }
+            if n.s1 == "Set" {
+                if len(targs) >= 1 { return "LinkedHashSet<" + javaBoxType(javaMapType(targs[0].trim())) + ">" }
+                return "LinkedHashSet<Object>"
+            }
+            return n.s1
+        }
         if k == NodeKind.Call || k == UsNode.CallExpr { return this.inferCallType(n) }
         if k == UsNode.NewExpr && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident { return this.p.nodes[n.a].s1 }
         if k == NodeKind.Field || k == UsNode.OptField {
@@ -424,6 +447,22 @@ class JavaEmitter {
         } else {
             this.wLn("public class " + this.className + " {")
             this.indent += 1
+            for i in range(len(topOthers)) {
+                ot = this.p.nodes[topOthers[i]]
+                if ot.kind == NodeKind.Block && ot.s1 == "vardecls" {
+                    for vi in range(len(ot.kids)) { this.emitTopLevelVarDecl(this.p.nodes[ot.kids[vi]]) }
+                } else if ot.kind == UsNode.VarDecl {
+                    this.emitTopLevelVarDecl(ot)
+                } else if ot.kind == NodeKind.VarAssign && ot.s1 != "_" {
+                    vty = javaMapType(ot.s2)
+                    if vty == "" || vty == "void" { vty = this.inferExprType(ot.a) }
+                    if vty == "" || vty == "void" { vty = "Object" }
+                    this.declareVar(ot.s1, vty)
+                    this.wIndent(); this.w("public static ")
+                    if ot.c == -2 || ot.c == 1 { this.w("final ") }
+                    this.w(vty + " " + ot.s1 + " = "); this.emitExpr(ot.a); this.wLn(";")
+                }
+            }
             for i in range(len(topEnums)) { this.emitEnumDecl(this.p.nodes[topEnums[i]], true); this.wLn("") }
             for i in range(len(topClasses)) { this.emitClassDecl(this.p.nodes[topClasses[i]], true, true); this.wLn("") }
             for i in range(len(topFuncs)) { this.emitFuncDecl(this.p.nodes[topFuncs[i]], false, true); this.wLn("") }
@@ -616,6 +655,24 @@ class JavaEmitter {
         this.popScope()
     }
 
+    func emitTopLevelVarDecl(vd: Node) -> nil {
+        if vd.kind != UsNode.VarDecl || vd.a < 0 { return }
+        vn = ""
+        pat = this.p.nodes[vd.a]
+        if pat.kind == NodeKind.Ident { vn = pat.s1 }
+        else if pat.kind == UsNode.DestructPat { vn = pat.s2 }
+        if vn == "" { return }
+        vty = javaMapType(vd.s2)
+        if (vty == "" || vty == "void") && vd.b >= 0 { vty = this.inferExprType(vd.b) }
+        if vty == "" || vty == "void" { vty = "Object" }
+        this.declareVar(vn, vty)
+        this.wIndent(); this.w("public static ")
+        if vd.s1 == "const" { this.w("final ") }
+        this.w(vty + " " + vn)
+        if vd.b >= 0 { this.w(" = "); this.emitExpr(vd.b) }
+        this.wLn(";")
+    }
+
     func emitVarDeclStmt(n: Node) -> nil {
         this.wIndent()
         vname = ""
@@ -644,6 +701,18 @@ class JavaEmitter {
                 this.declareVar(n.s1, vty)
                 if n.c == -2 || n.c == 1 { this.w("final ") }
                 this.w(vty + " " + n.s1 + " = ")
+            } else if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                vtP = this.lookupVar(n.s1)
+                if vtP == "int" || vtP == "long" {
+                    this.w(n.s1 + " = (" + vtP + ") Math.pow(" + n.s1 + ", "); this.emitExpr(n.a); this.wLn(");"); return
+                }
+                this.w(n.s1 + " = Math.pow(" + n.s1 + ", "); this.emitExpr(n.a); this.wLn(");"); return
+            } else if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                vtF = this.lookupVar(n.s1)
+                if vtF == "double" || vtF == "float" {
+                    this.w(n.s1 + " = Math.floor(" + n.s1 + " / "); this.emitExpr(n.a); this.wLn(");"); return
+                }
+                this.w(n.s1 + " = Math.floorDiv(" + n.s1 + ", "); this.emitExpr(n.a); this.wLn(");"); return
             } else {
                 this.w(n.s1 + " " + emitAssignOpStr(n.i1) + " ")
             }
@@ -651,14 +720,47 @@ class JavaEmitter {
             return
         }
         if k == NodeKind.FieldAssign {
+            if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                this.emitExpr(n.a); this.w("." + n.s1 + " = Math.pow("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                return
+            }
+            if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floorDiv("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                return
+            }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(";")
             return
         }
         targetTy = this.inferExprType(n.a)
+        isPlain = n.i1 == TokKind.Assign
         if targetTy.startsWith("LinkedHashMap<") || targetTy.startsWith("Map<") {
-            this.emitExpr(n.a); this.w(".put("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.c); this.wLn(");")
+            if isPlain {
+                this.emitExpr(n.a); this.w(".put("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.c); this.wLn(");")
+            } else if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                this.emitExpr(n.a); this.w(".put("); this.emitExpr(n.b); this.w(", (int) Math.pow("); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w("), "); this.emitExpr(n.c); this.wLn("));")
+            } else if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                this.emitExpr(n.a); this.w(".put("); this.emitExpr(n.b); this.w(", Math.floorDiv("); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w("), "); this.emitExpr(n.c); this.wLn("));")
+            } else {
+                opS = emitAssignOpStr(n.i1)
+                binOp = opS.readN(0, len(opS) - 1).toStr()
+                this.emitExpr(n.a); this.w(".put("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w(") " + binOp + " "); this.emitExpr(n.c); this.wLn(");")
+            }
         } else if targetTy.startsWith("ArrayList<") || targetTy.startsWith("List<") {
-            this.emitExpr(n.a); this.w(".set("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.c); this.wLn(");")
+            if isPlain {
+                this.emitExpr(n.a); this.w(".set("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.c); this.wLn(");")
+            } else if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                this.emitExpr(n.a); this.w(".set("); this.emitExpr(n.b); this.w(", (int) Math.pow("); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w("), "); this.emitExpr(n.c); this.wLn("));")
+            } else if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                this.emitExpr(n.a); this.w(".set("); this.emitExpr(n.b); this.w(", Math.floorDiv("); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w("), "); this.emitExpr(n.c); this.wLn("));")
+            } else {
+                opS = emitAssignOpStr(n.i1)
+                binOp = opS.readN(0, len(opS) - 1).toStr()
+                this.emitExpr(n.a); this.w(".set("); this.emitExpr(n.b); this.w(", "); this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w(") " + binOp + " "); this.emitExpr(n.c); this.wLn(");")
+            }
+        } else if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+            this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Math.pow("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("], "); this.emitExpr(n.c); this.wLn(");")
+        } else if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+            this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Math.floorDiv("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("], "); this.emitExpr(n.c); this.wLn(");")
         } else {
             this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(";")
         }
@@ -671,9 +773,20 @@ class JavaEmitter {
         this.pushScope()
         if n.i1 == 0 {
             this.declareVar(iv, "int")
-            this.w("for (int " + iv + " = ")
-            if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-            this.w("; " + iv + " < "); this.emitExpr(n.b); this.w("; " + iv + "++) ")
+            if len(n.kids) > 0 {
+                this.tmpSeq += 1
+                stV = "__st" + str(this.tmpSeq)
+                this.w("for (int " + iv + " = ")
+                if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                this.w(", " + stV + " = "); this.emitExpr(n.kids[0])
+                this.w("; " + stV + " != 0 && (" + stV + " > 0 ? " + iv + " < "); this.emitExpr(n.b)
+                this.w(" : " + iv + " > "); this.emitExpr(n.b)
+                this.w("); " + iv + " += " + stV + ") ")
+            } else {
+                this.w("for (int " + iv + " = ")
+                if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                this.w("; " + iv + " < "); this.emitExpr(n.b); this.w("; " + iv + "++) ")
+            }
             this.emitSubStmt(n.c)
         } else {
             colTy = this.inferExprType(n.a)
@@ -732,7 +845,8 @@ class JavaEmitter {
     }
 
     func emitMatchStmt(n: Node) -> nil {
-        scr = "__matchVal"
+        this.tmpSeq += 1
+        scr = "__matchVal" + str(this.tmpSeq)
         sty = this.inferExprType(n.a)
         if sty == "" || sty == "void" { sty = "Object" }
         this.wIndent(); this.w("final " + sty + " " + scr + " = "); this.emitExpr(n.a); this.wLn(";")
@@ -740,20 +854,37 @@ class JavaEmitter {
         for i in range(len(n.kids)) {
             arm = this.p.nodes[n.kids[i]]
             this.wIndent()
-            if arm.i1 == 1 || len(arm.kids) == 0 {
+            if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b < 0 {
                 if !first { this.w("else ") }
                 this.emitSubStmt(arm.a)
+            } else if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b >= 0 {
+                if first { this.w("if (") } else { this.w("else if (") }
+                first = false
+                this.emitExpr(arm.b)
+                this.w(") "); this.emitSubStmt(arm.a)
             } else {
                 if first { this.w("if (") } else { this.w("else if (") }
                 first = false
-                for pi in range(len(arm.kids)) {
-                    if pi > 0 { this.w(" || ") }
-                    if sty == "String" || sty == "Object" {
-                        this.w("Objects.equals(" + scr + ", "); this.emitExpr(arm.kids[pi]); this.w(")")
-                    } else {
-                        this.w(scr + " == "); this.emitExpr(arm.kids[pi])
+                if arm.s2 != "" && len(arm.kids) == 0 {
+                    jty = javaBoxType(javaMapType(arm.s2))
+                    if arm.s1 != "" { this.w("(" + scr + " instanceof " + jty + " " + arm.s1 + ")") }
+                    else { this.w("(" + scr + " instanceof " + jty + ")") }
+                } else {
+                    for pi in range(len(arm.kids)) {
+                        if pi > 0 { this.w(" || ") }
+                        pat = this.p.nodes[arm.kids[pi]]
+                        if pat.kind == UsNode.RangeExpr {
+                            cmpOp = " <= "
+                            if pat.i1 == 0 { cmpOp = " < " }
+                            this.w("(" + scr + " >= "); this.emitExpr(pat.a); this.w(" && " + scr + cmpOp); this.emitExpr(pat.b); this.w(")")
+                        } else if sty == "String" || sty == "Object" {
+                            this.w("Objects.equals(" + scr + ", "); this.emitExpr(arm.kids[pi]); this.w(")")
+                        } else {
+                            this.w(scr + " == "); this.emitExpr(arm.kids[pi])
+                        }
                     }
                 }
+                if arm.b >= 0 { this.w(" && ("); this.emitExpr(arm.b); this.w(")") }
                 this.w(") "); this.emitSubStmt(arm.a)
             }
         }
@@ -777,18 +908,34 @@ class JavaEmitter {
         condArms = List<int>()
         for i in range(len(n.kids)) {
             arm = this.p.nodes[n.kids[i]]
-            if arm.i1 == 1 || len(arm.kids) == 0 { defId = this.unwrapArmExpr(arm.a) } else { condArms.push(n.kids[i]) }
+            if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b < 0 { defId = this.unwrapArmExpr(arm.a) } else { condArms.push(n.kids[i]) }
         }
         for i in range(len(condArms)) {
             arm = this.p.nodes[condArms[i]]
             this.w("((")
-            for pi in range(len(arm.kids)) {
-                if pi > 0 { this.w(" || ") }
-                if sty == "String" || sty == "Object" {
-                    this.w("Objects.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(arm.kids[pi]); this.w(")")
-                } else {
-                    this.w("("); this.emitExpr(n.a); this.w(" == "); this.emitExpr(arm.kids[pi]); this.w(")")
+            if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b >= 0 {
+                this.emitExpr(arm.b)
+            } else if arm.s2 != "" && len(arm.kids) == 0 {
+                jtyE = javaBoxType(javaMapType(arm.s2))
+                this.w("(((Object)("); this.emitExpr(n.a); this.w("))")
+                if arm.s1 != "" { this.w(" instanceof " + jtyE + " " + arm.s1 + ")") }
+                else { this.w(" instanceof " + jtyE + ")") }
+                if arm.b >= 0 { this.w(" && ("); this.emitExpr(arm.b); this.w(")") }
+            } else {
+                for pi in range(len(arm.kids)) {
+                    if pi > 0 { this.w(" || ") }
+                    pat = this.p.nodes[arm.kids[pi]]
+                    if pat.kind == UsNode.RangeExpr {
+                        cmpOp = " <= "
+                        if pat.i1 == 0 { cmpOp = " < " }
+                        this.w("(("); this.emitExpr(n.a); this.w(") >= "); this.emitExpr(pat.a); this.w(" && ("); this.emitExpr(n.a); this.w(")" + cmpOp); this.emitExpr(pat.b); this.w(")")
+                    } else if sty == "String" || sty == "Object" {
+                        this.w("Objects.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(arm.kids[pi]); this.w(")")
+                    } else {
+                        this.w("("); this.emitExpr(n.a); this.w(" == "); this.emitExpr(arm.kids[pi]); this.w(")")
+                    }
                 }
+                if arm.b >= 0 { this.w(" && ("); this.emitExpr(arm.b); this.w(")") }
             }
             this.w(") ? (")
             this.emitExpr(this.unwrapArmExpr(arm.a))
@@ -878,6 +1025,9 @@ class JavaEmitter {
         if isOpt {
             this.w("(("); this.emitExpr(n.a); this.w(") != null ? (")
         }
+        if m == "sort" && len(n.kids) == 0 {
+            this.emitExpr(n.a); this.w(".sort(null)"); return
+        }
         if emitIsUpperStart(m) { this.w("new ") }
         this.emitExpr(n.a)
         if jm != "" { this.w("." + jm) }
@@ -909,6 +1059,14 @@ class JavaEmitter {
             this.w("))"); return
         }
         if k == UsNode.ObjLit {
+            if n.i1 == 1 {
+                this.w("new LinkedHashSet<>(Arrays.asList(")
+                for i in range(len(n.kids)) {
+                    if i > 0 { this.w(", ") }
+                    this.emitExpr(this.p.nodes[n.kids[i]].b)
+                }
+                this.w("))"); return
+            }
             this.w("new LinkedHashMap<String, Object>() {{ ")
             for i in range(len(n.kids)) {
                 pr = this.p.nodes[n.kids[i]]
@@ -938,6 +1096,26 @@ class JavaEmitter {
         if (op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe) && (lt == "String" || rt == "String") {
             if op == TokKind.Ne || op == UsTok.StrictNe { this.w("!") }
             this.w("Objects.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
+            return
+        }
+        if op == TokKind.Pow {
+            if lt == "double" || rt == "double" || lt == "float" || rt == "float" {
+                this.w("Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
+            } else {
+                this.w("((int) Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))")
+            }
+            return
+        }
+        if op == TokKind.FloorDiv {
+            if lt == "double" || rt == "double" || lt == "float" || rt == "float" {
+                this.w("Math.floor(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w("))")
+            } else {
+                this.w("Math.floorDiv("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
+            }
+            return
+        }
+        if (op == TokKind.Lt || op == TokKind.Le || op == TokKind.Gt || op == TokKind.Ge) && (this.inferExprType(n.a) == "String" || this.inferExprType(n.b) == "String") {
+            this.w("(("); this.emitExpr(n.a); this.w(").compareTo("); this.emitExpr(n.b); this.w(") " + emitBinOpStr(op) + " 0)")
             return
         }
         this.w("("); this.emitExpr(n.a); this.w(" " + emitBinOpStr(op) + " "); this.emitExpr(n.b); this.w(")")
@@ -1011,6 +1189,55 @@ class JavaEmitter {
             if k == UsNode.OptIndex { this.w(") : null)") }
             return
         }
+        if k == NodeKind.IsExpr {
+            this.w("(((Object)("); this.emitExpr(n.a); this.w(")) instanceof " + javaBoxType(javaMapType(n.s1)) + ")"); return
+        }
+        if k == NodeKind.CastExpr {
+            jt = javaMapType(n.s1)
+            if n.i1 == 1 {
+                jb = javaBoxType(jt)
+                this.w("(((Object)("); this.emitExpr(n.a); this.w(")) instanceof " + jb + " ? (" + jb + ") ((Object)("); this.emitExpr(n.a); this.w(")) : null)")
+            } else if jt == "String" {
+                this.w("String.valueOf("); this.emitExpr(n.a); this.w(")")
+            } else {
+                this.w("((" + jt + ") ("); this.emitExpr(n.a); this.w("))")
+            }
+            return
+        }
+        if k == UsNode.RangeExpr {
+            if n.i1 == 1 {
+                this.w("java.util.stream.IntStream.rangeClosed("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(").boxed().collect(java.util.stream.Collectors.toList())")
+            } else {
+                this.w("java.util.stream.IntStream.range("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(").boxed().collect(java.util.stream.Collectors.toList())")
+            }
+            return
+        }
+        if k == NodeKind.NewGen {
+            if n.s1 == "List" { this.w("new ArrayList<>()") }
+            else if n.s1 == "Map" { this.w("new LinkedHashMap<>()") }
+            else if n.s1 == "Set" { this.w("new LinkedHashSet<>()") }
+            else { this.w("new " + n.s1 + "<>()") }
+            return
+        }
+        if k == NodeKind.EmbedBytes {
+            rawB = file.readBytes(n.s1)
+            this.w("new byte[] { ")
+            for bi in range(rawB.len()) {
+                if bi > 0 { this.w(", ") }
+                bv = rawB[bi]
+                if bv > 127 { bv = bv - 256 }
+                this.w("(byte) " + str(bv))
+            }
+            this.w(" }"); return
+        }
+        if k == NodeKind.TupleLit {
+            this.w("new Object[] { ")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w(" }"); return
+        }
         if k == NodeKind.ListLit || k == NodeKind.SetLit || k == NodeKind.MapLit || k == UsNode.ObjLit {
             this.emitCollectionExpr(n); return
         }
@@ -1021,9 +1248,12 @@ class JavaEmitter {
         }
         if k == NodeKind.Call || k == UsNode.CallExpr { this.emitCallExpr(n); return }
         if k == NodeKind.MethodCall || k == UsNode.OptCall { this.emitMethodCallExpr(n); return }
+        if k == NodeKind.TryProp || k == UsNode.NonNull { this.emitExpr(n.a); return }
         if k == NodeKind.Lambda || k == UsNode.ArrowFunc {
             this.w("(")
-            for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.w(this.p.nodes[n.kids[i]].s1) }
+            if !(n.s1 == "__impl_it__" && len(n.kids) == 1 && !emitNodeUsesIdent(this.p, n.a, "it")) {
+                for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.w(this.p.nodes[n.kids[i]].s1) }
+            }
             this.w(") -> ")
             bn = this.p.nodes[n.a]
             if bn.kind == NodeKind.Block { this.emitBlockBody(bn) } else { this.emitExpr(n.a) }

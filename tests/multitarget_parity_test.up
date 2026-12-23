@@ -477,4 +477,9 @@ export func doubleIt(n: int) -> int { return n * 2 }
     assert(sRes.swift.contains("({ switch x { case 1, 2: return \"low\"; default: return \"high\"; } }())"))
     assert(sRes.swift.contains("defer {"))
     assert(sRes.swift.contains("catch {}"))
+
+    # Throwing function with try/finally rethrows in Swift catch block
+    sThrowRes = uptransEmitSwift("func tryThrows() -> int {\n    try {\n        throw \"boom\"\n    } finally {\n        print(\"fin\")\n    }\n}\n", "throw_fin.upx", "ThrowFin")
+    assert(sThrowRes.ok)
+    assert(sThrowRes.swift.contains("catch { throw error }"))
 }

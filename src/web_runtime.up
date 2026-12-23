@@ -62,12 +62,30 @@ class __UpxPipe {
   isClosed() { return this._closed; }
 }
 function Pipe(cap = 16) { return new __UpxPipe(cap); }
+class __UpxCancelToken {
+  constructor() { this._cancelled = false; this._timer = null; }
+  afterMs(ms) { this._timer = setTimeout(() => { this._cancelled = true; }, ms); return this; }
+  trigger() { this._cancelled = true; if (this._timer) clearTimeout(this._timer); return this; }
+  isCancelled() { return this._cancelled; }
+}
+function CancelToken() { return new __UpxCancelToken(); }
+class __UpxChan {
+  constructor(cap = 16) { this._cap = cap; this._buf = []; this._closed = false; }
+  send(v) { if (!this._closed) this._buf.push(v); return this; }
+  recv() { return this._buf.length ? this._buf.shift() : 0; }
+  close() { this._closed = true; return this; }
+  isClosed() { return this._closed; }
+}
+function Chan(cap = 16) { return new __UpxChan(cap); }
 class __UpxFlowGroup {
-  constructor() { this._flows = []; this._cancelled = false; }
+  constructor() { this._flows = []; this._done = 0; this._tok = new __UpxCancelToken(); this._ch = new __UpxChan(16); }
   add(f) { this._flows.push(f); return this; }
   count() { return this._flows.length; }
-  cancel() { this._cancelled = true; return this; }
-  waitAll() { return Promise.all(this._flows.map((f) => __upxDown(f))); }
+  doneCount() { return this._done; }
+  token() { return this._tok; }
+  chan(cap = 16) { this._ch = new __UpxChan(cap); return this._ch; }
+  cancel() { this._tok.trigger(); return this; }
+  waitAll() { this._done = this._flows.length; return Promise.all(this._flows.map((f) => __upxDown(f))); }
   waitAny() { return Promise.race(this._flows.map((f) => __upxDown(f))); }
 }
 function FlowGroup() { return new __UpxFlowGroup(); }
@@ -77,35 +95,39 @@ function FlowGroup() { return new __UpxFlowGroup(); }
 func webHelpersRuntimeJs() -> str {
     return """
 function __upxLen(x) { if (x == null) return 0; if (typeof x.len === 'function') return x.len(); if (typeof x.length === 'number') return x.length; if (typeof x.size === 'number') return x.size; return Object.keys(x).length; }
-function __upxRange(a, b) { const st = b === undefined ? 0 : a, ed = b === undefined ? a : b, out = []; for (let i = st; i < ed; i++) out.push(i); return out; }
+function __upxRange(a, b, step = 1) { const st = b === undefined ? 0 : a, ed = b === undefined ? a : b, out = []; if (step === 0) return out; if (step > 0) { for (let i = st; i < ed; i += step) out.push(i); } else { for (let i = st; i > ed; i += step) out.push(i); } return out; }
 function __upxPrint(...args) { console.log(...args); }
 """
 }
 
 func webIsUpStdMod(name: str) -> bool {
-    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex"
+    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "cancel" || name == "pipe" || name == "log" || name == "term"
 }
 
 func webUpCoreRuntimeJs() -> str {
     return """
 function __upxClass(C) { return new Proxy(C, { apply(t, _, a) { return Reflect.construct(t, a); } }); }
 function __upxAttachRecv(T, name, fn) { if (typeof T === 'function' && T.prototype) { T.prototype[name] = function(...a) { return fn(this, ...a); }; } }
+function __upxCmp(a, b) { if (typeof a === 'number' && typeof b === 'number') return a - b; const sa = String(a), sb = String(b); return sa < sb ? -1 : (sa > sb ? 1 : 0); }
 function __upxMap() {
   const m = new Map();
   return new Proxy(m, {
     get(t, p) {
+      if (p === '__upxIsMap') return true;
       if (p === 'has') return (k) => t.has(k);
-      if (p === 'get') return (k, d) => t.has(k) ? t.get(k) : d;
+      if (p === 'get' || p === 'getOr') return (k, d) => t.has(k) ? t.get(k) : d;
       if (p === 'set') return (k, v) => { t.set(k, v); return t; };
       if (p === 'delete' || p === 'remove') return (k) => t.delete(k);
       if (p === 'clear') return () => t.clear();
+      if (p === 'isEmpty') return () => t.size === 0;
       if (p === 'keys') return () => Array.from(t.keys());
       if (p === 'values') return () => Array.from(t.values());
       if (p === 'entries') return () => Array.from(t.entries());
       if (p === 'size' || p === 'length') return t.size;
       if (p === 'len') return () => t.size;
       if (p === 'clone') return () => { const c = __upxMap(); for (const [k, v] of t.entries()) c.set(k, v); return c; };
-      if (typeof p === 'symbol') return t[p];
+      if (p === Symbol.iterator) return () => t.keys();
+      if (typeof p === 'symbol') { const v = t[p]; return typeof v === 'function' ? v.bind(t) : v; }
       return t.get(p);
     },
     set(t, p, v) { t.set(p, v); return true; },
@@ -127,16 +149,52 @@ if (!Array.prototype.extend) Object.defineProperty(Array.prototype, 'extend', { 
 if (!Array.prototype.append) Object.defineProperty(Array.prototype, 'append', { value: Array.prototype.push, configurable: true, writable: true });
 if (!Array.prototype.clear) Object.defineProperty(Array.prototype, 'clear', { value: function() { this.length = 0; }, configurable: true, writable: true });
 if (!Array.prototype.isEmpty) Object.defineProperty(Array.prototype, 'isEmpty', { value: function() { return this.length === 0; }, configurable: true, writable: true });
+if (!Array.prototype.len) Object.defineProperty(Array.prototype, 'len', { value: function() { return this.length; }, configurable: true, writable: true });
+if (!Array.prototype.first) Object.defineProperty(Array.prototype, 'first', { value: function() { return this.length > 0 ? this[0] : null; }, configurable: true, writable: true });
+if (!Array.prototype.last) Object.defineProperty(Array.prototype, 'last', { value: function() { return this.length > 0 ? this[this.length - 1] : null; }, configurable: true, writable: true });
+if (!Array.prototype.insert) Object.defineProperty(Array.prototype, 'insert', { value: function(i, v) { this.splice(Math.max(0, Math.min(this.length, i | 0)), 0, v); }, configurable: true, writable: true });
+if (!Array.prototype.remove) Object.defineProperty(Array.prototype, 'remove', { value: function(i) { return (i >= 0 && i < this.length) ? this.splice(i, 1)[0] : null; }, configurable: true, writable: true });
+if (!Array.prototype.swapRemove) Object.defineProperty(Array.prototype, 'swapRemove', { value: function(i) { if (i < 0 || i >= this.length) return null; const v = this[i]; const last = this.pop(); if (i < this.length) this[i] = last; return v; }, configurable: true, writable: true });
+if (!Array.prototype.sum) Object.defineProperty(Array.prototype, 'sum', { value: function() { let s = 0; for (let i = 0; i < this.length; i++) s += this[i]; return s; }, configurable: true, writable: true });
+if (!Array.prototype.minVal) Object.defineProperty(Array.prototype, 'minVal', { value: function() { if (!this.length) return null; let m = this[0]; for (let i = 1; i < this.length; i++) if (this[i] < m) m = this[i]; return m; }, configurable: true, writable: true });
+if (!Array.prototype.maxVal) Object.defineProperty(Array.prototype, 'maxVal', { value: function() { if (!this.length) return null; let m = this[0]; for (let i = 1; i < this.length; i++) if (this[i] > m) m = this[i]; return m; }, configurable: true, writable: true });
 if (!Array.prototype.cPtr) Object.defineProperty(Array.prototype, 'cPtr', { value: function() { return null; }, configurable: true, writable: true });
-if (!String.prototype.byteAt) Object.defineProperty(String.prototype, 'byteAt', { value: function(i) { return this.charCodeAt(i); }, configurable: true, writable: true });
-if (!String.prototype.readN) Object.defineProperty(String.prototype, 'readN', { value: function(o, n) { const s = this.slice(o, o + n); return { toStr: () => s, toString: () => s, valueOf: () => s }; }, configurable: true, writable: true });
+if (!Set.prototype.includes) Object.defineProperty(Set.prototype, 'includes', { value: function(x) { return this.has(x); }, configurable: true, writable: true });
+if (!Set.prototype.insert) Object.defineProperty(Set.prototype, 'insert', { value: function(x) { this.add(x); return this; }, configurable: true, writable: true });
+if (!Set.prototype.remove) Object.defineProperty(Set.prototype, 'remove', { value: function(x) { return this.delete(x); }, configurable: true, writable: true });
+if (!Set.prototype.len) Object.defineProperty(Set.prototype, 'len', { value: function() { return this.size; }, configurable: true, writable: true });
+if (!Set.prototype.isEmpty) Object.defineProperty(Set.prototype, 'isEmpty', { value: function() { return this.size === 0; }, configurable: true, writable: true });
+if (!Set.prototype.toList) Object.defineProperty(Set.prototype, 'toList', { value: function() { return Array.from(this); }, configurable: true, writable: true });
+if (!Set.prototype.clone) Object.defineProperty(Set.prototype, 'clone', { value: function() { return new Set(this); }, configurable: true, writable: true });
+if (!Set.prototype.union) Object.defineProperty(Set.prototype, 'union', { value: function(o) { const s = new Set(this); if (o) for (const v of o) s.add(v); return s; }, configurable: true, writable: true });
+if (!Set.prototype.intersect) Object.defineProperty(Set.prototype, 'intersect', { value: function(o) { const s = new Set(); if (o) for (const v of this) if (o.has(v)) s.add(v); return s; }, configurable: true, writable: true });
+if (!Set.prototype.diff) Object.defineProperty(Set.prototype, 'diff', { value: function(o) { const s = new Set(); for (const v of this) if (!o || !o.has(v)) s.add(v); return s; }, configurable: true, writable: true });
+if (!Set.prototype.difference) Object.defineProperty(Set.prototype, 'difference', { value: Set.prototype.diff, configurable: true, writable: true });
+if (!String.prototype.len) Object.defineProperty(String.prototype, 'len', { value: function() { return this.length; }, configurable: true, writable: true });
+if (!String.prototype.isEmpty) Object.defineProperty(String.prototype, 'isEmpty', { value: function() { return this.length === 0; }, configurable: true, writable: true });
+if (!String.prototype.lines) Object.defineProperty(String.prototype, 'lines', { value: function() { return this.length === 0 ? [] : this.split(/\\r?\\n/); }, configurable: true, writable: true });
+if (!String.prototype.chars) Object.defineProperty(String.prototype, 'chars', { value: function() { return Array.from(this); }, configurable: true, writable: true });
+if (!String.prototype.stripPrefix) Object.defineProperty(String.prototype, 'stripPrefix', { value: function(p) { return this.startsWith(p) ? this.slice(p.length) : String(this); }, configurable: true, writable: true });
+if (!String.prototype.stripSuffix) Object.defineProperty(String.prototype, 'stripSuffix', { value: function(p) { return p.length > 0 && this.endsWith(p) ? this.slice(0, this.length - p.length) : String(this); }, configurable: true, writable: true });
+if (!String.prototype.padLeft) Object.defineProperty(String.prototype, 'padLeft', { value: function(w, ch = ' ') { return this.padStart(w, ch); }, configurable: true, writable: true });
+if (!String.prototype.padRight) Object.defineProperty(String.prototype, 'padRight', { value: function(w, ch = ' ') { return this.padEnd(w, ch); }, configurable: true, writable: true });
+if (!String.prototype.toBytes) Object.defineProperty(String.prototype, 'toBytes', { value: function() { const u = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(this) : Uint8Array.from(this, (c) => c.charCodeAt(0) & 255); return new __UpxBytes(u); }, configurable: true, writable: true });
+if (!String.prototype.toInt) Object.defineProperty(String.prototype, 'toInt', { value: function() { return Math.trunc(Number(this.trim())) || 0; }, configurable: true, writable: true });
+if (!String.prototype.toFloat) Object.defineProperty(String.prototype, 'toFloat', { value: function() { return Number(this.trim()) || 0; }, configurable: true, writable: true });
+if (!String.prototype.reverse) Object.defineProperty(String.prototype, 'reverse', { value: function() { return Array.from(this).reverse().join(''); }, configurable: true, writable: true });
+if (!String.prototype.byteAt) Object.defineProperty(String.prototype, 'byteAt', { value: function(i) { const c = this.charCodeAt(i); if (c < 128 && i < this.length) { let ascii = true; for (let k = 0; k < i; k++) if (this.charCodeAt(k) >= 128) { ascii = false; break; } if (ascii) return c; } const u = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(this) : Uint8Array.from(this, (ch) => ch.charCodeAt(0) & 255); return i >= 0 && i < u.length ? u[i] : 0; }, configurable: true, writable: true });
+if (!String.prototype.readN) Object.defineProperty(String.prototype, 'readN', { value: function(o, n) { const s = this.slice(o, o + n); return { toStr: () => s, toString: () => s, valueOf: () => s, len: () => s.length, byteAt: (i) => s.byteAt(i), trim: () => s.trim(), startsWith: (p) => s.startsWith(p), endsWith: (p) => s.endsWith(p), contains: (p) => s.includes(p), indexOf: (p, f) => s.indexOf(p, f), slice: (a, b) => s.slice(a, b) }; }, configurable: true, writable: true });
 """
 }
 
 func webUpMathBuiltinsJs() -> str {
     return """
-const abs = Math.abs, min = Math.min, max = Math.max, sqrt = Math.sqrt, floor = Math.floor, ceil = Math.ceil, round = Math.round, exp = Math.exp, log = Math.log, sin = Math.sin, cos = Math.cos, tanh = Math.tanh, pow = Math.pow;
-const byte = (x) => (x & 255), chr = (x) => String.fromCharCode(x), formatFloat = (v, p = 6) => Number(v).toFixed(p);
+const abs = Math.abs, min = Math.min, max = Math.max, sqrt = Math.sqrt, floor = Math.floor, ceil = Math.ceil, round = Math.round, trunc = Math.trunc, sign = Math.sign, exp = Math.exp, log = Math.log, sin = Math.sin, cos = Math.cos, tanh = Math.tanh, pow = Math.pow;
+const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
+const byte = (x) => (x & 255), chr = (x) => String.fromCharCode(x), ord = (s) => (s && s.length ? s.charCodeAt(0) : 0), formatFloat = (v, p = 6) => Number(v).toFixed(p);
+const isNil = (v) => v == null, isSome = (v) => v != null, unwrapOr = (v, d) => (v == null ? d : v), expect = (v, m) => { if (v == null) throw new Error(m || 'expect failed'); return v; };
+const assertEq = (a, b) => { if (a !== b) throw new Error('assertEq failed: ' + a + ' !== ' + b); }, assertNe = (a, b) => { if (a === b) throw new Error('assertNe failed'); }, assertTrue = (c) => { if (!c) throw new Error('assertTrue failed'); }, assertFalse = (c) => { if (c) throw new Error('assertFalse failed'); };
+function format(fmt, ...args) { let i = 0; return String(fmt).replace(/\\{([^}]*)\\}/g, (_, spec) => { const v = i < args.length ? args[i++] : ''; if (!spec || spec[0] !== ':') return String(v); const s = spec.slice(1); const mf = /^\\.(\\d+)f$/.exec(s); if (mf) return Number(v).toFixed(parseInt(mf[1], 10)); if (s === 'x') return (Number(v) >>> 0).toString(16); if (s === 'X') return (Number(v) >>> 0).toString(16).toUpperCase(); if (s === 'b') return (Number(v) >>> 0).toString(2); if (s === 'o') return (Number(v) >>> 0).toString(8); return String(v); }); }
 """
 }
 
@@ -165,49 +223,153 @@ class __UpxPtr {
   writeF64(i, v) { this._dv.setFloat64(i, v, true); }
 }
 class __UpxBytes {
-  constructor(src) { this._u8 = src instanceof Uint8Array ? src : new Uint8Array(Math.max(0, src | 0)); this._dv = new DataView(this._u8.buffer, this._u8.byteOffset, this._u8.byteLength); }
+  constructor(src) {
+    this._u8 = src instanceof Uint8Array ? src : new Uint8Array(Math.max(0, src | 0));
+    this._dv = new DataView(this._u8.buffer, this._u8.byteOffset, this._u8.byteLength);
+    return new Proxy(this, {
+      get(t, p) { if (typeof p === 'string' && /^\d+$/.test(p)) return t._u8[Number(p)] | 0; const v = t[p]; return typeof v === 'function' ? v.bind(t) : v; },
+      set(t, p, v) { if (typeof p === 'string' && /^\d+$/.test(p)) { t._u8[Number(p)] = v & 255; return true; } t[p] = v; return true; }
+    });
+  }
   len() { return this._u8.byteLength; }
   get length() { return this._u8.byteLength; }
   ptr() { return new __UpxPtr(this._u8, 0); }
   get(i) { return this._u8[i] | 0; }
-  set(i, v) { this._u8[i] = v & 255; }
+  set(i, v) { this._u8[i] = v & 255; return this; }
+  fill(v) { this._u8.fill(v & 255); return this; }
+  equals(o) { const u = o && o._u8 ? o._u8 : o; if (!u || u.length !== this._u8.length) return false; for (let i = 0; i < u.length; i++) if (u[i] !== this._u8[i]) return false; return true; }
+  copyFrom(doff, src, soff, n) { const u = src && src._u8 ? src._u8 : src; this._u8.set(u.subarray(soff, soff + n), doff); return this; }
   readU16Le(i) { return this._dv.getUint16(i, true); }
-  writeU16Le(i, v) { this._dv.setUint16(i, v, true); }
+  writeU16Le(i, v) { this._dv.setUint16(i, v, true); return this; }
+  readU16Be(i) { return this._dv.getUint16(i, false); }
+  writeU16Be(i, v) { this._dv.setUint16(i, v, false); return this; }
+  readI16Le(i) { return this._dv.getInt16(i, true); }
+  writeI16Le(i, v) { this._dv.setInt16(i, v, true); return this; }
+  readI16Be(i) { return this._dv.getInt16(i, false); }
+  writeI16Be(i, v) { this._dv.setInt16(i, v, false); return this; }
   readU32Le(i) { return this._dv.getUint32(i, true); }
-  writeU32Le(i, v) { this._dv.setUint32(i, v, true); }
+  writeU32Le(i, v) { this._dv.setUint32(i, v >>> 0, true); return this; }
+  readU32Be(i) { return this._dv.getUint32(i, false); }
+  writeU32Be(i, v) { this._dv.setUint32(i, v >>> 0, false); return this; }
+  readI32Le(i) { return this._dv.getInt32(i, true); }
+  writeI32Le(i, v) { this._dv.setInt32(i, v | 0, true); return this; }
+  readI32Be(i) { return this._dv.getInt32(i, false); }
+  writeI32Be(i, v) { this._dv.setInt32(i, v | 0, false); return this; }
+  readI64Le(i) { return Number(this._dv.getBigInt64(i, true)); }
+  writeI64Le(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), true); return this; }
+  readI64Be(i) { return Number(this._dv.getBigInt64(i, false)); }
+  writeI64Be(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), false); return this; }
+  readF32Le(i) { return this._dv.getFloat32(i, true); }
+  writeF32Le(i, v) { this._dv.setFloat32(i, v, true); return this; }
+  readF32Be(i) { return this._dv.getFloat32(i, false); }
+  writeF32Be(i, v) { this._dv.setFloat32(i, v, false); return this; }
+  readF64Le(i) { return this._dv.getFloat64(i, true); }
+  writeF64Le(i, v) { this._dv.setFloat64(i, v, true); return this; }
+  readF64Be(i) { return this._dv.getFloat64(i, false); }
+  writeF64Be(i, v) { this._dv.setFloat64(i, v, false); return this; }
+  getF32(i) { return this._dv.getFloat32(i * 4, true); }
+  setF32(i, v) { this._dv.setFloat32(i * 4, v, true); return this; }
+  getU32(i) { return this._dv.getUint32(i * 4, true); }
+  setU32(i, v) { this._dv.setUint32(i * 4, v >>> 0, true); return this; }
+  getI32(i) { return this._dv.getInt32(i * 4, true); }
+  setI32(i, v) { this._dv.setInt32(i * 4, v | 0, true); return this; }
   slice(st, en) { return new __UpxBytes(this._u8.slice(st, en)); }
+  concat(o) { const u = o && o._u8 ? o._u8 : o; const r = new Uint8Array(this._u8.length + u.length); r.set(this._u8, 0); r.set(u, this._u8.length); return new __UpxBytes(r); }
+  xor(o) { const u = o && o._u8 ? o._u8 : o; const n = Math.min(this._u8.length, u.length); const r = new Uint8Array(n); for (let i = 0; i < n; i++) r[i] = this._u8[i] ^ u[i]; return new __UpxBytes(r); }
   clone() { return new __UpxBytes(this._u8.slice()); }
+  toHex() { let s = ''; for (let i = 0; i < this._u8.length; i++) s += this._u8[i].toString(16).padStart(2, '0'); return s; }
   toStr() { return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(this._u8) : String.fromCharCode(...this._u8); }
   toString() { return this.toStr(); }
   toUint8Array() { return this._u8; }
 }
+class __UpxByteBuf {
+  constructor(cap = 64) {
+    this._b = []; this._cap = Math.max(16, cap | 0);
+    return new Proxy(this, {
+      get(t, p) { if (typeof p === 'string' && /^\d+$/.test(p)) return t._b[Number(p)] | 0; const v = t[p]; return typeof v === 'function' ? v.bind(t) : v; },
+      set(t, p, v) { if (typeof p === 'string' && /^\d+$/.test(p)) { t._b[Number(p)] = v & 255; return true; } t[p] = v; return true; }
+    });
+  }
+  len() { return this._b.length; }
+  cap() { return Math.max(this._cap, this._b.length); }
+  clear() { this._b.length = 0; return this; }
+  get(i) { return this._b[i] | 0; }
+  set(i, v) { this._b[i] = v & 255; return this; }
+  push(v) { this._b.push(v & 255); return this; }
+  pushBytes(b) { const u = b && b._u8 ? b._u8 : b; for (let i = 0; i < u.length; i++) this._b.push(u[i]); return this; }
+  pushStr(s) { const u = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255); return this.pushBytes(u); }
+  pushU16Le(v) { this._b.push(v & 255, (v >>> 8) & 255); return this; }
+  pushU16Be(v) { this._b.push((v >>> 8) & 255, v & 255); return this; }
+  pushU32Le(v) { this._b.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); return this; }
+  pushU32Be(v) { this._b.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); return this; }
+  pushI64Le(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setBigInt64(0, BigInt(Math.trunc(v)), true); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushI64Be(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setBigInt64(0, BigInt(Math.trunc(v)), false); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushF32Le(v) { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, v, true); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushF32Be(v) { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, v, false); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushF64Le(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setFloat64(0, v, true); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushF64Be(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setFloat64(0, v, false); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  toBytes() { return new __UpxBytes(Uint8Array.from(this._b)); }
+  toStr() { return this.toBytes().toStr(); }
+  toString() { return this.toStr(); }
+}
+function ByteBuf(cap = 64) { return new __UpxByteBuf(cap); }
 """
 }
 
 func webUpStdModJs(modName: str, alias: str) -> str {
     if modName == "math" {
-        return "const " + alias + " = { sin: Math.sin, cos: Math.cos, tan: Math.tan, tanh: Math.tanh, sinh: Math.sinh, cosh: Math.cosh, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2, exp: Math.exp, log: Math.log, ln: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow, sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round, trunc: Math.trunc, min: Math.min, max: Math.max, sign: Math.sign, hypot: Math.hypot, pi: Math.PI, e: Math.E, tau: Math.PI * 2, inf: Infinity, nan: NaN, isNan: Number.isNaN, isInf: (x) => !Number.isFinite(x) && !Number.isNaN(x) };\n"
+        return "const " + alias + " = (() => { const _b8 = new ArrayBuffer(8), _dv = new DataView(_b8); return { sin: Math.sin, cos: Math.cos, tan: Math.tan, tanh: Math.tanh, sinh: Math.sinh, cosh: Math.cosh, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2, exp: Math.exp, log: Math.log, ln: Math.log, log2: Math.log2, log10: Math.log10, pow: Math.pow, sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round, trunc: Math.trunc, min: Math.min, max: Math.max, sign: Math.sign, hypot: Math.hypot, fmod: (a, b) => a % b, clamp: (x, lo, hi) => x < lo ? lo : (x > hi ? hi : x), pi: () => Math.PI, e: () => Math.E, tau: () => Math.PI * 2, inf: Infinity, nan: NaN, isNan: Number.isNaN, isNaN: Number.isNaN, isInf: (x) => !Number.isFinite(x) && !Number.isNaN(x), isFinite: Number.isFinite, floatToBits: (f) => { _dv.setFloat64(0, f, true); return Number(_dv.getBigInt64(0, true)); }, bitsToFloat: (b) => { _dv.setBigInt64(0, BigInt(Math.trunc(b)), true); return _dv.getFloat64(0, true); }, f32ToBits: (f) => { _dv.setFloat32(0, f, true); return _dv.getUint32(0, true); }, bitsToF32: (b) => { _dv.setUint32(0, b >>> 0, true); return _dv.getFloat32(0, true); } }; })();\n"
     }
     if modName == "bytes" {
-        return "const " + alias + " = { alloc: (n) => new __UpxBytes(n), fromStr: (s) => new __UpxBytes(typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (ch) => ch.charCodeAt(0) & 255)), fromList: (a) => new __UpxBytes(Uint8Array.from(a)), fromUint8Array: (u) => new __UpxBytes(u) };\n"
+        return "const " + alias + " = { alloc: (n) => new __UpxBytes(n), buf: (n = 64) => new __UpxByteBuf(n), bufWithCap: (n = 64) => new __UpxByteBuf(n), fromStr: (s) => new __UpxBytes(typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (ch) => ch.charCodeAt(0) & 255)), fromHex: (h) => { const s = String(h).replace(/^0x/i, ''); const u = new Uint8Array(Math.floor(s.length / 2)); for (let i = 0; i < u.length; i++) u[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16) || 0; return new __UpxBytes(u); }, slice: (b, st, en) => (b && b.slice ? b.slice(st, en) : new __UpxBytes(0)), toStr: (b) => (b && b.toStr ? b.toStr() : ''), toString: (b) => (b && b.toStr ? b.toStr() : ''), toHex: (b) => (b && b.toHex ? b.toHex() : ''), concat: (a, b) => { const ua = a._u8 || a, ub = b._u8 || b, u = new Uint8Array(ua.length + ub.length); u.set(ua, 0); u.set(ub, ua.length); return new __UpxBytes(u); }, fnv1a64: (b) => { const u = b._u8 || b; let h = 0xcbf29ce484222325n; for (let i = 0; i < u.length; i++) h = ((h ^ BigInt(u[i])) * 0x100000001b3n) & 0xffffffffffffffffn; return Number(BigInt.asIntN(64, h)); }, fromList: (a) => new __UpxBytes(Uint8Array.from(a)), fromUint8Array: (u) => new __UpxBytes(u) };\n"
+    }
+    if modName == "date" {
+        return "const " + alias + " = (() => { const wrap = (sec) => { const d = new Date(sec * 1000), p2 = (n) => String(n).padStart(2, '0'); return { unix: () => Math.trunc(sec), year: () => d.getUTCFullYear(), month: () => d.getUTCMonth() + 1, day: () => d.getUTCDate(), hour: () => d.getUTCHours(), minute: () => d.getUTCMinutes(), second: () => d.getUTCSeconds(), weekday: () => d.getUTCDay(), iso: () => d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()) + 'T' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()) + 'Z', formatDate: () => d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()), formatTime: () => p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()), addSeconds: (n) => wrap(sec + n), addDays: (n) => wrap(sec + n * 86400), diffSeconds: (o) => Math.trunc(sec - o.unix()) }; }; return { now: () => wrap(Math.floor(Date.now() / 1000)), utc: () => wrap(Math.floor(Date.now() / 1000)), fromUnix: (s) => wrap(s), of: (y, mo, da, h = 0, mi = 0, s = 0) => wrap(Math.floor(Date.UTC(y, mo - 1, da, h, mi, s) / 1000)), parseIso: (s) => wrap(Math.floor(Date.parse(String(s)) / 1000) || 0) }; })();\n"
+    }
+    if modName == "random" {
+        return "const " + alias + " = (() => { let _st = 0x9e3779b97f4a7c15n; const next = () => { _st ^= (_st << 13n) & 0xffffffffffffffffn; _st ^= (_st >> 7n); _st ^= (_st << 17n) & 0xffffffffffffffffn; return _st; }; return { seed: (s) => { _st = BigInt.asUintN(64, BigInt(Math.trunc(s)) || 1n); }, u64: () => Number(BigInt.asIntN(64, next())), int: (lo, hi) => lo >= hi ? lo : lo + Number(next() % BigInt(hi - lo)), float: () => Number(next() >> 11n) / 9007199254740992, rangeFloat: (lo, hi) => lo + (Number(next() >> 11n) / 9007199254740992) * (hi - lo), bool: () => (next() & 1n) === 1n, bytes: (n) => { const u = new Uint8Array(Math.max(0, n | 0)); for (let i = 0; i < u.length; i++) u[i] = Number(next() & 255n); return new __UpxBytes(u); } }; })();\n"
+    }
+    if modName == "strings" {
+        return "const " + alias + " = { padLeft: (s, n, ch = ' ') => String(s).padStart(n, ch), padRight: (s, n, ch = ' ') => String(s).padEnd(n, ch), repeat: (s, n) => String(s).repeat(Math.max(0, n | 0)), join: (xs, sep) => xs.join(sep), fromCodePoint: (cp) => String.fromCodePoint(cp), utf8ByteLen: (b) => b < 128 ? 1 : (b < 224 ? 2 : (b < 240 ? 3 : 4)), charWidth: (cp) => (cp < 32 || (cp >= 0x300 && cp <= 0x36f)) ? 0 : ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff01 && cp <= 0xff60) ? 2 : 1), levenshtein: (a, b) => { a = String(a); b = String(b); const m = a.length, n = b.length; const dp = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { let prev = dp[0]; dp[0] = i; for (let j = 1; j <= n; j++) { const tmp = dp[j]; dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]); prev = tmp; } } return dp[n]; }, fnv1a64: (s) => { const u = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255); let h = 0xcbf29ce484222325n; for (let i = 0; i < u.length; i++) h = ((h ^ BigInt(u[i])) * 0x100000001b3n) & 0xffffffffffffffffn; return Number(BigInt.asIntN(64, h)); } };\n"
+    }
+    if modName == "path" {
+        return "const " + alias + " = { join: (a, b) => !a ? b : (!b ? a : (a.endsWith('/') ? a + b : a + '/' + b)), base: (p) => { const s = String(p).replace(/\\/+/g, '/').replace(/\\/$/, ''); const i = s.lastIndexOf('/'); return i >= 0 ? s.slice(i + 1) : s; }, dir: (p) => { const s = String(p).replace(/\\/+/g, '/').replace(/\\/$/, ''); const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : (i === 0 ? '/' : '.'); }, ext: (p) => { const b = String(p).split('/').pop() || ''; const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i) : ''; }, isAbs: (p) => String(p).startsWith('/') || /^[A-Za-z]:[\\\\/]/.test(String(p)) };\n"
+    }
+    if modName == "regex" {
+        return "const " + alias + " = { compile: (pat) => { let ok = true, re = null; try { re = new RegExp(pat); } catch { ok = false; } return { isValid: () => ok, isMatch: (s) => ok && re.test(String(s)), find: (s) => { if (!ok) return ''; const m = String(s).match(re); return m ? m[0] : ''; }, findIndex: (s) => { if (!ok) return -1; const m = String(s).match(re); return m && m.index !== undefined ? m.index : -1; }, count: (s) => ok ? Array.from(String(s).matchAll(new RegExp(pat, 'g'))).length : 0, replaceAll: (s, r) => ok ? String(s).replace(new RegExp(pat, 'g'), r) : String(s) }; }, match: (pat, s) => new RegExp(pat).test(String(s)), isMatch: (pat, s) => new RegExp(pat).test(String(s)), find: (pat, s) => { const m = String(s).match(new RegExp(pat)); return m ? m[0] : ''; }, findAll: (pat, s) => Array.from(String(s).matchAll(new RegExp(pat, 'g')), (m) => m[0]), replace: (pat, s, r) => String(s).replace(new RegExp(pat), r), replaceAll: (pat, s, r) => String(s).replace(new RegExp(pat, 'g'), r), split: (pat, s) => String(s).split(new RegExp(pat)) };\n"
+    }
+    if modName == "encoding" {
+        return "const " + alias + " = { base64EncodeBytes: (b) => { const u = b._u8 || b; let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return typeof btoa === 'function' ? btoa(s) : Buffer.from(u).toString('base64'); }, base64DecodeBytes: (s) => { if (typeof atob === 'function') { const bin = atob(String(s)); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new __UpxBytes(u); } return new __UpxBytes(new Uint8Array(Buffer.from(String(s), 'base64'))); }, base64UrlEncodeBytes: (b) => { const u = b._u8 || b; let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); const b64 = typeof btoa === 'function' ? btoa(s) : Buffer.from(u).toString('base64'); return b64.replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, ''); }, base64UrlDecodeBytes: (s) => { let t = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '='; if (typeof atob === 'function') { const bin = atob(t); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new __UpxBytes(u); } return new __UpxBytes(new Uint8Array(Buffer.from(t, 'base64'))); }, hexEncodeBytes: (b) => Array.from(b._u8 || b, (v) => v.toString(16).padStart(2, '0')).join(''), hexDecodeBytes: (h) => { const s = String(h).replace(/^0x/i, ''); const u = new Uint8Array(Math.floor(s.length / 2)); for (let i = 0; i < u.length; i++) u[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16) || 0; return new __UpxBytes(u); }, urlEncode: encodeURIComponent, urlDecode: decodeURIComponent, htmlEscape: (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;') };\n"
+    }
+    if modName == "crypto" {
+        return "const " + alias + " = (() => { const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]); const sha256Raw = (u8) => { const l = u8.length, bl = l * 8; const p = new Uint8Array(((l + 9 + 63) >> 6) << 6); p.set(u8); p[l] = 0x80; const dv = new DataView(p.buffer); dv.setUint32(p.length - 8, Math.floor(bl / 4294967296), false); dv.setUint32(p.length - 4, bl >>> 0, false); let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19; const w = new Uint32Array(64); const r = (x,n) => (x>>>n)|(x<<(32-n)); for (let o=0;o<p.length;o+=64){ for(let i=0;i<16;i++) w[i]=dv.getUint32(o+i*4,false); for(let i=16;i<64;i++) w[i]=(w[i-16]+(r(w[i-15],7)^r(w[i-15],18)^(w[i-15]>>>3))+w[i-7]+(r(w[i-2],17)^r(w[i-2],19)^(w[i-2]>>>10)))>>>0; let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7; for(let i=0;i<64;i++){ const t1=(h+(r(e,6)^r(e,11)^r(e,25))+((e&f)^((~e)&g))+K[i]+w[i])>>>0; const t2=((r(a,2)^r(a,13)^r(a,22))+((a&b)^(a&c)^(b&c)))>>>0; h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0; } h0=(h0+a)>>>0;h1=(h1+b)>>>0;h2=(h2+c)>>>0;h3=(h3+d)>>>0;h4=(h4+e)>>>0;h5=(h5+f)>>>0;h6=(h6+g)>>>0;h7=(h7+h)>>>0; } const out = new Uint8Array(32), od = new DataView(out.buffer); [h0,h1,h2,h3,h4,h5,h6,h7].forEach((v,i)=>od.setUint32(i*4,v,false)); return out; }; const hmacRaw = (k, m) => { let kb = k.length > 64 ? sha256Raw(k) : k; const kp = new Uint8Array(64); kp.set(kb); const ipad = new Uint8Array(64 + m.length), opad = new Uint8Array(96); for (let i = 0; i < 64; i++) { ipad[i] = kp[i] ^ 0x36; opad[i] = kp[i] ^ 0x5c; } ipad.set(m, 64); opad.set(sha256Raw(ipad), 64); return sha256Raw(opad); }; const toU8 = (x) => x && x._u8 ? x._u8 : (x instanceof Uint8Array ? x : (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(x)) : Uint8Array.from(String(x), c => c.charCodeAt(0) & 255))); const toHex = (u) => Array.from(u, b => b.toString(16).padStart(2, '0')).join(''); return { sha256: (s) => toHex(sha256Raw(toU8(s))), sha256Bytes: (b) => new __UpxBytes(sha256Raw(toU8(b))), sha256HexBytes: (b) => toHex(sha256Raw(toU8(b))), hmacSha256: (k, m) => toHex(hmacRaw(toU8(k), toU8(m))), hmacSha256Bytes: (k, m) => new __UpxBytes(hmacRaw(toU8(k), toU8(m))), hmacSha256HexBytes: (k, m) => toHex(hmacRaw(toU8(k), toU8(m))), constEq: (a, b) => { a = String(a); b = String(b); if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }, constEqBytes: (a, b) => { const ua = toU8(a), ub = toU8(b); if (ua.length !== ub.length) return false; let d = 0; for (let i = 0; i < ua.length; i++) d |= ua[i] ^ ub[i]; return d === 0; }, b64Enc: (s) => typeof btoa === 'function' ? btoa(String(s)) : Buffer.from(String(s)).toString('base64'), b64Dec: (s) => typeof atob === 'function' ? atob(String(s)) : Buffer.from(String(s), 'base64').toString('utf8'), hexEnc: (s) => toHex(toU8(s)), hexDec: (h) => { const s = String(h).replace(/^0x/i, ''); const u = new Uint8Array(Math.floor(s.length / 2)); for (let i = 0; i < u.length; i++) u[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16) || 0; return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(u) : Buffer.from(u).toString('utf8'); }, randomBytes: (n) => { const u = new Uint8Array(Math.max(0, n | 0)); if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(u); return new __UpxBytes(u); }, randomHex: (n) => { const u = new Uint8Array(Math.max(0, n | 0)); if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(u); return toHex(u); } }; })();\n"
     }
     if modName == "c" {
         return "const " + alias + " = (() => { const mk = (a = 0) => ({ _a: a, addr: () => a, offset: (d) => mk(a + d), isNull: () => a === 0 }); return { hasLib: () => false, hasSym: () => false, null: () => mk(0), dlopen: () => mk(0), dlsym: () => mk(0), alloc: (n) => new __UpxPtr(new Uint8Array(Math.max(1, n | 0))), free: () => {}, getGlobal: (k) => ((globalThis.__upxGlobals || (globalThis.__upxGlobals = {}))[k] || mk(0)), setGlobal: (k, v) => { (globalThis.__upxGlobals || (globalThis.__upxGlobals = {}))[k] = v; } }; })();\n"
     }
     if modName == "os" {
-        return "const " + alias + " = { env: (k) => ((globalThis.__upxEnv || (globalThis.__upxEnv = {}))[k] ?? ''), setEnv: (k, v) => { (globalThis.__upxEnv || (globalThis.__upxEnv = {}))[k] = String(v); }, platform: () => 'web', args: () => [], cpuCount: () => 1, cwd: () => '/' };\n"
+        return "const " + alias + " = { env: (k) => ((globalThis.__upxEnv || (globalThis.__upxEnv = {}))[k] ?? ''), setEnv: (k, v) => { (globalThis.__upxEnv || (globalThis.__upxEnv = {}))[k] = String(v); return true; }, unsetEnv: (k) => { if (globalThis.__upxEnv) delete globalThis.__upxEnv[k]; return true; }, hasEnv: (k) => Object.prototype.hasOwnProperty.call(globalThis.__upxEnv || {}, k), platform: () => 'web', arch: () => 'wasm', homeDir: () => '/', pid: () => 1, args: () => [], cpuCount: () => 1, cwd: () => '/' };\n"
     }
     if modName == "file" {
-        return "const " + alias + " = { _vfs: () => (globalThis.__upxVfs || (globalThis.__upxVfs = {})), exists: (p) => Object.prototype.hasOwnProperty.call(globalThis.__upxVfs || {}, p), readAll: (p) => String((globalThis.__upxVfs || {})[p] ?? ''), writeAll: (p, s) => { (globalThis.__upxVfs || (globalThis.__upxVfs = {}))[p] = String(s); return true; }, readBytes: (p) => { const v = (globalThis.__upxVfs || {})[p]; return v instanceof __UpxBytes ? v : new __UpxBytes(0); }, readBytesRange: (p, o, n) => { const v = (globalThis.__upxVfs || {})[p]; return v instanceof __UpxBytes ? v.slice(o, o + n) : new __UpxBytes(0); }, writeBytes: (p, b) => { (globalThis.__upxVfs || (globalThis.__upxVfs = {}))[p] = b; return true; }, mkdirAll: () => true, remove: (p) => { if (globalThis.__upxVfs) delete globalThis.__upxVfs[p]; return true; }, tempDir: () => '/tmp' };\n"
+        return "const " + alias + " = { _vfs: () => (globalThis.__upxVfs || (globalThis.__upxVfs = {})), exists: (p) => Object.prototype.hasOwnProperty.call(globalThis.__upxVfs || {}, p), isFile: (p) => Object.prototype.hasOwnProperty.call(globalThis.__upxVfs || {}, p), isDir: () => false, size: (p) => { const v = (globalThis.__upxVfs || {})[p]; return v instanceof __UpxBytes ? v.len() : (v ? String(v).length : 0); }, readAll: (p) => String((globalThis.__upxVfs || {})[p] ?? ''), tryReadAll: (p) => Object.prototype.hasOwnProperty.call(globalThis.__upxVfs || {}, p) ? String(globalThis.__upxVfs[p]) : null, writeAll: (p, s) => { const t = String(s); (globalThis.__upxVfs || (globalThis.__upxVfs = {}))[p] = t; return t.length; }, append: (p, s) => { const t = String(s); const v = (globalThis.__upxVfs || (globalThis.__upxVfs = {})); v[p] = String(v[p] ?? '') + t; return t.length; }, readBytes: (p) => { const v = (globalThis.__upxVfs || {})[p]; return v instanceof __UpxBytes ? v : new __UpxBytes(0); }, readBytesRange: (p, o, n) => { const v = (globalThis.__upxVfs || {})[p]; return v instanceof __UpxBytes ? v.slice(o, o + n) : new __UpxBytes(0); }, writeBytes: (p, b) => { (globalThis.__upxVfs || (globalThis.__upxVfs = {}))[p] = b; return b && b.len ? b.len() : (b ? b.length : 0); }, copy: (s, d) => { const v = (globalThis.__upxVfs || (globalThis.__upxVfs = {})); if (!Object.prototype.hasOwnProperty.call(v, s)) return false; v[d] = v[s]; return true; }, rename: (s, d) => { const v = (globalThis.__upxVfs || (globalThis.__upxVfs = {})); if (!Object.prototype.hasOwnProperty.call(v, s)) return false; v[d] = v[s]; delete v[s]; return true; }, listDir: () => Object.keys(globalThis.__upxVfs || {}), mkdirAll: () => true, remove: (p) => { if (globalThis.__upxVfs) delete globalThis.__upxVfs[p]; return true; }, removeAll: (p) => { if (globalThis.__upxVfs) delete globalThis.__upxVfs[p]; return true; }, tempDir: () => '/tmp' };\n"
     }
     if modName == "time" {
-        return "const " + alias + " = { nowMs: () => Math.trunc(Date.now()), nowUs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1000), nowNs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6), sleepMs: () => {} };\n"
+        return "const " + alias + " = { nowSec: () => Math.trunc(Date.now() / 1000), nowMs: () => Math.trunc(Date.now()), nowUs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1000), nowNs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6), sinceMs: (t0) => Math.max(0, Math.trunc(Date.now()) - t0), sinceNs: (t0) => Math.max(0, Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6) - t0), sleepMs: () => {} };\n"
     }
     if modName == "json" {
-        return "const " + alias + " = (() => { const wrap = (v) => ({ _v: v, set(k, x) { this._v[k] = x && x._v !== undefined ? x._v : x; return this; }, setStr(k, x) { this._v[k] = String(x); return this; }, setInt(k, x) { this._v[k] = Math.trunc(Number(x)); return this; }, setFloat(k, x) { this._v[k] = Number(x); return this; }, setBool(k, x) { this._v[k] = Boolean(x); return this; }, get(k) { return wrap(this._v ? this._v[k] : undefined); }, getStr(k, d = '') { return this._v && this._v[k] !== undefined ? String(this._v[k]) : d; }, getInt(k, d = 0) { return this._v && this._v[k] !== undefined ? Math.trunc(Number(this._v[k])) : d; }, getFloat(k, d = 0) { return this._v && this._v[k] !== undefined ? Number(this._v[k]) : d; }, getBool(k, d = false) { return this._v && this._v[k] !== undefined ? Boolean(this._v[k]) : d; }, has(k) { return this._v != null && Object.prototype.hasOwnProperty.call(this._v, k); }, push(x) { this._v.push(x && x._v !== undefined ? x._v : x); return this; }, pushStr(x) { this._v.push(String(x)); return this; }, pushInt(x) { this._v.push(Math.trunc(Number(x))); return this; }, pushFloat(x) { this._v.push(Number(x)); return this; }, len() { return Array.isArray(this._v) ? this._v.length : (this._v && typeof this._v === 'object' ? Object.keys(this._v).length : 0); }, keys() { return this._v && typeof this._v === 'object' ? Object.keys(this._v) : []; }, at(i) { return wrap(this._v[i]); }, asStr() { return String(this._v ?? ''); }, asInt() { return Math.trunc(Number(this._v ?? 0)); }, asFloat() { return Number(this._v ?? 0); }, asBool() { return Boolean(this._v); }, stringify() { return JSON.stringify(this._v); }, toStr() { return JSON.stringify(this._v); } }); return { parse: (s) => wrap(JSON.parse(s)), object: () => wrap({}), array: () => wrap([]), stringify: (x) => JSON.stringify(x && x._v !== undefined ? x._v : x) }; })();\n"
+        return "const " + alias + " = (() => { const wrap = (v) => ({ _v: v, isValid() { return this._v !== undefined; }, isNull() { return this._v === null || this._v === undefined; }, kind() { if (this._v === null || this._v === undefined) return 'null'; if (Array.isArray(this._v)) return 'array'; if (typeof this._v === 'boolean') return 'bool'; if (typeof this._v === 'number') return Number.isInteger(this._v) ? 'int' : 'float'; return typeof this._v; }, set(k, x) { this._v[k] = x && x._v !== undefined ? x._v : x; return this; }, setStr(k, x) { this._v[k] = String(x); return this; }, setInt(k, x) { this._v[k] = Math.trunc(Number(x)); return this; }, setFloat(k, x) { this._v[k] = Number(x); return this; }, setBool(k, x) { this._v[k] = Boolean(x); return this; }, get(k) { return wrap(this._v ? this._v[k] : undefined); }, getStr(k, d = '') { return this._v && this._v[k] !== undefined ? String(this._v[k]) : d; }, getInt(k, d = 0) { return this._v && this._v[k] !== undefined ? Math.trunc(Number(this._v[k])) : d; }, getFloat(k, d = 0) { return this._v && this._v[k] !== undefined ? Number(this._v[k]) : d; }, getBool(k, d = false) { return this._v && this._v[k] !== undefined ? Boolean(this._v[k]) : d; }, has(k) { return this._v != null && Object.prototype.hasOwnProperty.call(this._v, k); }, push(x) { this._v.push(x && x._v !== undefined ? x._v : x); return this; }, pushStr(x) { this._v.push(String(x)); return this; }, pushInt(x) { this._v.push(Math.trunc(Number(x))); return this; }, pushFloat(x) { this._v.push(Number(x)); return this; }, pushBool(x) { this._v.push(Boolean(x)); return this; }, len() { return Array.isArray(this._v) ? this._v.length : (this._v && typeof this._v === 'object' ? Object.keys(this._v).length : 0); }, keys() { return this._v && typeof this._v === 'object' ? Object.keys(this._v) : []; }, at(i) { return wrap(this._v[i]); }, asStr() { return String(this._v ?? ''); }, asInt() { return Math.trunc(Number(this._v ?? 0)); }, asFloat() { return Number(this._v ?? 0); }, asBool() { return Boolean(this._v); }, stringify() { return JSON.stringify(this._v); }, toStr() { return JSON.stringify(this._v); }, toString() { return JSON.stringify(this._v); } }); return { parse: (s) => wrap(JSON.parse(s)), object: () => wrap({}), array: () => wrap([]), quote: (s) => JSON.stringify(String(s)), stringify: (x) => JSON.stringify(x && x._v !== undefined ? x._v : x) }; })();\n"
+    }
+    if modName == "io" {
+        return "const " + alias + " = { eprint: (s) => console.error(s), eprintln: (s) => console.error(s), flush: () => {}, readLine: () => '', readAll: () => '' };\n"
     }
     if modName == "process" {
-        return "const " + alias + " = { exec: () => 1, capture: () => '' };\n"
+        return "const " + alias + " = { exec: () => 1, capture: () => '', run: () => ({ code: () => 1, ok: () => false, timedOut: () => false, stdout: () => '', stderr: () => '' }), spawn: () => ({ pid: () => -1, alive: () => false, write: () => 0, writeBytes: () => 0, closeStdin: () => {}, read: () => '', readStderr: () => '', readLine: () => '', kill: () => false, wait: () => 1, close: () => {} }) };\n"
+    }
+    if modName == "chan" {
+        return "const " + alias + " = { new: () => { const q = []; let cl = false; const ch = { send: (v) => { q.push(v); return ch; }, recv: () => q.length ? q.shift() : 0, close: () => { cl = true; return ch; }, isClosed: () => cl }; return ch; }, send: (c, v) => c.send(v), recv: (c) => c.recv(), close: (c) => c.close(), isClosed: (c) => c.isClosed() };\n"
+    }
+    if modName == "compress" {
+        return "const " + alias + " = (() => { const crc32U8 = (u) => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) { c ^= u[i]; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return (c ^ 0xffffffff) >>> 0; }; const toU8 = (x) => x && x._u8 ? x._u8 : Uint8Array.from(String(x), (c) => c.charCodeAt(0) & 255); return { crc32: (s) => crc32U8(toU8(s)), crc32Bytes: (b) => crc32U8(toU8(b)) }; })();\n"
     }
     return "const " + alias + " = {};\n"
 }

@@ -20,7 +20,7 @@ func jsCanonScalarType(raw: str) -> str {
 }
 
 func jsIsUpMathBuiltinName(s: str) -> bool {
-    return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "formatFloat"
+    return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "trunc" || s == "sign" || s == "clamp" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "ord" || s == "formatFloat" || s == "format" || s == "isNil" || s == "isSome" || s == "unwrapOr" || s == "expect" || s == "assertEq" || s == "assertNe" || s == "assertTrue" || s == "assertFalse"
 }
 
 func jsIsIntLit32(p: UsParser, nid: int) -> bool {
@@ -140,8 +140,8 @@ func jsAssignOpStr(op: int) -> str {
     if op == TokKind.XorAssign { return "^=" }
     if op == TokKind.ShlAssign { return "<<=" }
     if op == TokKind.ShrAssign { return ">>=" }
-    if op == UsTok.UShrAssign { return ">>>=" }
-    if op == UsTok.PowAssign { return "**=" }
+    if op == UsTok.UShrAssign || op == TokKind.UshrAssign { return ">>>=" }
+    if op == UsTok.PowAssign || op == TokKind.PowAssign { return "**=" }
     if op == UsTok.NullishAssign { return "??=" }
     if op == UsTok.AndLogAssign { return "&&=" }
     if op == UsTok.OrLogAssign { return "||=" }

@@ -155,7 +155,7 @@ export func formatDuration(seconds: number) -> str {
 """)
     file.writeAll(dir + "/src/entry.up", """import { tag } from 'demo-esm'
 import { hasFence, formatBytes, formatDuration } from './utils'
-console.log(tag + '|' + str(hasFence('```ts')) + '|' + formatBytes(2048) + '|' + formatDuration(9))
+console.log(tag + "|" + str(hasFence("```ts")) + "|" + formatBytes(2048) + "|" + formatDuration(9))
 """)
 
     reg = TypeRegistry()

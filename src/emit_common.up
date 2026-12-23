@@ -3,7 +3,9 @@
 # reused across JS, TypeScript `.d.ts`, Java/Android, and Swift/iOS backends.
 
 import TokKind from token
+import NodeKind from ast
 import UsTok from upx_tok
+import UsParser from upx_parser
 
 # Flat lexical scope stack shared across emitters.
 class EmitScope {
@@ -188,6 +190,12 @@ func emitAssignOpStr(op: int) -> str {
     if op == TokKind.MulAssign { return "*=" }
     if op == TokKind.DivAssign { return "/=" }
     if op == TokKind.ModAssign { return "%=" }
+    if op == TokKind.AndAssign { return "&=" }
+    if op == TokKind.OrAssign { return "|=" }
+    if op == TokKind.XorAssign { return "^=" }
+    if op == TokKind.ShlAssign { return "<<=" }
+    if op == TokKind.ShrAssign { return ">>=" }
+    if op == UsTok.UShrAssign || op == TokKind.UshrAssign { return ">>>=" }
     return "="
 }
 
@@ -195,6 +203,7 @@ func emitBinOpStr(op: int) -> str {
     if op == TokKind.Plus { return "+" }
     if op == TokKind.Minus { return "-" }
     if op == TokKind.Star { return "*" }
+    if op == TokKind.Pow { return "**" }
     if op == TokKind.Slash || op == TokKind.FloorDiv { return "/" }
     if op == TokKind.Percent { return "%" }
     if op == TokKind.Eq || op == UsTok.StrictEq { return "==" }
@@ -211,6 +220,7 @@ func emitBinOpStr(op: int) -> str {
     if op == TokKind.Caret { return "^" }
     if op == TokKind.Shl { return "<<" }
     if op == TokKind.Shr { return ">>" }
+    if op == UsTok.UShr || op == TokKind.Ushr { return ">>>" }
     return "+"
 }
 
@@ -288,6 +298,20 @@ func emitFormatJavaTypeParams(rawTp: str) -> str {
     }
     sb.append(">")
     return sb.str()
+}
+
+## Checks recursively whether an AST subtree references a given identifier name (e.g. implicit `it`).
+func emitNodeUsesIdent(p: UsParser, nid: int, ident: str) -> bool {
+    if nid < 0 || nid >= len(p.nodes) { return false }
+    n = p.nodes[nid]
+    if n.kind == NodeKind.Ident && n.s1 == ident { return true }
+    if emitNodeUsesIdent(p, n.a, ident) { return true }
+    if emitNodeUsesIdent(p, n.b, ident) { return true }
+    if emitNodeUsesIdent(p, n.c, ident) { return true }
+    for i in range(len(n.kids)) {
+        if emitNodeUsesIdent(p, n.kids[i], ident) { return true }
+    }
+    return false
 }
 
 # Extract contiguous leading doc comments (`## ...`, `/// ...`, or `/** ... */`) immediately

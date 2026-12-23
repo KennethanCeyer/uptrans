@@ -1,0 +1,457 @@
+# Comprehensive v0.5.0 parity, multi-target emitter bug fixes, IIFE/script format, and web stdlib tests for uptrans.
+
+import os
+import file
+import process
+import usParseSource from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgram, usCheckProgramWeb from upx_types
+import usEmitJs, usEmitJsWithFormat from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransRunCli from cli
+
+test "uptrans js_emit: v0.5.0 syntax, is/as?, Map(), 3-arg range, List.sort, var globals, @embedBytes, stdlib shims" {
+    src = """
+import math
+import json
+import bytes
+import date
+import random
+import strings
+import path
+import crypto
+import regex
+import encoding
+import io
+
+var gSum: int = 0
+
+class Box {
+    host: str = "localhost"
+    val: int = 7
+}
+
+func pairSum(a: int = 10, b: int = 20) -> int => a * 100 + b
+
+class Point2D {
+    x: int
+    y: int
+}
+
+func bump(d: int) {
+    gSum = gSum + d
+}
+
+func classify(v: unknown) -> str {
+    return match v {
+        n: int if n > 10 => "big:" + str(n)
+        is int => "int"
+        s: str => "str:" + s
+        _ => "other"
+    }
+}
+
+func main() {
+    bump(10)
+    bump(5)
+    assert gSum == 15
+    pt = Point2D(3, 4)
+    assert pt.x == 3 && pt.y == 4
+    assert classify(20) == "big:20" && classify(5) == "int" && classify("ok") == "str:ok" && classify(false) == "other"
+    assert b'A' == 65
+    assert c'한' == 54620
+    assert c'\\u0041' == 65
+    assert c'\\u{D55C}' == 54620
+    assert 'q' == "q"
+    assert 0o600 == 384
+    tup = (10, 20)
+    assert tup.0 == 10 && tup.1 == 20
+    ntup = ((1, 2), (3, 4))
+    assert ntup.0.1 == 2 && ntup.1.0 == 3
+
+    b = Box()
+    assert b.host == "localhost" && b.val == 7
+    bNamed = Box(val = 99)
+    assert bNamed.host == "localhost" && bNamed.val == 99
+    assert pairSum(b = 5) == 1005 && pairSum(3, b = 4) == 304
+    assert (b is Box)
+    assert (42 is int)
+    assert ("hi" is str)
+    asB = b as? Box
+    assert asB != nil
+    badB = 123 as? Box
+    assert badB == nil
+
+    m = Map()
+    m["k"] = 99
+    assert m["k"] == 99 && (m is Map)
+    mCnt = 0
+    for mk in m { if mk == "k" { mCnt += 1 } }
+    assert mCnt == 1
+
+    xs = [10, 2, 30, 1]
+    xs.sort()
+    assert xs[0] == 1 && xs[1] == 2 && xs[3] == 30
+    xs.sort((a, b) => b - a)
+    assert xs[0] == 30 && xs[3] == 1
+
+    s1 = 0
+    for i in range(0, 10, 2) { s1 += i }
+    assert s1 == 20
+    s2 = 0
+    for i in range(10, 0, -3) { s2 += i }
+    assert s2 == 22
+
+    u = -1
+    u >>>= 24
+    assert u == 255
+    q = 7
+    q //= 2
+    assert q == 3
+
+    bb = ByteBuf(16)
+    bb.push(65).pushStr("BC")
+    assert bb.toStr() == "ABC" && bb.len() == 3
+    bs = bytes.fromStr("hello")
+    assert bs[0] == 104 && bs.toHex() == "68656c6c6f"
+    assert bytes.toStr(bytes.slice(bs, 1, 4)) == "ell"
+    assert bytes.toHex(bytes.fromStr("A")) == "41"
+    assert bytes.fromHex(bs.toHex()).toStr() == "hello"
+    sLit = { 1, 2, 3 }
+    assert sLit.has(2) && sLit.contains(2) && sLit.len() == 3 && !sLit.isEmpty()
+    sLit.insert(4)
+    assert sLit.contains(4) && sLit.remove(1) && sLit.len() == 3
+    assert len(sLit.toList()) == 3 && sLit.clone().contains(4)
+    jObj = json.parse("{\\"x\\":1}")
+    assert jObj.toStr() == "{\\"x\\":1}"
+    ctok = CancelToken()
+    assert !ctok.isCancelled()
+    _ = ctok.trigger()
+    assert ctok.isCancelled()
+    cch = Chan(4)
+    _ = cch.send(7)
+    assert cch.recv() == 7 && !cch.isClosed()
+    _ = cch.close()
+    assert cch.isClosed()
+    fg = FlowGroup()
+    assert fg.doneCount() == 0 && !fg.token().isCancelled()
+    _ = fg.chan(4)
+    _ = fg.cancel()
+    assert fg.token().isCancelled()
+
+    assert math.clamp(9.0, 0.0, 5.0) == 5.0
+    assert math.pi() > 3.14 && math.e() > 2.71
+    assert math.fmod(7.5, 2.0) == 1.5
+    assert math.bitsToFloat(math.floatToBits(1.5)) == 1.5
+    assert math.bitsToF32(math.f32ToBits(1.5)) == 1.5
+    assert json.quote("a\\"b") == "\\"a\\\\\\"b\\""
+
+    d = date.of(2024, 2, 29, 12, 0, 0)
+    assert d.formatDate() == "2024-02-29" && d.addDays(1).formatDate() == "2024-03-01"
+    assert (d is Date)
+    rng = 1..4
+    assert len(rng) == 3 && rng[0] == 1 && rng[2] == 3
+    rngI = 1..=3
+    assert len(rngI) == 3 && rngI[2] == 3
+
+    random.seed(42)
+    r1 = random.u64()
+    random.seed(42)
+    assert random.u64() == r1
+
+    assert strings.padLeft("7", 3, "0") == "007"
+    assert strings.levenshtein("kitten", "sitting") == 3
+    assert strings.fnv1a64("hello") == bytes.fnv1a64(bytes.fromStr("hello"))
+    assert path.join("a", "b.up") == "a/b.up" && path.ext("a/b.up") == ".up"
+    assert regex.isMatch("^ab+c$", "abbbc")
+    re = regex.compile("ab+c")
+    assert re.isValid() && re.isMatch("zzabbbczz") && re.find("zzabbbczz") == "abbbc" && re.count("abc abbc") == 2
+    assert crypto.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert encoding.base64DecodeBytes(encoding.base64EncodeBytes(bs)).toStr() == "hello"
+    assert encoding.base64UrlDecodeBytes(encoding.base64UrlEncodeBytes(bs)).toStr() == "hello"
+    assert bs.concat(bytes.fromStr("!")).toStr() == "hello!"
+    assert bs.xor(bs)[0] == 0
+    io.flush()
+    print("JS_V05_OK")
+}
+"""
+    p = usParseSource(src, "v05_js_test.up")
+    assert len(p.errs) == 0
+    em = usEmitJs(p, src, "v05_js_test.up", "v05_js_test.js")
+    assert em.js.contains("__upxCmp")
+    assert em.js.contains("__upxMap()")
+    assert em.js.contains("instanceof Box")
+    assert em.js.contains("Math.floor(")
+
+    # Execute generated JS in Node.js (main() must be auto-emitted even with top-level var)
+    assert em.js.contains("main();")
+    td = file.tempDir() + "/uptrans_v05_js_" + str(os.pid())
+    _ = file.mkdirAll(td)
+    jsFile = td + "/run.mjs"
+    _ = file.writeAll(jsFile, "function assert(c){ if(!c) throw new Error('assert failed'); }\n" + em.js + "\n")
+    rr = process.run(["node", jsFile])
+    assert rr.ok(), "Node execution failed: " + rr.stderr() + "\n" + rr.stdout()
+    assert rr.stdout().trim() == "JS_V05_OK"
+    _ = file.removeAll(td)
+}
+
+test "uptrans java_emit & swift_emit: **, >>>, compound bit assigns, is/as?, 3-arg range, NewGen, top-level var" {
+    src = """
+var gCount: int = 1
+
+func mathOps(a: int, b: int) -> int {
+    p = a ** 2
+    u = a >>> 2
+    m = a
+    m &= 15
+    m |= 4
+    m ^= 1
+    m <<= 2
+    m >>= 1
+    m >>>= 1
+    m **= 2
+    m //= 2
+    fv = 2.5
+    fv **= 2.0
+    fv //= 2.0
+    xs = List<int>()
+    xs[0] += 5
+    xs[0] //= 2
+    xs[0] **= 2
+    mp = Map<str, int>()
+    mp["k"] += 3
+    mp["k"] //= 2
+    mp["k"] **= 2
+    xs.sort()
+    xs.sort((x, y) => x - y)
+    st = { 1, 2, 3 }
+    s = 0
+    for i in range(0, 10, 2) { s += i }
+    t = (1, 2)
+    mRes = match a { 1..5 => 10, 5..=10 if b > 0 => 20, _ => 0 }
+    try {
+        m += 1
+    } finally {
+        m += 2
+    }
+    match a {
+        1..5 => m += 1
+        5..=10 if b > 0 => m += 2
+        x: int if x > 20 => m += x
+        is int => m += 3
+        _ => m += 0
+    }
+    if a is int {
+        _ = a as? int
+    }
+    return p + u + m + s + len(st) + mRes + t.0
+}
+"""
+    jr = uptransEmitJava(src, "ops.up", "com.demo", "Ops", false)
+    assert jr.ok
+    assert jr.java.contains("public static int gCount = 1;")
+    assert jr.java.contains("Math.pow(")
+    assert jr.java.contains("Math.floorDiv(")
+    assert jr.java.contains(">>>")
+    assert jr.java.contains("&= 15")
+    assert jr.java.contains("|= 4")
+    assert jr.java.contains("^= 1")
+    assert jr.java.contains("<<= 2")
+    assert jr.java.contains(">>= 1")
+    assert jr.java.contains(">>>= 1")
+    assert jr.java.contains("new ArrayList<>()")
+    assert jr.java.contains("xs.set(0, xs.get(0) + 5);")
+    assert jr.java.contains("xs.set(0, Math.floorDiv(xs.get(0), 2));")
+    assert jr.java.contains("xs.set(0, (int) Math.pow(xs.get(0), 2));")
+    assert jr.java.contains("mp.put(\"k\", mp.get(\"k\") + 3);")
+    assert jr.java.contains("mp.put(\"k\", Math.floorDiv(mp.get(\"k\"), 2));")
+    assert jr.java.contains("mp.put(\"k\", (int) Math.pow(mp.get(\"k\"), 2));")
+    assert jr.java.contains("ArrayList<Integer> xs")
+    assert jr.java.contains("LinkedHashMap<String, Integer> mp")
+    assert jr.java.contains("((Object)(a)) instanceof Integer")
+    assert jr.java.contains("xs.sort(null)")
+    assert jr.java.contains("new LinkedHashSet<>(Arrays.asList(1, 2, 3))")
+    assert jr.java.contains("instanceof Integer x")
+    assert jr.java.contains("instanceof Integer")
+    assert jr.java.contains("+= __st1")
+    assert jr.java.contains("final int __matchVal")
+    assert jr.java.contains("< 5") && jr.java.contains("<= 10")
+
+    sr = uptransEmitSwift(src, "ops.up", "OpsMod")
+    assert sr.ok
+    assert sr.swift.contains("pow(Double(")
+    assert sr.swift.contains("UInt(bitPattern:")
+    assert sr.swift.contains("m = Int(bitPattern: UInt(bitPattern: m) >> (1))")
+    assert !sr.swift.contains(">>>=")
+    assert sr.swift.contains("&= 15")
+    assert sr.swift.contains("|= 4")
+    assert sr.swift.contains("^= 1")
+    assert sr.swift.contains("<<= 2")
+    assert sr.swift.contains(">>= 1")
+    assert sr.swift.contains("fv = pow(Double(fv), Double(2.0))")
+    assert sr.swift.contains("fv = floor(Double(fv) / Double(2.0))")
+    assert sr.swift.contains("is Int")
+    assert sr.swift.contains("as? Int")
+    assert sr.swift.contains("case is Int:")
+    assert sr.swift.contains("where (b > 0)")
+    assert sr.swift.contains("Set([1, 2, 3])")
+    assert sr.swift.contains("stride(from:")
+    assert sr.swift.contains("1..<5")
+    assert sr.swift.contains("5...10")
+    assert sr.swift.contains("xs.sort(by:")
+    assert sr.swift.contains("catch {}")
+    assert !sr.swift.contains("catch { throw error }")
+    assert sr.swift.contains("(1, 2)")
+}
+
+test "uptrans emit-js & web bundle: --format iife and --format script suppress import/export cleanly" {
+    td = file.tempDir() + "/uptrans_fmt_" + str(os.pid())
+    _ = file.removeAll(td)
+    _ = file.mkdirAll(td)
+    srcFile = td + "/mod.up"
+    _ = file.writeAll(srcFile, "export func greet(name: str) -> str { return \"hi \" + name }\n")
+
+    outIife = td + "/mod.iife.js"
+    rc1 = uptransRunCli(["uptrans", "emit-js", srcFile, "-o", outIife, "--format", "iife", "--no-sourcemap"])
+    assert rc1 == 0
+    iifeJs = file.readAll(outIife)
+    assert iifeJs.startsWith("(function () {")
+    assert !iifeJs.contains("export ")
+
+    outScript = td + "/mod.script.js"
+    rc2 = uptransRunCli(["uptrans", "emit-js", srcFile, "-o", outScript, "--format", "script", "--no-sourcemap"])
+    assert rc2 == 0
+    scrJs = file.readAll(outScript)
+    assert !scrJs.startsWith("(function () {")
+    assert !scrJs.contains("export ")
+    assert scrJs.contains("function greet(")
+
+    # Verify web bundle --iife wraps module table in IIFE
+    entryFile = td + "/entry.up"
+    _ = file.writeAll(entryFile, "import { greet } from \"./mod.up\"\nprint(greet(\"world\"))\n")
+    outBundle = td + "/bundle.js"
+    rc3 = uptransRunCli(["uptrans", "web", "bundle", entryFile, "-o", outBundle, "--iife", "--no-sourcemap"])
+    assert rc3 == 0
+    bJs = file.readAll(outBundle)
+    assert bJs.contains("(() => {") && bJs.contains("})();")
+
+    # Verify @embedBytes in JS emit
+    binFile = td + "/data.bin"
+    _ = file.writeAll(binFile, "AB")
+    embSrc = td + "/emb.up"
+    _ = file.writeAll(embSrc, "import bytes\nfunc main() { b = @embedBytes(\"data.bin\"); print(b[0] + b[1]) }\n")
+    outEmb = td + "/emb.mjs"
+    rc4 = uptransRunCli(["uptrans", "emit-js", embSrc, "-o", outEmb, "--no-sourcemap"])
+    assert rc4 == 0
+    rr = process.run(["node", outEmb])
+    assert rr.ok() && rr.stdout().trim() == "131"
+
+    # Deep parity: guarded wildcard, "42" as? int, named+trailing lambda, 0-arg trailing in Java/Swift, sized types, stdlib methods
+    deepSrc = """
+import json
+
+func withTrailing(a: int = 10, cb: (int) -> int) -> int => cb(a)
+func runZero(f: () -> int) -> int => f()
+
+func checkWild(x: int) -> str {
+    return match x {
+        _ if x > 5 => "big"
+        _ => "small"
+    }
+}
+
+func sizedDemo(a: int32, b: uint8, c: float32) -> int64 {
+    _ = runZero { 7 }
+    return a
+}
+
+func main() {
+    assert checkWild(9) == "big" && checkWild(2) == "small"
+    assert ("42" as? int) == 42 && (3.9 as? int) == 3 && ("bad" as? int) == nil
+    assert withTrailing(a = 5) { it * 2 } == 10
+    m = Map()
+    assert m.getOr("k", 7) == 7
+    xs = [10, 30]
+    xs.insert(1, 20)
+    assert xs.first() == 10 && xs.last() == 30 && xs.sum() == 60 && xs.minVal() == 10 && xs.maxVal() == 30
+    assert xs.remove(1) == 20 && xs.swapRemove(0) == 10 && xs.len() == 1
+    s1 = { 1, 2 }
+    s2 = { 2, 3 }
+    assert s1.union(s2).len() == 3 && s1.intersect(s2).len() == 1 && s1.diff(s2).len() == 1
+    assert "a\\nb".lines().len() == 2 && "hi".stripPrefix("h") == "i" && "hi".stripSuffix("i") == "h"
+    assert "7".padLeft(3, "0") == "007" && "7".padRight(3, "0") == "700"
+    assert "42".toInt() == 42 && "2.5".toFloat() == 2.5 && !"".isEmpty() == false
+    assert json.parse("42").kind() == "int" && json.parse("1.5").kind() == "float" && json.parse("true").kind() == "bool"
+    piVal = 3.14159
+    hiS = "  hi  "
+    assert `{piVal:.2f}` == "3.14" && `{hiS | trim | upper}` == "HI" && `{"ABC" | rev}` == "CBA"
+    bindRes = match 15 { n if n > 10 => n * 2, _ => 0 }
+    assert bindRes == 30
+    assert ord("A") == 65 && clamp(9, 0, 5) == 5 && isNil(nil) && isSome(1) && unwrapOr(nil, 7) == 7
+    print("DEEP_UPTRANS_OK")
+}
+"""
+    pDeep = usParseSource(deepSrc, "deep_parity.up")
+    assert len(pDeep.errs) == 0
+    emD = usEmitJs(pDeep, deepSrc, "deep_parity.up", "deep_parity.mjs")
+    deepJs = td + "/deep.mjs"
+    _ = file.writeAll(deepJs, "function assert(c){ if(!c) throw new Error('assert failed'); }\n" + emD.js + "\n")
+    rrD = process.run(["node", deepJs])
+    assert rrD.ok() && rrD.stdout().trim() == "DEEP_UPTRANS_OK"
+
+    jD = uptransEmitJava(deepSrc, "deep_parity.up", "com.demo", "Deep", false)
+    assert jD.ok && jD.java.contains("() -> ") && jD.java.contains("long sizedDemo(int a, byte b, float c)")
+    assert jD.java.contains("(x > 5)") && !jD.java.contains("( && (")
+    sD = uptransEmitSwift(deepSrc, "deep_parity.up", "DeepMod")
+    assert sD.ok && sD.swift.contains("Int32") && sD.swift.contains("UInt8") && sD.swift.contains("Float") && sD.swift.contains("case _ where")
+
+    # Web-target .up files allow seamless JS int/float numeric interop under usCheckProgramWeb
+    pWebNum = usParseSource("func calc(n: float) -> float { total = 0; return n + total + 1 }", "web_num.up")
+    assert len(pWebNum.errs) == 0
+    assert len(usCheckProgramWeb(pWebNum, TypeRegistry())) == 0
+
+    # On-demand runtime triggers: padLeft / toBytes / is Bytes without explicit bytes import
+    odSrc = """
+func main() {
+    s = "7".padLeft(3, "0")
+    b = s.toBytes()
+    assert b is Bytes && b.len() == 3
+    print(s)
+}
+"""
+    pOd = usParseSource(odSrc, "ondemand.up")
+    assert len(pOd.errs) == 0
+    emOd = usEmitJs(pOd, odSrc, "ondemand.up", "ondemand.mjs")
+    odJs = td + "/ondemand.mjs"
+    _ = file.writeAll(odJs, "function assert(c){ if(!c) throw new Error('assert failed'); }\n" + emOd.js + "\n")
+    rrOd = process.run(["node", odJs])
+    assert rrOd.ok() && rrOd.stdout().trim() == "007"
+
+    # Java/Swift compile-correctness: int pow cast, float floorDiv, Swift tuple .0 & try/finally throws
+    jswSrc = """
+func calc(a: int, b: float) -> float {
+    p = a ** 2
+    fd = b // 2.0
+    t = (10, 20)
+    return float(p + t.0) + fd
+}
+func rethrowFinally() {
+    try {
+        throw "boom"
+    } finally {
+        _ = 1
+    }
+}
+"""
+    jC = uptransEmitJava(jswSrc, "calc.up", "com.demo", "Calc", false)
+    assert jC.ok && jC.java.contains("((int) Math.pow(") && jC.java.contains("Math.floor(")
+    sC = uptransEmitSwift(jswSrc, "calc.up", "CalcMod")
+    assert sC.ok && sC.swift.contains("Int(pow(Double(") && sC.swift.contains("floor(Double(") && sC.swift.contains("t.0") && sC.swift.contains("func rethrowFinally() throws") && sC.swift.contains("catch { throw error }")
+
+    # web bundle rejects invalid --format
+    rcBad = uptransRunCli(["uptrans", "web", "bundle", entryFile, "-o", outBundle, "--format", "bogus"])
+    assert rcBad != 0
+
+    _ = file.removeAll(td)
+}

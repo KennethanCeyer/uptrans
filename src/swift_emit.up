@@ -3,12 +3,14 @@
 # optional chaining (`?.`), nullish coalescing (`??`), `try`/`catch`/`finally`/`throw`,
 # string interpolation, collection literals, closures, and `async`/`await`/`up`/`down` concurrency.
 
+import file
 import TokKind from token
 import NodeKind, Node from ast
 import Diag from diag
+import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams from emit_common
+import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent from emit_common
 
 class SwiftEmitResult {
     ok: bool
@@ -60,11 +62,16 @@ func swiftMapType(upTy: str) -> str {
     } else {
         res = match t {
             "int" => "Int"
-            "i32" => "Int32"
-            "i64" => "Int64"
-            "u8", "byte" => "UInt8"
-            "float", "f64" => "Double"
-            "f32" => "Float"
+            "i8", "int8" => "Int8"
+            "i16", "int16" => "Int16"
+            "i32", "int32" => "Int32"
+            "i64", "int64" => "Int64"
+            "u8", "uint8", "byte" => "UInt8"
+            "u16", "uint16" => "UInt16"
+            "u32", "uint32" => "UInt32"
+            "u64", "uint64" => "UInt64"
+            "float", "f64", "float64" => "Double"
+            "f32", "float32" => "Float"
             "bool" => "Bool"
             "str" => "String"
             "any", "unknown" => "Any"
@@ -99,6 +106,7 @@ class SwiftEmitter {
     iosImports: List<str>
     exportedFuncs: List<str>
     curClassHasSuper: bool
+    curFuncThrows: bool
     usedThrow: bool
 
     func init(p: UsParser, srcText: str, srcFile: str, moduleName: str) {
@@ -113,6 +121,7 @@ class SwiftEmitter {
         this.iosImports = List<str>()
         this.exportedFuncs = List<str>()
         this.curClassHasSuper = false
+        this.curFuncThrows = false
         this.usedThrow = false
     }
 
@@ -131,13 +140,32 @@ class SwiftEmitter {
         if nid < 0 || nid >= len(this.p.nodes) { return false }
         n = this.p.nodes[nid]
         if n.kind == NodeKind.ThrowStmt { return true }
-        if n.kind == NodeKind.TryCatch { return false }
+        if n.kind == NodeKind.TryCatch {
+            if n.b < 0 {
+                if n.a >= 0 && this.bodyHasThrow(n.a) { return true }
+                if n.c >= 0 && this.bodyHasThrow(n.c) { return true }
+            }
+            return false
+        }
         if n.a >= 0 && this.bodyHasThrow(n.a) { return true }
         if n.b >= 0 && this.bodyHasThrow(n.b) { return true }
         if n.c >= 0 && this.bodyHasThrow(n.c) { return true }
         for i in range(len(n.kids)) {
             if this.bodyHasThrow(n.kids[i]) { return true }
         }
+        return false
+    }
+
+    func isDoubleExpr(nid: int) -> bool {
+        if nid < 0 || nid >= len(this.p.nodes) { return false }
+        n = this.p.nodes[nid]
+        if n.kind == NodeKind.FloatLit { return true }
+        if n.kind == NodeKind.Ident {
+            lt = this.scope.lookupType(n.s1)
+            return lt == "Double" || lt == "Float"
+        }
+        if n.kind == NodeKind.Unary { return this.isDoubleExpr(n.a) }
+        if n.kind == NodeKind.Binary { return this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) }
         return false
     }
 
@@ -269,6 +297,8 @@ class SwiftEmitter {
         isCtor = isMethod && !isExt && (fname == "init" || fname == "constructor")
         isAsync = (n.i1 & usFlagAsync()) != 0
         doesThrow = !isCtor && n.a >= 0 && this.bodyHasThrow(n.a)
+        prevThrows = this.curFuncThrows
+        this.curFuncThrows = doesThrow
         tp = ""
         if !isCtor { tp = emitFormatSwiftTypeParams(emitExtractTypeParams(this.srcLines, n.line, fname)) }
 
@@ -311,6 +341,7 @@ class SwiftEmitter {
         } else {
             this.wLn("{}")
         }
+        this.curFuncThrows = prevThrows
         this.popScope()
     }
 
@@ -329,14 +360,27 @@ class SwiftEmitter {
         for i in range(len(n.kids)) {
             arm = this.p.nodes[n.kids[i]]
             this.wIndent()
-            if arm.i1 == 1 || len(arm.kids) == 0 {
+            if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b < 0 {
                 this.wLn("default:")
+            } else if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b >= 0 {
+                this.w("case _ where "); this.emitExpr(arm.b); this.wLn(":")
+            } else if arm.s2 != "" && len(arm.kids) == 0 {
+                st = swiftMapType(arm.s2)
+                if arm.s1 != "" { this.w("case let " + arm.s1 + " as " + st) }
+                else { this.w("case is " + st) }
+                if arm.b >= 0 { this.w(" where "); this.emitExpr(arm.b) }
+                this.wLn(":")
             } else {
                 this.w("case ")
-                for pi in range(len(arm.kids)) {
-                    if pi > 0 { this.w(", ") }
-                    this.emitExpr(arm.kids[pi])
+                if len(arm.kids) == 1 && this.p.nodes[arm.kids[0]].kind == NodeKind.Ident && arm.b >= 0 {
+                    this.w("let " + this.p.nodes[arm.kids[0]].s1)
+                } else {
+                    for pi in range(len(arm.kids)) {
+                        if pi > 0 { this.w(", ") }
+                        this.emitExpr(arm.kids[pi])
+                    }
                 }
+                if arm.b >= 0 { this.w(" where "); this.emitExpr(arm.b) }
                 this.wLn(":")
             }
             this.indent += 1
@@ -353,6 +397,8 @@ class SwiftEmitter {
 
     func emitTryStmt(n: Node) -> nil {
         if n.c >= 0 {
+            this.wIndent(); this.wLn("do {")
+            this.indent += 1
             this.wIndent(); this.w("defer "); this.emitBlockBody(this.p.nodes[n.c]); this.w("\n")
         }
         this.wIndent(); this.w("do "); this.emitBlockBody(this.p.nodes[n.a])
@@ -362,10 +408,16 @@ class SwiftEmitter {
             this.pushScope(); this.markDeclared(en)
             this.w(" catch let " + en + " "); this.emitBlockBody(this.p.nodes[n.b])
             this.popScope()
+        } else if n.c >= 0 && this.curFuncThrows {
+            this.w(" catch { throw error }")
         } else {
             this.w(" catch {}")
         }
         this.w("\n")
+        if n.c >= 0 {
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+        }
     }
 
     func emitStmt(nid: int) -> nil {
@@ -394,21 +446,58 @@ class SwiftEmitter {
             this.wIndent()
             if n.s1 == "_" { this.w("_ = "); this.emitExpr(n.a); this.wLn(""); return }
             if n.i1 == TokKind.Assign && !this.isDeclared(n.s1) {
-                this.markDeclared(n.s1)
+                vTy = swiftMapType(n.s2)
+                if n.s2 == "" && n.a >= 0 && n.a < len(this.p.nodes) {
+                    if this.p.nodes[n.a].kind == NodeKind.FloatLit { vTy = "Double" }
+                    else if this.p.nodes[n.a].kind == NodeKind.TupleLit { vTy = "(Any)" }
+                }
+                this.scope.declare(n.s1, vTy)
                 if n.c == -2 || n.c == 1 { this.w("let ") } else { this.w("var ") }
                 this.w(n.s1)
-                if n.s2 != "" { this.w(": " + swiftMapType(n.s2)) }
+                if n.s2 != "" { this.w(": " + vTy) }
                 this.w(" = ")
+            } else if n.i1 == UsTok.UShrAssign || n.i1 == TokKind.UshrAssign {
+                this.w(n.s1 + " = Int(bitPattern: UInt(bitPattern: " + n.s1 + ") >> ("); this.emitExpr(n.a); this.wLn("))"); return
+            } else if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                if this.scope.lookupType(n.s1) == "Double" {
+                    this.w(n.s1 + " = pow(Double(" + n.s1 + "), Double("); this.emitExpr(n.a); this.wLn("))"); return
+                }
+                this.w(n.s1 + " = Int(pow(Double(" + n.s1 + "), Double("); this.emitExpr(n.a); this.wLn(")))"); return
+            } else if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                if this.scope.lookupType(n.s1) == "Double" {
+                    this.w(n.s1 + " = floor(Double(" + n.s1 + ") / Double("); this.emitExpr(n.a); this.wLn("))"); return
+                }
+                this.w(n.s1 + " = Int(floor(Double(" + n.s1 + ") / Double("); this.emitExpr(n.a); this.wLn(")))"); return
             } else {
                 this.w(n.s1 + " " + emitAssignOpStr(n.i1) + " ")
             }
             this.emitExpr(n.a); this.wLn(""); return
         }
         if k == NodeKind.FieldAssign {
-            this.wIndent(); this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(""); return
+            this.wIndent()
+            if n.i1 == UsTok.UShrAssign || n.i1 == TokKind.UshrAssign {
+                this.emitExpr(n.a); this.w("." + n.s1 + " = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w("." + n.s1 + ") >> ("); this.emitExpr(n.b); this.wLn("))"); return
+            }
+            if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                this.emitExpr(n.a); this.w("." + n.s1 + " = Int(pow(Double("); this.emitExpr(n.a); this.w("." + n.s1 + "), Double("); this.emitExpr(n.b); this.wLn(")))"); return
+            }
+            if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                this.emitExpr(n.a); this.w("." + n.s1 + " = Int(floor(Double("); this.emitExpr(n.a); this.w("." + n.s1 + ") / Double("); this.emitExpr(n.b); this.wLn(")))"); return
+            }
+            this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(""); return
         }
         if k == NodeKind.IndexAssign {
-            this.wIndent(); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(""); return
+            this.wIndent()
+            if n.i1 == UsTok.UShrAssign || n.i1 == TokKind.UshrAssign {
+                this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) >> ("); this.emitExpr(n.c); this.wLn("))"); return
+            }
+            if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(pow(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]), Double("); this.emitExpr(n.c); this.wLn(")))"); return
+            }
+            if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(floor(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) / Double("); this.emitExpr(n.c); this.wLn(")))"); return
+            }
+            this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(""); return
         }
         if k == NodeKind.ReturnStmt {
             this.wIndent()
@@ -430,9 +519,17 @@ class SwiftEmitter {
             this.pushScope()
             if iv != "_" { this.markDeclared(iv) }
             if n.i1 == 0 {
-                this.w("for " + iv + " in ")
-                if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                this.w("..<"); this.emitExpr(n.b); this.w(" "); this.emitSubStmt(n.c)
+                if len(n.kids) > 0 {
+                    this.w("for " + iv + " in stride(from: ")
+                    if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                    this.w(", to: "); this.emitExpr(n.b)
+                    this.w(", by: "); this.emitExpr(n.kids[0])
+                    this.w(") "); this.emitSubStmt(n.c)
+                } else {
+                    this.w("for " + iv + " in ")
+                    if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                    this.w("..<"); this.emitExpr(n.b); this.w(" "); this.emitSubStmt(n.c)
+                }
             } else {
                 this.w("for " + iv + " in "); this.emitExpr(n.a); this.w(" "); this.emitSubStmt(n.c)
             }
@@ -511,6 +608,14 @@ class SwiftEmitter {
             this.w("])"); return
         }
         if k == UsNode.ObjLit {
+            if n.i1 == 1 {
+                this.w("Set([")
+                for i in range(len(n.kids)) {
+                    if i > 0 { this.w(", ") }
+                    this.emitExpr(this.p.nodes[n.kids[i]].b)
+                }
+                this.w("])"); return
+            }
             if len(n.kids) == 0 { this.w("[:]"); return }
             this.w("[")
             for i in range(len(n.kids)) {
@@ -541,6 +646,10 @@ class SwiftEmitter {
         else if m == "toLower" { sm = "lowercased" }
         else if m == "startsWith" { sm = "hasPrefix" }
         else if m == "endsWith" { sm = "hasSuffix" }
+        if m == "sort" && len(n.kids) == 1 {
+            this.emitExpr(n.a)
+            this.w(".sort(by: { __a, __b in ("); this.emitExpr(n.kids[0]); this.w(")(__a, __b) < 0 })"); return
+        }
         this.emitExpr(n.a)
         if sm != "" {
             if n.kind == UsNode.OptCall || n.i1 == 1 { this.w("?." + sm) } else { this.w("." + sm) }
@@ -548,7 +657,7 @@ class SwiftEmitter {
         this.w("(")
         for i in range(len(n.kids)) {
             if i > 0 { this.w(", ") }
-            if i < len(n.slist) && n.slist[i] != "" {
+            if i < len(n.slist) && n.slist[i] != "" && n.slist[i] != "__trailing__" {
                 this.w(n.slist[i] + ": "); this.emitExpr(n.kids[i])
             } else {
                 ak = this.p.nodes[n.kids[i]]
@@ -582,14 +691,23 @@ class SwiftEmitter {
         this.w(" { ")
         for i in range(len(n.kids)) {
             arm = this.p.nodes[n.kids[i]]
-            if arm.i1 == 1 || len(arm.kids) == 0 {
+            if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b < 0 {
                 this.w("default: return ")
+            } else if (arm.i1 == 1 || (len(arm.kids) == 0 && arm.s2 == "")) && arm.b >= 0 {
+                this.w("case _ where "); this.emitExpr(arm.b); this.w(": return ")
+            } else if arm.s2 != "" && len(arm.kids) == 0 {
+                st = swiftMapType(arm.s2)
+                if arm.s1 != "" { this.w("case let " + arm.s1 + " as " + st) }
+                else { this.w("case is " + st) }
+                if arm.b >= 0 { this.w(" where "); this.emitExpr(arm.b) }
+                this.w(": return ")
             } else {
                 this.w("case ")
                 for pi in range(len(arm.kids)) {
                     if pi > 0 { this.w(", ") }
                     this.emitExpr(arm.kids[pi])
                 }
+                if arm.b >= 0 { this.w(" where "); this.emitExpr(arm.b) }
                 this.w(": return ")
             }
             this.emitExpr(this.unwrapArmExpr(arm.a))
@@ -616,7 +734,54 @@ class SwiftEmitter {
             this.emitExpr(n.a); return
         }
         if k == NodeKind.Binary {
+            if n.i1 == TokKind.Pow {
+                if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
+                    this.w("pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w("))"); return
+                }
+                this.w("Int(pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w(")))"); return
+            }
+            if n.i1 == UsTok.UShr || n.i1 == TokKind.Ushr {
+                this.w("Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> "); this.emitExpr(n.b); this.w(")"); return
+            }
+            if n.i1 == TokKind.FloorDiv {
+                if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
+                    this.w("floor(Double("); this.emitExpr(n.a); this.w(") / Double("); this.emitExpr(n.b); this.w("))"); return
+                }
+                this.w("Int(floor(Double("); this.emitExpr(n.a); this.w(") / Double("); this.emitExpr(n.b); this.w(")))"); return
+            }
             this.w("("); this.emitExpr(n.a); this.w(" " + emitBinOpStr(n.i1) + " "); this.emitExpr(n.b); this.w(")"); return
+        }
+        if k == NodeKind.IsExpr {
+            this.w("("); this.emitExpr(n.a); this.w(" is " + swiftMapType(n.s1) + ")"); return
+        }
+        if k == NodeKind.CastExpr {
+            st = swiftMapType(n.s1)
+            if n.i1 == 1 {
+                this.w("("); this.emitExpr(n.a); this.w(" as? " + st + ")")
+            } else if st == "Int" || st == "Double" || st == "String" || st == "Bool" {
+                this.w(st + "("); this.emitExpr(n.a); this.w(")")
+            } else {
+                this.w("("); this.emitExpr(n.a); this.w(" as! " + st + ")")
+            }
+            return
+        }
+        if k == NodeKind.NewGen {
+            if n.s1 == "List" {
+                if n.s2 != "" { this.w("[" + swiftMapType(n.s2) + "]()") } else { this.w("[]") }
+            } else if n.s1 == "Map" { this.w("[:]") }
+            else if n.s1 == "Set" {
+                if n.s2 != "" { this.w("Set<" + swiftMapType(n.s2) + ">()") } else { this.w("Set()") }
+            } else { this.w(n.s1 + "()") }
+            return
+        }
+        if k == NodeKind.EmbedBytes {
+            rawB = file.readBytes(n.s1)
+            this.w("Data([")
+            for bi in range(rawB.len()) {
+                if bi > 0 { this.w(", ") }
+                this.w(str(rawB[bi]))
+            }
+            this.w("])"); return
         }
         if k == NodeKind.Ternary || k == UsNode.Ternary {
             this.w("("); this.emitExpr(n.a); this.w(" ? "); this.emitExpr(n.b); this.w(" : "); this.emitExpr(n.c); this.w(")"); return
@@ -628,9 +793,30 @@ class SwiftEmitter {
             return
         }
         if k == NodeKind.Index || k == UsNode.OptIndex {
+            if k == NodeKind.Index && n.b >= 0 && n.b < len(this.p.nodes) && this.p.nodes[n.b].kind == NodeKind.IntLit && n.a >= 0 && n.a < len(this.p.nodes) {
+                an = this.p.nodes[n.a]
+                isTup = an.kind == NodeKind.TupleLit || (an.kind == NodeKind.Ident && this.scope.lookupType(an.s1).startsWith("("))
+                if isTup {
+                    this.emitExpr(n.a); this.w("." + this.p.nodes[n.b].s1); return
+                }
+            }
             this.emitExpr(n.a)
             if k == UsNode.OptIndex { this.w("?[") } else { this.w("[") }
             this.emitExpr(n.b); this.w("]"); return
+        }
+        if k == UsNode.RangeExpr {
+            this.emitExpr(n.a)
+            if n.i1 == 1 { this.w("...") } else { this.w("..<") }
+            this.emitExpr(n.b)
+            return
+        }
+        if k == NodeKind.TupleLit {
+            this.w("(")
+            for ti in range(len(n.kids)) {
+                if ti > 0 { this.w(", ") }
+                this.emitExpr(n.kids[ti])
+            }
+            this.w(")"); return
         }
         if k == NodeKind.ListLit || k == NodeKind.SetLit || k == NodeKind.MapLit || k == UsNode.ObjLit {
             this.emitCollectionExpr(n); return
@@ -648,9 +834,10 @@ class SwiftEmitter {
             this.w(")"); return
         }
         if k == NodeKind.MethodCall || k == UsNode.OptCall { this.emitMethodCallExpr(n); return }
+        if k == NodeKind.TryProp || k == UsNode.NonNull { this.emitExpr(n.a); return }
         if k == NodeKind.Lambda || k == UsNode.ArrowFunc {
             this.w("{ ")
-            if len(n.kids) > 0 {
+            if len(n.kids) > 0 && !(n.s1 == "__impl_it__" && len(n.kids) == 1 && !emitNodeUsesIdent(this.p, n.a, "it")) {
                 for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.w(this.p.nodes[n.kids[i]].s1) }
                 this.w(" in ")
             }

@@ -14,7 +14,7 @@ import loaderDirOf from loader
 import UsNode from upx_ast
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
-import usCheckProgram from upx_types
+import usCheckProgramWeb from upx_types
 import JsEmitResult, usEmitJs from js_emit
 import webIsUpStdMod from web_runtime
 import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
@@ -472,7 +472,7 @@ class NpmGraph {
                 imp = p.nodes[p.imports[ii]]
                 if imp.kind == UsNode.UsImportDecl { interopLoadTypes(this.reg, filePath, imp.s1, this.projectRoot) }
             }
-            td = usCheckProgram(p, this.reg)
+            td = usCheckProgramWeb(p, this.reg)
             if len(td) > 0 {
                 this.diags = td
                 this.errMsg = filePath + ": " + td[0].code + ": " + td[0].msg

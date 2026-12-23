@@ -102,6 +102,7 @@ func runControlFlow(items: List<int>) -> int {
 
     match p2 {
         1..10 => sum += 1
+        11..=15 => sum += 2
         22 if p1 > 10 => {
             sum += 5
         }
@@ -187,7 +188,8 @@ async func runForAwait(xs: List<int>) -> int {
     assert em.js.contains("for await (const v of xs)")
     assert em.js.contains("for (const k in obj)")
     assert em.js.contains("for (let i = 0; (i < 3); (i++))")
-    assert em.js.contains("(__m >= 1 && __m <= 10)")
+    assert em.js.contains("(__m >= 1 && __m < 10)")
+    assert em.js.contains("(__m >= 11 && __m <= 15)")
     assert em.js.contains("&& ((p1 > 10))")
     assert em.js.contains("switch (dw)")
     assert em.js.contains("default:")

@@ -11,8 +11,8 @@ import loaderDirOf from loader
 import UsNode from upx_ast
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
-import usCheckProgram from upx_types
-import usEmitJsWithOpts from js_emit
+import usCheckProgramWeb from upx_types
+import usEmitJsWithOpts, usEmitJsWithFormat from js_emit
 import uptransEmitDts from dts_emit
 import SourceMapBuilder from sourcemap
 import interopLoadTypes, interopNormalizePath, interopStripJsExt, interopIsDriveAbs from js_interop
@@ -34,7 +34,7 @@ func bundleCompileChunk(pathsJoined: str, outBase: str, strictTypes: bool, minif
     return beCompileChunk(pathsJoined, outBase, strictTypes, minify, needMap)
 }
 
-func bundleEmitSingleFileEx(srcPath: str, outJs: str, emitMap: bool, emitDts: bool, strictTypes: bool, reg: TypeRegistry) -> BundleResult {
+func bundleEmitSingleFileFmt(srcPath: str, outJs: str, emitMap: bool, emitDts: bool, strictTypes: bool, format: str, reg: TypeRegistry) -> BundleResult {
     res = BundleResult()
     if !file.exists(srcPath) {
         res.errMsg = "file not found: " + srcPath
@@ -55,7 +55,7 @@ func bundleEmitSingleFileEx(srcPath: str, outJs: str, emitMap: bool, emitDts: bo
                 interopLoadTypes(reg, srcPath, imp.s1, projRoot)
             }
         }
-        td = usCheckProgram(p, reg)
+        td = usCheckProgramWeb(p, reg)
         if len(td) > 0 {
             res.diags = td
             res.errMsg = td[0].code + ": " + td[0].msg
@@ -66,7 +66,7 @@ func bundleEmitSingleFileEx(srcPath: str, outJs: str, emitMap: bool, emitDts: bo
     outDir = loaderDirOf(normOutJs)
     if outDir != "" && outDir != "." { file.mkdirAll(outDir) }
     baseJs = assetBaseName(normOutJs)
-    em = usEmitJsWithOpts(p, src, srcPath, baseJs, emitMap, false)
+    em = usEmitJsWithFormat(p, src, srcPath, baseJs, emitMap, false, format)
     jsOut = em.js
     if emitMap {
         mapPath = outJs + ".map"
@@ -86,11 +86,15 @@ func bundleEmitSingleFileEx(srcPath: str, outJs: str, emitMap: bool, emitDts: bo
     return res
 }
 
+func bundleEmitSingleFileEx(srcPath: str, outJs: str, emitMap: bool, emitDts: bool, strictTypes: bool, reg: TypeRegistry) -> BundleResult {
+    return bundleEmitSingleFileFmt(srcPath, outJs, emitMap, emitDts, strictTypes, "esm", reg)
+}
+
 func bundleEmitSingleFile(srcPath: str, outJs: str, emitMap: bool, strictTypes: bool, reg: TypeRegistry) -> BundleResult {
     return bundleEmitSingleFileEx(srcPath, outJs, emitMap, false, strictTypes, reg)
 }
 
-func bundleEmitDirEx(srcDir: str, outDir: str, emitMap: bool, emitDts: bool, strictTypes: bool) -> BundleResult {
+func bundleEmitDirFmt(srcDir: str, outDir: str, emitMap: bool, emitDts: bool, strictTypes: bool, format: str) -> BundleResult {
     res = BundleResult()
     files = List<str>()
     bgCollectSourceFiles(srcDir, files)
@@ -105,7 +109,7 @@ func bundleEmitDirEx(srcDir: str, outDir: str, emitMap: bool, emitDts: bool, str
         rel = fp
         if rel.startsWith(srcBase + "/") { rel = rel.readN(len(srcBase) + 1, len(rel) - len(srcBase) - 1).toStr() }
         outJs = outBase + "/" + interopStripJsExt(rel) + ".js"
-        r = bundleEmitSingleFileEx(fp, outJs, emitMap, emitDts, strictTypes, reg)
+        r = bundleEmitSingleFileFmt(fp, outJs, emitMap, emitDts, strictTypes, format, reg)
         if !r.ok { res.errMsg = fp + ": " + r.errMsg; res.diags = r.diags; return res }
         cnt += 1
     }
@@ -113,6 +117,10 @@ func bundleEmitDirEx(srcDir: str, outDir: str, emitMap: bool, emitDts: bool, str
     res.outJsPath = outDir
     res.moduleCount = cnt
     return res
+}
+
+func bundleEmitDirEx(srcDir: str, outDir: str, emitMap: bool, emitDts: bool, strictTypes: bool) -> BundleResult {
+    return bundleEmitDirFmt(srcDir, outDir, emitMap, emitDts, strictTypes, "esm")
 }
 
 func bundleEmitDir(srcDir: str, outDir: str, emitMap: bool, strictTypes: bool) -> BundleResult {

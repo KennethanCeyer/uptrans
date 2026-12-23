@@ -8,11 +8,11 @@ import process
 import Diag, diagRender, diagSuggest from diag
 import loaderDirOf from loader
 import TypeRegistry from upx_d_type
-import usCheckProgram from upx_types
+import usCheckProgramWeb from upx_types
 import UsNode from upx_ast
 import smAppendJsonEscape from sourcemap
 import BundleOptions from bundle_graph
-import bundleParseAny, bundleEmitSingleFileEx, bundleEmitDirEx, bundleWeb, bundleFindProjectRoot, bundleCollectSourceFiles from bundler
+import bundleParseAny, bundleEmitSingleFileEx, bundleEmitSingleFileFmt, bundleEmitDirEx, bundleEmitDirFmt, bundleWeb, bundleFindProjectRoot, bundleCollectSourceFiles from bundler
 import interopLoadTypes from js_interop
 import usLspRun from uptrans_lsp
 import uptransEmitJava, javaClassNameFromPath from java_emit
@@ -21,19 +21,19 @@ import uptransEmitSwift from swift_emit
 import uptransGenerateIosBridge from ios_bridge
 
 func uptransVersionStr() -> str {
-    return "0.2.2"
+    return "0.3.0"
 }
 
 func uptransUsage() -> str {
-    return """uptrans 0.2.2 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
+    return """uptrans 0.3.0 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
 
 Usage:
-  uptrans emit-js <in.up|dir> -o <out.js|dir> [--sourcemap] [--no-sourcemap] [--dts] [--no-check] [--json] [--no-color]
+  uptrans emit-js <in.up|dir> -o <out.js|dir> [--format esm|iife|script] [--iife] [--sourcemap] [--no-sourcemap] [--dts] [--no-check] [--json] [--no-color]
   uptrans emit-java <in.up> -o <out.java|dir> [--package <pkg>] [--class <Name>] [--android] [--json] [--no-color]
   uptrans emit-swift <in.up> -o <out.swift|dir> [--module <Name>] [--json] [--no-color]
   uptrans android bridge <in.up> -o <out_dir> [--package <pkg>] [--lib <name>] [--gradle] [--json] [--no-color]
   uptrans ios bridge <in.up> -o <out_dir> [--module <Name>] [--spm] [--json] [--no-color]
-  uptrans web bundle <entry.up|upx> -o <out> [--sourcemap] [--minify] [--tree-shake] [--splitting] [--hash] [--manifest] [--compress] [--html f] [--public-dir d] [--no-check] [--json] [--no-color]
+  uptrans web bundle <entry.up|upx> -o <out> [--format esm|iife] [--iife] [--sourcemap] [--minify] [--tree-shake] [--splitting] [--hash] [--manifest] [--compress] [--html f] [--public-dir d] [--no-check] [--json] [--no-color]
   uptrans check <file.up|file.upx|dir> [--json] [--no-color]    Strict static type-check (.up.d.type + .d.ts)
   uptrans lsp                                                   Start uptrans Language Server (stdio)
   uptrans version [--json]                                      Print version
@@ -217,7 +217,7 @@ func uptransCheckOneFile(fp: str, reg: TypeRegistry, jsonMode: bool, useColor: b
             interopLoadTypes(reg, fp, imp.s1, projRoot)
         }
     }
-    td = usCheckProgram(p, reg)
+    td = usCheckProgramWeb(p, reg)
     if len(td) > 0 {
         for i in range(len(td)) { outDiags.push(td[i]) }
         outErrs.push(td[0].code + ": " + td[0].msg)
@@ -294,12 +294,13 @@ func uptransCmdEmitJs(args: List<str>) -> int {
     t0 = clockMs()
     jsonMode = cliHasFlag(args, "--json")
     useColor = cliUseColor(args, jsonMode)
-    allowed = ["-o", "--sourcemap", "--no-sourcemap", "--dts", "--no-check", "--json", "--no-color"]
+    allowed = ["-o", "--format", "--iife", "--sourcemap", "--no-sourcemap", "--dts", "--no-check", "--json", "--no-color"]
     inPath = ""
     outPath = ""
     emitMap = true
     emitDts = false
     strictTypes = true
+    format = "esm"
     i = 2
     while i < len(args) {
         a = args[i]
@@ -309,7 +310,17 @@ func uptransCmdEmitJs(args: List<str>) -> int {
             }
             i += 1
             outPath = args[i]
-        } else if a == "--sourcemap" { emitMap = true }
+        } else if a == "--format" {
+            if i + 1 >= len(args) {
+                return cliEmitFailure("emit-js", "js", "flag '--format' requires esm, iife, or script", "", List<Diag>(), jsonMode, useColor, t0)
+            }
+            i += 1
+            format = args[i]
+            if format != "esm" && format != "iife" && format != "script" {
+                return cliEmitFailure("emit-js", "js", "invalid --format '" + format + "' (expected esm, iife, or script)", "", List<Diag>(), jsonMode, useColor, t0)
+            }
+        } else if a == "--iife" { format = "iife" }
+        else if a == "--sourcemap" { emitMap = true }
         else if a == "--no-sourcemap" { emitMap = false }
         else if a == "--dts" { emitDts = true }
         else if a == "--no-check" { strictTypes = false }
@@ -324,7 +335,7 @@ func uptransCmdEmitJs(args: List<str>) -> int {
     }
     if file.isDir(inPath) {
         if outPath == "" { outPath = "dist" }
-        r = bundleEmitDirEx(inPath, outPath, emitMap, emitDts, strictTypes)
+        r = bundleEmitDirFmt(inPath, outPath, emitMap, emitDts, strictTypes, format)
         elapsed = clockMs() - t0
         if elapsed < 0 { elapsed = 0 }
         if !r.ok {
@@ -347,7 +358,7 @@ func uptransCmdEmitJs(args: List<str>) -> int {
     }
     if outPath == "" { outPath = inPath + ".js" }
     reg = TypeRegistry()
-    r = bundleEmitSingleFileEx(inPath, outPath, emitMap, emitDts, strictTypes, reg)
+    r = bundleEmitSingleFileFmt(inPath, outPath, emitMap, emitDts, strictTypes, format, reg)
     elapsed = clockMs() - t0
     if elapsed < 0 { elapsed = 0 }
     if !r.ok {
@@ -375,9 +386,10 @@ func uptransCmdWebBundle(args: List<str>) -> int {
     t0 = clockMs()
     jsonMode = cliHasFlag(args, "--json")
     useColor = cliUseColor(args, jsonMode)
-    allowed = ["-o", "--sourcemap", "--no-sourcemap", "--minify", "--tree-shake", "--no-tree-shake", "--splitting", "--hash", "--manifest", "--compress", "--inline-limit", "--html", "--public-dir", "--no-check", "--json", "--no-color"]
+    allowed = ["-o", "--format", "--iife", "--sourcemap", "--no-sourcemap", "--minify", "--tree-shake", "--no-tree-shake", "--splitting", "--hash", "--manifest", "--compress", "--inline-limit", "--html", "--public-dir", "--no-check", "--json", "--no-color"]
     entry = ""
     outPath = "dist"
+    format = "esm"
     sourceMap = true
     minify = false
     treeShake = false
@@ -413,7 +425,14 @@ func uptransCmdWebBundle(args: List<str>) -> int {
         } else if a == "--public-dir" {
             if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '--public-dir' requires a directory path", "", List<Diag>(), jsonMode, useColor, t0) }
             i += 1; pubDir = args[i]
-        } else if a == "--no-check" { strictTypes = false }
+        } else if a == "--format" {
+            if i + 1 >= len(args) { return cliEmitFailure("web bundle", "web", "flag '--format' requires esm or iife", "", List<Diag>(), jsonMode, useColor, t0) }
+            i += 1; format = args[i]
+            if format != "esm" && format != "iife" {
+                return cliEmitFailure("web bundle", "web", "invalid --format '" + format + "' (expected esm or iife)", "", List<Diag>(), jsonMode, useColor, t0)
+            }
+        } else if a == "--iife" { format = "iife" }
+        else if a == "--no-check" { strictTypes = false }
         else if a == "--json" || a == "--no-color" { i += 1; continue }
         else if a.startsWith("-") {
             return cliUnknownFlag("web bundle", "web", a, allowed, jsonMode, useColor, t0)
@@ -435,6 +454,7 @@ func uptransCmdWebBundle(args: List<str>) -> int {
     opts.htmlTemplate = htmlTpl
     opts.publicDir = pubDir
     opts.strictTypes = strictTypes
+    opts.format = format
     r = bundleWeb(opts)
     elapsed = clockMs() - t0
     if elapsed < 0 { elapsed = 0 }
