@@ -55,6 +55,17 @@ func swiftMapType(upTy: str) -> str {
         }
     } else if t.startsWith("Set<") && t.endsWith(">") {
         res = "Set<" + swiftMapType(t.slice(4, len(t) - 1)) + ">"
+    } else if t.startsWith("(") && t.endsWith(")") && t.contains(",") {
+        innerT = t.slice(1, len(t) - 1)
+        partsT = innerT.split(",")
+        sbT = StrBuf()
+        sbT.append("(")
+        for pi in range(len(partsT)) {
+            if pi > 0 { sbT.append(", ") }
+            sbT.append(swiftMapType(partsT[pi]))
+        }
+        sbT.append(")")
+        res = sbT.str()
     } else if (t.startsWith("UpFlow<") || t.startsWith("Promise<")) && t.endsWith(">") {
         cut = 7
         if t.startsWith("Promise<") { cut = 8 }
@@ -768,13 +779,22 @@ class SwiftEmitter {
         if k == NodeKind.NewGen {
             if n.s1 == "List" {
                 if n.s2 != "" { this.w("[" + swiftMapType(n.s2) + "]()") } else { this.w("[]") }
-            } else if n.s1 == "Map" { this.w("[:]") }
-            else if n.s1 == "Set" {
+            } else if n.s1 == "Map" {
+                commaM = n.s2.indexOf(",")
+                if commaM > 0 {
+                    ktM = swiftMapType(n.s2.slice(0, commaM))
+                    vtM = swiftMapType(n.s2.slice(commaM + 1, len(n.s2)))
+                    this.w("[" + ktM + ": " + vtM + "]()")
+                } else { this.w("[:]") }
+            } else if n.s1 == "Set" {
                 if n.s2 != "" { this.w("Set<" + swiftMapType(n.s2) + ">()") } else { this.w("Set()") }
             } else { this.w(n.s1 + "()") }
             return
         }
         if k == NodeKind.EmbedBytes {
+            if n.i1 == 1 {
+                this.w(emitEscapeQuotedStr(file.readAll(n.s1))); return
+            }
             rawB = file.readBytes(n.s1)
             this.w("Data([")
             for bi in range(rawB.len()) {

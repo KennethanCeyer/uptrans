@@ -1220,6 +1220,9 @@ class JavaEmitter {
             return
         }
         if k == NodeKind.EmbedBytes {
+            if n.i1 == 1 {
+                this.w(emitEscapeQuotedStr(file.readAll(n.s1))); return
+            }
             rawB = file.readBytes(n.s1)
             this.w("new byte[] { ")
             for bi in range(rawB.len()) {

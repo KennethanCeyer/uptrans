@@ -822,7 +822,7 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
             }
             continue
         }
-        if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") {
+        if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
             rest = tln.readN(7, len(tln) - 7).toStr()
             nm = ""
             if rest.startsWith("function ") { af = rest.readN(9, len(rest) - 9).toStr(); nm = af.readN(0, af.indexOf("(")).toStr().trim() }

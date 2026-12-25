@@ -12,8 +12,8 @@ import UsParser from upx_parser
 import webIsUpStdMod from web_runtime
 
 func jsCanonScalarType(raw: str) -> str {
-    if raw == "int" || raw == "i64" || raw == "i32" || raw == "u32" || raw == "u64" || raw == "byte" || raw == "u8" || raw == "i8" { return "int" }
-    if raw == "float" || raw == "f64" || raw == "f32" { return "float" }
+    if raw == "int" || raw == "uint" || raw == "byte" || raw == "i8" || raw == "i16" || raw == "i32" || raw == "i64" || raw == "u8" || raw == "u16" || raw == "u32" || raw == "u64" || raw == "int8" || raw == "int16" || raw == "int32" || raw == "int64" || raw == "uint8" || raw == "uint16" || raw == "uint32" || raw == "uint64" { return "int" }
+    if raw == "float" || raw == "f64" || raw == "f32" || raw == "float64" || raw == "float32" { return "float" }
     if raw == "List<int>" { return "List<int>" }
     if raw == "List<float>" { return "List<float>" }
     return ""

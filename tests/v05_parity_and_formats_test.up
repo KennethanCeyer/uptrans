@@ -3,7 +3,7 @@
 import os
 import file
 import process
-import usParseSource from upx_parser
+import usParseSource, usParseSourceWithOpts from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgram, usCheckProgramWeb from upx_types
 import usEmitJs, usEmitJsWithFormat from js_emit
@@ -448,6 +448,44 @@ func rethrowFinally() {
     assert jC.ok && jC.java.contains("((int) Math.pow(") && jC.java.contains("Math.floor(")
     sC = uptransEmitSwift(jswSrc, "calc.up", "CalcMod")
     assert sC.ok && sC.swift.contains("Int(pow(Double(") && sC.swift.contains("floor(Double(") && sC.swift.contains("t.0") && sC.swift.contains("func rethrowFinally() throws") && sC.swift.contains("catch { throw error }")
+
+    # web bundle handles `export var` from v0.5.0 module-level `var` globals without SyntaxError
+    varMod = td + "/var_mod.up"
+    varEntry = td + "/var_entry.up"
+    varOut = td + "/var_bundle_out"
+    _ = file.writeAll(varMod, "var gBundleCounter: int = 41\nfunc incBundleCounter() -> int { gBundleCounter = gBundleCounter + 1; return gBundleCounter }\n")
+    _ = file.writeAll(varEntry, "import incBundleCounter from var_mod\nfunc main() { print(incBundleCounter()) }\n")
+    rcVar = uptransRunCli(["uptrans", "web", "bundle", varEntry, "-o", varOut, "--no-check"])
+    assert rcVar == 0
+    varJsPath = varOut + "/bundle.js"
+    assert file.exists(varJsPath)
+    varJsBody = file.readAll(varJsPath)
+    assert !varJsBody.contains("export var ")
+    rrVar = process.run(["node", varJsPath])
+    assert rrVar.ok() && rrVar.stdout().trim() == "42"
+
+    # Parity regressions: @embed text (JS/Java/Swift), JSX single-pass entity decode, random.int inclusive [lo, hi],
+    # fixed-width uint8 cast, Swift Map<str, int>() and tuple types
+    embTxtFile = td + "/hello.txt"
+    _ = file.writeAll(embTxtFile, "hello-embed")
+    embSrc = "import random\nfunc mkMap() -> (int, str) { m = Map<str, int>(); _ = m; return (1, \"ok\") }\nfunc main() {\n    t = @embed(\"hello.txt\")\n    b = @embedBytes(\"hello.txt\")\n    u = 3.9 as uint8\n    random.seed(1)\n    gotHi = false\n    for _ in range(32) { if random.int(1, 2) == 2 { gotHi = true } }\n    assert t == \"hello-embed\" && b.len() == 11 && u == 3 && gotHi\n    print(t)\n}\n"
+    pEmb = usParseSource(embSrc, td + "/emb_test.up")
+    assert len(pEmb.errs) == 0
+    emEmb = usEmitJs(pEmb, embSrc, td + "/emb_test.up", "emb_test.mjs")
+    embJs = td + "/emb_test.mjs"
+    _ = file.writeAll(embJs, "function assert(c){ if(!c) throw new Error('assert failed'); }\n" + emEmb.js + "\n")
+    rrEmb = process.run(["node", embJs])
+    assert rrEmb.ok() && rrEmb.stdout().trim() == "hello-embed"
+    jEmb = uptransEmitJava(embSrc, td + "/emb_test.up", "com.demo", "Emb", false)
+    assert jEmb.ok && jEmb.java.contains("\"hello-embed\"") && jEmb.java.contains("new byte[]")
+    sEmb = uptransEmitSwift(embSrc, td + "/emb_test.up", "EmbMod")
+    assert sEmb.ok && sEmb.swift.contains("\"hello-embed\"") && sEmb.swift.contains("[String: Int]()") && sEmb.swift.contains("(Int, String)")
+
+    jsxSingleSrc = "export function Esc() { return <div title=\"&amp;lt;\">&amp;lt;</div> }\n"
+    pJsxS = usParseSourceWithOpts(jsxSingleSrc, "esc.upx", true)
+    assert len(pJsxS.errs) == 0
+    emJsxS = usEmitJs(pJsxS, jsxSingleSrc, "esc.upx", "esc.mjs")
+    assert emJsxS.js.contains("\"&lt;\"") && !emJsxS.js.contains("\"<\"")
 
     # web bundle rejects invalid --format
     rcBad = uptransRunCli(["uptrans", "web", "bundle", entryFile, "-o", outBundle, "--format", "bogus"])

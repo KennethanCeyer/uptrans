@@ -731,7 +731,7 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
         else { sb.append("const " + lhs + " = __req(" + reqArg + ").default;\n") }
         return genLine + 1
     }
-    if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") {
+    if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
         rest = tln.readN(7, len(tln) - 7).toStr()
         expName = ""
         if rest.startsWith("function ") { after = rest.readN(9, len(rest) - 9).toStr(); expName = after.readN(0, after.indexOf("(")).toStr().trim() }

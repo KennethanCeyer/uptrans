@@ -11,7 +11,7 @@ import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFla
 import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webIsUpStdMod, webUpStdModJs from web_runtime
-import jsxIsIntrinsicTag, jsxCleanText, jsxDecodeEntities, jsxEscapeStr from jsx_plugin
+import jsxIsIntrinsicTag, jsxCleanText, jsxNormalizeText, jsxDecodeEntities, jsxEscapeStr from jsx_plugin
 import emitEscapeJsStr, emitIsUpperStart from emit_common
 import jsCanonScalarType, jsIsUpMathBuiltinName, jsIsIntLit32, jsRewriteModSpec, jsSingleReturnExpr, jsLeftmostIdentName, jsBinOpPrec, jsEscapeTmplChunk, jsAssignOpStr, jsIsKnownIntField from js_emit_helpers
 
@@ -1387,6 +1387,9 @@ class JsEmitter {
             this.w("((__v) => " + jsTypeCheckCond("__v", n.s1) + ")("); this.emitExpr(n.a); this.w(")"); return
         }
         if k == NodeKind.EmbedBytes {
+            if n.i1 == 1 {
+                this.w(emitEscapeJsStr(file.readAll(n.s1))); return
+            }
             rawB = file.readBytes(n.s1)
             this.w("new __UpxBytes(new Uint8Array([")
             for bi in range(rawB.len()) {
@@ -1397,18 +1400,20 @@ class JsEmitter {
         }
         if k == NodeKind.CastExpr {
             bt = n.s1.trim()
+            isIntCast = bt == "int" || bt == "uint" || bt == "byte" || bt == "i8" || bt == "i16" || bt == "i32" || bt == "i64" || bt == "u8" || bt == "u16" || bt == "u32" || bt == "u64" || bt == "int8" || bt == "int16" || bt == "int32" || bt == "int64" || bt == "uint8" || bt == "uint16" || bt == "uint32" || bt == "uint64"
+            isFloatCast = bt == "float" || bt == "f32" || bt == "f64" || bt == "float32" || bt == "float64" || bt == "number"
             if n.i1 == 1 {
-                if bt == "int" || bt == "i32" || bt == "i64" || bt == "int32" || bt == "int64" {
+                if isIntCast {
                     this.w("((__v) => { if (typeof __v === 'number' && Number.isFinite(__v)) return Math.trunc(__v); if (typeof __v === 'string' && __v.trim() !== '') { const __n = Number(__v); if (Number.isFinite(__n)) return Math.trunc(__n); } return null; })("); this.emitExpr(n.a); this.w(")"); return
                 }
-                if bt == "float" || bt == "f32" || bt == "f64" || bt == "float32" || bt == "float64" || bt == "number" {
+                if isFloatCast {
                     this.w("((__v) => { if (typeof __v === 'number' && Number.isFinite(__v)) return __v; if (typeof __v === 'string' && __v.trim() !== '') { const __n = Number(__v); if (Number.isFinite(__n)) return __n; } return null; })("); this.emitExpr(n.a); this.w(")"); return
                 }
                 this.w("((__v) => (" + jsTypeCheckCond("__v", n.s1) + " ? __v : null))("); this.emitExpr(n.a); this.w(")"); return
             }
             if this.isUpFile {
-                if bt == "int" || bt == "i32" || bt == "i64" || bt == "int32" || bt == "int64" { this.w("Math.trunc(Number("); this.emitExpr(n.a); this.w("))"); return }
-                if bt == "float" || bt == "f32" || bt == "f64" || bt == "float32" || bt == "float64" || bt == "number" { this.w("Number("); this.emitExpr(n.a); this.w(")"); return }
+                if isIntCast { this.w("Math.trunc(Number("); this.emitExpr(n.a); this.w("))"); return }
+                if isFloatCast { this.w("Number("); this.emitExpr(n.a); this.w(")"); return }
                 if bt == "str" || bt == "string" { this.w("String("); this.emitExpr(n.a); this.w(")"); return }
                 if bt == "bool" || bt == "boolean" { this.w("Boolean("); this.emitExpr(n.a); this.w(")"); return }
             }
@@ -1501,7 +1506,7 @@ class JsEmitter {
         while ci < len(n.kids) {
             cn = this.p.nodes[n.kids[ci]]
             if cn.kind == UsNode.JsxTextNode {
-                if jsxCleanText(cn.s1) != "" { childNodes.push(n.kids[ci]) }
+                if jsxNormalizeText(cn.s1) != "" { childNodes.push(n.kids[ci]) }
             } else { childNodes.push(n.kids[ci]) }
             ci += 1
         }
@@ -1525,7 +1530,7 @@ class JsEmitter {
             if at.s1.contains("-") || at.s1.contains(":") { this.w(jsxEscapeStr(at.s1) + ": ") } else { this.w(at.s1 + ": ") }
             if at.a >= 0 {
                 av = this.p.nodes[at.a]
-                if av.kind == NodeKind.StrLit { this.w(emitEscapeJsStr(jsxDecodeEntities(av.s1))) }
+                if av.kind == NodeKind.StrLit { this.w(emitEscapeJsStr(av.s1)) }
                 else { this.emitExpr(at.a) }
             } else { this.w("true") }
         }
@@ -1545,7 +1550,7 @@ class JsEmitter {
 
     func emitJsxChild(cid: int) -> nil {
         ch = this.p.nodes[cid]
-        if ch.kind == UsNode.JsxTextNode { this.w(emitEscapeJsStr(jsxCleanText(ch.s1))); return }
+        if ch.kind == UsNode.JsxTextNode { this.w(emitEscapeJsStr(jsxNormalizeText(ch.s1))); return }
         if ch.kind == UsNode.JsxExprNode { this.emitExpr(ch.a); return }
         this.emitExpr(cid)
     }

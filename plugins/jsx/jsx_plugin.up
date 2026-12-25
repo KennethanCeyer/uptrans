@@ -171,10 +171,10 @@ func jsxDecodeEntities(s: str) -> str {
     return sb.str()
 }
 
-# Clean JSX text whitespace normalization matching React/Babel/TypeScript rules.
-func jsxCleanText(raw: str) -> str {
+# Normalize JSX text whitespace without re-decoding HTML entities (already single-pass decoded by upx_parser).
+func jsxNormalizeText(raw: str) -> str {
     if !raw.contains("\n") {
-        return jsxDecodeEntities(raw)
+        return raw
     }
     lines = raw.split("\n")
     out = List<str>()
@@ -190,7 +190,12 @@ func jsxCleanText(raw: str) -> str {
         if i > 0 { sb.append(" ") }
         sb.append(out[i])
     }
-    return jsxDecodeEntities(sb.str())
+    return sb.str()
+}
+
+# Clean JSX text whitespace normalization matching React/Babel/TypeScript rules.
+func jsxCleanText(raw: str) -> str {
+    return jsxDecodeEntities(jsxNormalizeText(raw))
 }
 
 func jsxIsIntrinsicTag(tag: str) -> bool {
