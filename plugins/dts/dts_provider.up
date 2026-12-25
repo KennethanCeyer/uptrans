@@ -8,10 +8,39 @@ import UsTok, usIsIdentLike from upx_tok
 import UsParser from upx_parser
 import TypeRegistry, usParseDTypeDecl from upx_d_type
 
+func dtsIsIdentByte(b: int) -> bool {
+    return (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'_'
+}
+
+# Maps TypeScript's external `.d.ts` `any` type tokens to upx's strict `unknown` boundary type
+# so third-party npm declarations (e.g. `any[]`, `Record<string, any>`) interoperate cleanly
+# without relaxing `E_DYNAMIC_TYPE` on user-authored `.up` / `.upx` source files.
+func dtsSanitizeAny(ty: str) -> str {
+    if !ty.contains("any") { return ty }
+    sb = StrBuf()
+    n = len(ty)
+    i = 0
+    while i < n {
+        if i + 3 <= n && ty.byteAt(i) == b'a' && ty.byteAt(i + 1) == b'n' && ty.byteAt(i + 2) == b'y' {
+            prevOk = i == 0 || !dtsIsIdentByte(ty.byteAt(i - 1))
+            nextOk = i + 3 == n || !dtsIsIdentByte(ty.byteAt(i + 3))
+            if prevOk && nextOk {
+                sb.append("unknown")
+                i += 3
+                continue
+            }
+        }
+        sb.appendByte(byte(ty.byteAt(i)))
+        i += 1
+    }
+    return sb.str()
+}
+
 # Parse a TypeScript `.d.ts` source string into a neutral upx `TypeRegistry`.
 func dtsLoadSource(reg: TypeRegistry, src: str, filePath: str, modSpec: str) -> int {
     p = UsParser(src, filePath)
     count = 0
+    startSyms = len(reg.symbols)
     reg.loadedFiles.push(filePath)
     while p.cur().kind != TokKind.EOF {
         p.skipSemi()
@@ -56,6 +85,13 @@ func dtsLoadSource(reg: TypeRegistry, src: str, filePath: str, modSpec: str) -> 
         count += usParseDTypeDecl(reg, p, modSpec, filePath)
         if p.cur().startByte == before && p.cur().kind != TokKind.EOF {
             p.adv()
+        }
+    }
+    for si in range(startSyms, len(reg.symbols)) {
+        sym = reg.symbols[si]
+        if sym.typeStr.contains("any") { sym.typeStr = dtsSanitizeAny(sym.typeStr) }
+        for pi in range(len(sym.paramTypes)) {
+            if sym.paramTypes[pi].contains("any") { sym.paramTypes[pi] = dtsSanitizeAny(sym.paramTypes[pi]) }
         }
     }
     if modSpec != "" {

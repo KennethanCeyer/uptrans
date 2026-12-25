@@ -1,0 +1,254 @@
+# v0.3.1 parity & bugfix tests: TryProp (?) across JS/Swift/Java, extended UpQuery,
+# full v0.5.1 format specifiers, snake_case stdlib Proxy, and new web stdlib modules.
+
+import os
+import file
+import process
+import usParseSource from upx_parser
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import TypeRegistry from upx_d_type
+import dtsLoadSource from dts_provider
+
+func runJsNode(jsCode: str, tag: str) -> str {
+    tmp = file.tempDir() + "/uptrans_v031_" + tag + ".mjs"
+    _ = file.writeAll(tmp, jsCode)
+    res = process.run(["node", tmp], "", "", 15000)
+    if res.code() == 0 { _ = file.remove(tmp) }
+    assert res.code() == 0, "node failed [" + tag + "]: " + res.stderr().replace("\n", " | ")
+    return res.stdout()
+}
+
+test "uptrans v0.3.1: TryProp (?) early-return semantics in JS (functions, methods, arrows, nested)" {
+    src = """
+func maybeDouble(x: int?) -> int? {
+    v = x?
+    return v * 2
+}
+
+func chainSum(a: int?, b: int?) -> int? {
+    x = a?
+    y = b?
+    return x + y
+}
+
+class Holder {
+    base: int
+    func init(base: int) { this.base = base }
+    func addOpt(v: int?) -> int? {
+        x = v?
+        return this.base + x
+    }
+}
+
+func main() {
+    assert maybeDouble(21) == 42
+    assert maybeDouble(nil) == nil
+    assert chainSum(10, 20) == 30
+    assert chainSum(nil, 20) == nil
+    assert chainSum(10, nil) == nil
+
+    h = Holder(100)
+    assert h.addOpt(5) == 105
+    assert h.addOpt(nil) == nil
+
+    f = (x: int?) => (x?) + 1
+    assert f(9) == 10
+    assert f(nil) == nil
+
+    g = (x: int?) => {
+        v = x?
+        return v * 3
+    }
+    assert g(4) == 12
+    assert g(nil) == nil
+
+    print("TRYPROP_OK")
+}
+"""
+    p = usParseSource(src, "tryprop_test.up")
+    assert len(p.errs) == 0, "parse errs: " + p.errs.join(" | ")
+    em = usEmitJs(p, src, "tryprop_test.up", "tryprop_test.mjs")
+    assert(em.js.contains("__upTrySentinel"))
+    out = runJsNode(em.js, "tryprop")
+    assert(out.contains("TRYPROP_OK"))
+}
+
+test "uptrans v0.3.1: TryProp (?) codegen in Swift and Java backends" {
+    src = """
+func compute(a: int?, b: int?) -> int? {
+    x = a?
+    y = b?
+    return x + y
+}
+
+async func computeAsync(a: int?) -> int? {
+    x = a?
+    return x + 1
+}
+"""
+    sw = uptransEmitSwift(src, "tryprop.up", "TryMod")
+    assert(sw.ok)
+    assert(sw.swift.contains("private struct __UpTryNil: Error {}"))
+    assert(sw.swift.contains("private func __upTry<T>(_ v: T?) throws -> T"))
+    assert(sw.swift.contains("(try __upTry(a))"))
+    assert(sw.swift.contains("catch is __UpTryNil { return nil }"))
+
+    jv = uptransEmitJava(src, "tryprop.up", "dev.up.test", "TryMod", false)
+    assert(jv.ok)
+    assert(jv.java.contains("private static final class __UpTryNil extends RuntimeException {}"))
+    assert(jv.java.contains("private static <T> T __upTry(T v)"))
+    assert(jv.java.contains("__upTry(a)"))
+    assert(jv.java.contains("catch (__UpTryNil __e) { return null; }"))
+}
+
+test "uptrans v0.3.1: extended UpQuery (join, left join, cross join, group by, having, multi-orderby, distinct)" {
+    src = """
+class Dept {
+    id: int
+    name: str
+    func init(id: int, name: str) { this.id = id; this.name = name }
+}
+
+class Emp {
+    name: str
+    deptId: int
+    salary: int
+    func init(name: str, deptId: int, salary: int) { this.name = name; this.deptId = deptId; this.salary = salary }
+}
+
+func main() {
+    depts = [Dept(1, "Eng"), Dept(2, "Ops"), Dept(3, "Empty")]
+    emps = [Emp("A", 1, 100), Emp("B", 1, 200), Emp("C", 2, 150), Emp("D", 1, 100)]
+
+    joined = from d in depts join e in emps on d.id == e.deptId orderby d.name asc, e.salary desc select d.name + ":" + e.name
+    assert len(joined) == 4
+    assert joined[0] == "Eng:B"
+    assert joined[3] == "Ops:C"
+
+    ljoined = from d in depts left join e in emps on d.id == e.deptId select d.name + ":" + (e == nil ? "NONE" : e.name)
+    assert len(ljoined) == 5
+    assert ljoined[4] == "Empty:NONE"
+
+    crossed = from x in [1, 2] cross join y in [10, 20] select x + y
+    assert len(crossed) == 4
+    assert crossed[0] == 11 && crossed[3] == 22
+
+    grouped = from e in emps group e.salary by e.deptId into g having g.count() > 1 orderby g.key asc select str(g.key) + ":" + str(g.sum()) + ":" + str(g.avg()) + ":" + str(g.min()) + ":" + str(g.max())
+    assert len(grouped) == 1
+    assert grouped[0] == "1:400:133.33333333333334:100:200" || grouped[0].startsWith("1:400:")
+
+    uniq = from e in emps orderby e.salary asc select distinct e.salary
+    assert len(uniq) == 3
+    assert uniq[0] == 100 && uniq[1] == 150 && uniq[2] == 200
+
+    paged = from x in [5, 1, 4, 2, 3] orderby x asc skip 1 take 2 select x
+    assert len(paged) == 2 && paged[0] == 2 && paged[1] == 3
+
+    print("UPQUERY_EXT_OK")
+}
+"""
+    p = usParseSource(src, "upquery_ext.up")
+    assert(len(p.errs) == 0)
+    em = usEmitJs(p, src, "upquery_ext.up", "upquery_ext.mjs")
+    out = runJsNode(em.js, "upquery_ext")
+    assert(out.contains("UPQUERY_EXT_OK"))
+}
+
+test "uptrans v0.3.1: extended format specs, snake_case stdlib Proxy, and csv/jsonl/ini/log/cancel/pipe/file/encoding" {
+    src = """
+import file
+import bytes
+import strings
+import encoding
+import csv
+import jsonl
+import ini
+import log
+import cancel
+import pipe
+import time
+import io
+
+func main() {
+    assert format("{:+d}|{: d}|{:,d}|{:,.2f}", 42, 7, 1234567, 1234.5) == "+42| 7|1,234,567|1,234.50"
+    assert format("{:05d}|{:05d}", 42, -42) == "00042|-0042"
+    assert format("{:.2e}|{:.2E}", 123.4, 123.4) == "1.23e+02|1.23E+02"
+    assert format("{:*^7}|{:.4}|{{ok}}", "hi", "abcdef") == "**hi***|abcd|{ok}"
+    assert format("{:x}|{:X}|{:b}|{:o}", 255, 255, 5, 8) == "ff|FF|101|10"
+
+    # snake_case Proxy aliases across stdlib modules
+    _ = file.write_all("/vfs/a.txt", "hello")
+    assert file.read_all("/vfs/a.txt") == "hello"
+    assert file.file_size("/vfs/a.txt") == 5
+    assert file.chmod("/vfs/a.txt", 0o755)
+    assert file.mode("/vfs/a.txt") == 493
+    assert file.set_mtime("/vfs/a.txt", 1700000000)
+    assert file.mtime("/vfs/a.txt") == 1700000000
+
+    b = bytes.from_str("abc")
+    assert encoding.base64_encode("abc") == "YWJj"
+    assert encoding.base64_decode("YWJj") == "abc"
+    assert encoding.base64_url_encode("a+b/") != ""
+    assert encoding.hex_encode("AB") == "4142"
+    assert encoding.hex_decode("4142") == "AB"
+    b32 = encoding.base32_encode_bytes(b)
+    assert encoding.base32_decode_bytes(b32).toStr() == "abc"
+    assert encoding.html_unescape("&lt;a&gt;&amp;&quot;&#39;") == "<a>&\\\"'"
+    assert encoding.utf8_valid("hello")
+    assert encoding.utf8_len("hi") == 2
+    assert encoding.zigzag_decode(encoding.zigzag_encode(-7)) == -7
+    assert encoding.varint_decode(encoding.varint_encode(300)) == 300
+    assert strings.pad_left("7", 3, "0") == "007"
+
+    # csv, jsonl, ini
+    c = csv.parse("a,b\\n1,\\"2,3\\"")
+    assert c.len() == 2
+    assert c.at(1).at(1).as_str() == "2,3"
+    assert csv.stringify(c).contains("\\"2,3\\"")
+
+    jl = jsonl.parse("{\\"k\\":1}\\n{\\"k\\":2}\\n")
+    assert jl.len() == 2
+    assert jl.at(1).get_int("k") == 2
+    assert jsonl.stringify(jl).contains("\\"k\\":2")
+
+    iv = ini.parse("[sec]\\nhost = local\\n# comment\\nport = 8080\\n")
+    assert iv.get("sec").get_str("host") == "local"
+    assert ini.stringify(iv).contains("[sec]")
+
+    # log, cancel, pipe, time, io
+    log.set_level("debug")
+    assert log.get_level() == "debug"
+    tok = cancel.new()
+    assert !cancel.is_cancelled(tok)
+    _ = cancel.trigger(tok)
+    assert cancel.is_cancelled(tok)
+    pp = pipe.new(4)
+    assert pipe.send(pp, 99)
+    assert pipe.recv(pp) == 99
+    pipe.close(pp)
+    assert pipe.is_closed(pp)
+    time.sleep_sec(0)
+    assert io.read_byte() == -1
+
+    print("STDLIB_V031_OK")
+}
+"""
+    p = usParseSource(src, "stdlib_v031.up")
+    assert len(p.errs) == 0, "parse err: " + str(p.errs)
+    em = usEmitJs(p, src, "stdlib_v031.up", "stdlib_v031.mjs")
+    out = runJsNode(em.js, "stdlib_v031")
+    assert(out.contains("STDLIB_V031_OK"))
+}
+
+test "uptrans v0.3.1: external .d.ts any sanitizes cleanly to unknown without touching identifiers" {
+    reg = TypeRegistry()
+    n = dtsLoadSource(reg, "export declare function runQuery(items: any[], company: string): Record<string, any>;\n", "ext.d.ts", "ext-pkg")
+    assert n >= 1
+    key = reg.regKey("ext-pkg", "runQuery")
+    assert reg.modIndex.has(key)
+    sym = reg.symbols[reg.modIndex[key]]
+    assert sym.typeStr.contains("unknown") && !sym.typeStr.contains("any")
+    assert sym.paramTypes[0].contains("unknown") && !sym.paramTypes[0].contains("any")
+}

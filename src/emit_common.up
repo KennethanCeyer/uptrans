@@ -5,6 +5,7 @@
 import TokKind from token
 import NodeKind from ast
 import UsTok from upx_tok
+import UsNode from upx_ast
 import UsParser from upx_parser
 
 # Flat lexical scope stack shared across emitters.
@@ -304,14 +305,39 @@ func emitFormatJavaTypeParams(rawTp: str) -> str {
 func emitNodeUsesIdent(p: UsParser, nid: int, ident: str) -> bool {
     if nid < 0 || nid >= len(p.nodes) { return false }
     n = p.nodes[nid]
-    if n.kind == NodeKind.Ident && n.s1 == ident { return true }
-    if emitNodeUsesIdent(p, n.a, ident) { return true }
+    k = n.kind
+    if k == NodeKind.Ident && n.s1 == ident { return true }
+    if k != UsNode.JsxElem && emitNodeUsesIdent(p, n.a, ident) { return true }
     if emitNodeUsesIdent(p, n.b, ident) { return true }
-    if emitNodeUsesIdent(p, n.c, ident) { return true }
+    if k != NodeKind.VarAssign && emitNodeUsesIdent(p, n.c, ident) { return true }
     for i in range(len(n.kids)) {
         if emitNodeUsesIdent(p, n.kids[i], ident) { return true }
     }
     return false
+}
+
+func emitHasTryPropDepth(p: UsParser, nid: int, depth: int) -> bool {
+    if nid < 0 || nid >= len(p.nodes) || depth > 256 { return false }
+    n = p.nodes[nid]
+    k = n.kind
+    if k == NodeKind.TryProp { return true }
+    if k == UsNode.UsFuncDecl || k == NodeKind.FuncDecl || k == UsNode.FuncExpr || k == UsNode.ClassMethod || k == NodeKind.Lambda || k == UsNode.ArrowFunc || k == UsNode.UsClassDecl {
+        return false
+    }
+    if k != UsNode.JsxElem && n.a != nid && emitHasTryPropDepth(p, n.a, depth + 1) { return true }
+    if n.b != nid && emitHasTryPropDepth(p, n.b, depth + 1) { return true }
+    if k != NodeKind.VarAssign && n.c != nid && emitHasTryPropDepth(p, n.c, depth + 1) { return true }
+    for i in range(len(n.kids)) {
+        kid = n.kids[i]
+        if kid != nid && emitHasTryPropDepth(p, kid, depth + 1) { return true }
+    }
+    return false
+}
+
+## Checks whether a function/lambda body contains a `NodeKind.TryProp` (`?`) operator
+## without crossing into nested function, method, lambda, or class boundaries.
+func emitHasTryProp(p: UsParser, nid: int) -> bool {
+    return emitHasTryPropDepth(p, nid, 0)
 }
 
 # Extract contiguous leading doc comments (`## ...`, `/// ...`, or `/** ... */`) immediately

@@ -10,9 +10,9 @@ import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagRecv, usFlagSide from upx_ast
 import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
-import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webIsUpStdMod, webUpStdModJs from web_runtime
+import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webUpJsonWrapJs, webUpSnakeHelperJs, webIsUpStdMod, webUpStdModJs from web_runtime
 import jsxIsIntrinsicTag, jsxCleanText, jsxNormalizeText, jsxDecodeEntities, jsxEscapeStr from jsx_plugin
-import emitEscapeJsStr, emitIsUpperStart from emit_common
+import emitEscapeJsStr, emitIsUpperStart, emitHasTryProp from emit_common
 import jsCanonScalarType, jsIsUpMathBuiltinName, jsIsIntLit32, jsRewriteModSpec, jsSingleReturnExpr, jsLeftmostIdentName, jsBinOpPrec, jsEscapeTmplChunk, jsAssignOpStr, jsIsKnownIntField from js_emit_helpers
 
 class JsEmitResult {
@@ -60,6 +60,8 @@ class JsEmitter {
     usedUpCore: bool
     usedUpMathBuiltins: bool
     usedUpBytes: bool
+    usedUpJson: bool
+    usedTryProp: bool
     inBitMask32: bool
     discardLoopId: int
     stdModNames: List<str>
@@ -99,6 +101,8 @@ class JsEmitter {
         this.usedUpCore = false
         this.usedUpMathBuiltins = false
         this.usedUpBytes = false
+        this.usedUpJson = false
+        this.usedTryProp = false
         this.inBitMask32 = false
         this.discardLoopId = 0
         this.stdModNames = List<str>()
@@ -279,6 +283,7 @@ class JsEmitter {
             nd = this.p.nodes[i]
             nk = nd.kind
             if nk == UsNode.JsxElem { this.usedJsx = true }
+            else if nk == NodeKind.TryProp { this.usedTryProp = true }
             else if nk == NodeKind.UpFlow || nk == NodeKind.DownFlow || nk == NodeKind.SideCall { this.usedConcurrency = true }
             else if nk == NodeKind.Call {
                 s = nd.s1
@@ -310,6 +315,7 @@ class JsEmitter {
                 }
             } else if nk == NodeKind.ImportDecl && this.isUpFile && webIsUpStdMod(nd.s1) {
                 if nd.s1 == "bytes" || nd.s1 == "c" || nd.s1 == "file" || nd.s1 == "crypto" || nd.s1 == "random" || nd.s1 == "encoding" || nd.s1 == "compress" || nd.s1 == "io" { this.usedUpBytes = true }
+                if nd.s1 == "json" || nd.s1 == "csv" || nd.s1 == "jsonl" || nd.s1 == "ini" || nd.s1 == "toml" || nd.s1 == "yaml" { this.usedUpJson = true }
             }
         }
     }
@@ -341,9 +347,18 @@ class JsEmitter {
         if this.usedConcurrency { this.wMulti(webConcurrencyRuntimeJs()) }
         if this.usedHelpers { this.wMulti(webHelpersRuntimeJs()) }
         if this.usedUpCore { this.wMulti(webUpCoreRuntimeJs()) }
-        if this.usedUpMathBuiltins { this.wMulti(webUpMathBuiltinsJs()) }
+        if this.usedUpMathBuiltins {
+            mathJs = webUpMathBuiltinsJs()
+            for ai in range(len(this.stdModAliases)) {
+                if this.stdModAliases[ai] == "log" { mathJs = mathJs.replace(", log = Math.log", "") }
+            }
+            this.wMulti(mathJs)
+        }
         if this.usedUpBytes { this.wMulti(webUpBytesHelperJs()) }
+        if this.usedUpJson { this.wMulti(webUpJsonWrapJs()) }
+        if len(this.stdModNames) > 0 { this.wMulti(webUpSnakeHelperJs()) }
         for si in range(len(this.stdModNames)) { this.wMulti(webUpStdModJs(this.stdModNames[si], this.stdModAliases[si])) }
+        if this.usedTryProp { this.wLn("const __upTrySentinel = Symbol('up.try');") }
         if this.hasPrimReceivers { this.wLn("function __upxRecv(r, fn, ...a) { return fn(r, ...a); }") }
 
         hasMainDecl = false
@@ -965,7 +980,18 @@ class JsEmitter {
         }
         if this.minify { this.w(")") } else { this.w(") ") }
         if n.a >= 0 {
-            if len(pPropAssigns) > 0 || isRecv {
+            hasTry = emitHasTryProp(this.p, n.a)
+            if hasTry {
+                this.wLn("{"); this.indent += 1
+                if isRecv { this.wIndent(); this.wLn("const __this = it;") }
+                for ai in range(len(pPropAssigns)) { this.wIndent(); this.wLn("this." + pPropAssigns[ai] + " = " + pPropAssigns[ai] + ";") }
+                this.wIndent(); this.wLn("try {"); this.indent += 1
+                bn = this.p.nodes[n.a]
+                if bn.kind == NodeKind.Block { for bi in range(len(bn.kids)) { this.emitStmt(bn.kids[bi]) } }
+                else { this.emitStmt(n.a) }
+                this.indent -= 1; this.wIndent(); this.wLn("} catch (__upTryE) { if (__upTryE === __upTrySentinel) return null; throw __upTryE; }")
+                this.indent -= 1; this.wIndent(); this.w("}")
+            } else if len(pPropAssigns) > 0 || isRecv {
                 this.wLn("{"); this.indent += 1
                 if isRecv { this.wIndent(); this.wLn("const __this = it;") }
                 for ai in range(len(pPropAssigns)) { this.wIndent(); this.wLn("this." + pPropAssigns[ai] + " = " + pPropAssigns[ai] + ";") }
@@ -1283,7 +1309,13 @@ class JsEmitter {
             if pn.b >= 0 { this.w(" = "); this.emitExpr(pn.b) }
         }
         this.w(") => ")
-        if n.i1 == 1 {
+        if n.a >= 0 && emitHasTryProp(this.p, n.a) {
+            if n.i1 == 1 {
+                this.w("{ try { return "); this.emitExpr(n.a); this.w("; } catch (__upTryE) { if (__upTryE === __upTrySentinel) return null; throw __upTryE; } }")
+            } else {
+                this.w("{ try "); this.emitBlockBody(this.p.nodes[n.a]); this.w(" catch (__upTryE) { if (__upTryE === __upTrySentinel) return null; throw __upTryE; } }")
+            }
+        } else if n.i1 == 1 {
             if this.p.nodes[n.a].kind == UsNode.ObjLit { this.w("("); this.emitExpr(n.a); this.w(")") }
             else { this.emitExpr(n.a) }
         } else { this.emitBlockBody(this.p.nodes[n.a]) }
@@ -1292,25 +1324,118 @@ class JsEmitter {
 
     func emitUpQueryExpr(n: Node) -> nil {
         v = n.s1
-        this.w("((__q) => { let __r = [...__q]")
-        if n.b >= 0 { this.w(".filter((" + v + ") => ("); this.emitExpr(n.b); this.w("))") }
+        hasExt = len(n.slist) > 0 || n.i1 != 0
+        if !hasExt {
+            this.w("((__q) => { let __r = [...__q]")
+            if n.b >= 0 { this.w(".filter((" + v + ") => ("); this.emitExpr(n.b); this.w("))") }
+            if len(n.kids) >= 3 && n.kids[0] >= 0 {
+                this.w(".sort((__a, __b) => { const __ka = ((" + v + ") => ("); this.emitExpr(n.kids[0])
+                this.w("))(__a), __kb = ((" + v + ") => ("); this.emitExpr(n.kids[0]); this.w("))(__b); const __c = (typeof __ka === 'number' && typeof __kb === 'number') ? (__ka - __kb) : (String(__ka) < String(__kb) ? -1 : (String(__ka) > String(__kb) ? 1 : 0)); return ")
+                if n.s2 == "desc" { this.w("-__c") } else { this.w("__c") }
+                this.w("; })")
+            }
+            if len(n.kids) >= 3 && (n.kids[1] >= 0 || n.kids[2] >= 0) {
+                this.w(".slice(")
+                if n.kids[1] >= 0 { this.emitExpr(n.kids[1]) } else { this.w("0") }
+                if n.kids[2] >= 0 {
+                    this.w(", (")
+                    if n.kids[1] >= 0 { this.emitExpr(n.kids[1]); this.w(") + (") }
+                    this.emitExpr(n.kids[2]); this.w(")")
+                }
+                this.w(")")
+            }
+            this.w(".map((" + v + ") => ("); this.emitExpr(n.c); this.w(")); return __r; })(")
+            this.emitExpr(n.a); this.w(")")
+            return
+        }
+        # Extended UpQuery pipeline: joins, group/groupby, having, multi-key orderby, skip/take, distinct
+        this.w("((__q) => { let __rows = [...__q].map((__x) => ({ " + v + ": __x })); ")
+        envVars = List<str>()
+        envVars.push(v)
+        groupIdx = -1
+        havingIdx = -1
+        extraOrders = List<int>()
+        for ei in range(len(n.slist)) {
+            ek = n.slist[ei]
+            ka = n.kids[3 + ei * 2]
+            kb = n.kids[3 + ei * 2 + 1]
+            if ek.startsWith("join:") || ek.startsWith("left_join:") || ek.startsWith("cross_join:") {
+                isLeft = ek.startsWith("left_join:")
+                colPos = ek.indexOf(":")
+                jvar = ek.readN(colPos + 1, len(ek) - colPos - 1).toStr()
+                envParam = "{ " + envVars.join(", ") + " }"
+                this.w("{ const __next = []; for (const __row of __rows) { const { " + envVars.join(", ") + " } = __row; const __jr = [...(")
+                this.emitExpr(ka)
+                this.w(")]; let __matched = false; for (const " + jvar + " of __jr) { ")
+                if kb >= 0 {
+                    this.w("if ("); this.emitExpr(kb); this.w(") { __matched = true; __next.push({ ...__row, " + jvar + " }); }")
+                } else {
+                    this.w("__matched = true; __next.push({ ...__row, " + jvar + " });")
+                }
+                this.w(" }")
+                if isLeft { this.w(" if (!__matched) __next.push({ ...__row, " + jvar + ": null });") }
+                this.w(" } __rows = __next; } ")
+                _ = envParam
+                envVars.push(jvar)
+            } else if ek.startsWith("group:") {
+                groupIdx = ei
+            } else if ek == "having" {
+                havingIdx = ei
+            } else if ek.startsWith("order:") {
+                extraOrders.push(ei)
+            }
+        }
+        if n.b >= 0 {
+            this.w("__rows = __rows.filter(({ " + envVars.join(", ") + " }) => ("); this.emitExpr(n.b); this.w(")); ")
+        }
+        if groupIdx >= 0 {
+            gek = n.slist[groupIdx]
+            gvar = gek.readN(6, len(gek) - 6).toStr()
+            gElem = n.kids[3 + groupIdx * 2]
+            gKey = n.kids[3 + groupIdx * 2 + 1]
+            this.w("{ const __gm = new Map(); for (const __row of __rows) { const { " + envVars.join(", ") + " } = __row; const __gk = (")
+            this.emitExpr(gKey)
+            this.w("); const __gv = (")
+            if gElem >= 0 { this.emitExpr(gElem) } else { this.w(v) }
+            this.w("); if (!__gm.has(__gk)) __gm.set(__gk, []); __gm.get(__gk).push(__gv); } __rows = Array.from(__gm.entries()).map(([__k, __it]) => ({ " + gvar + ": { key: __k, _items: __it, count() { return this._items.length; }, items() { return this._items.slice(); }, sum() { return this._items.reduce((__a, __b) => __a + __b, 0); }, avg() { return this._items.length ? this.sum() / this._items.length : 0; }, min() { return this._items.length ? Math.min(...this._items) : null; }, max() { return this._items.length ? Math.max(...this._items) : null; } } })); } ")
+            envVars = List<str>()
+            envVars.push(gvar)
+        }
+        if havingIdx >= 0 {
+            havE = n.kids[3 + havingIdx * 2]
+            this.w("__rows = __rows.filter(({ " + envVars.join(", ") + " }) => ("); this.emitExpr(havE); this.w(")); ")
+        }
         if len(n.kids) >= 3 && n.kids[0] >= 0 {
-            this.w(".sort((__a, __b) => { const __ka = ((" + v + ") => ("); this.emitExpr(n.kids[0])
-            this.w("))(__a), __kb = ((" + v + ") => ("); this.emitExpr(n.kids[0]); this.w("))(__b); return ")
-            if n.s2 == "desc" { this.w("__kb - __ka") } else { this.w("__ka - __kb") }
-            this.w("; })")
+            ep = "{ " + envVars.join(", ") + " }"
+            this.w("const __qcmp = (__x, __y) => (typeof __x === 'number' && typeof __y === 'number') ? (__x - __y) : (String(__x) < String(__y) ? -1 : (String(__x) > String(__y) ? 1 : 0)); ")
+            this.w("__rows.sort((__ra, __rb) => { let __c = __qcmp(((" + ep + ") => ("); this.emitExpr(n.kids[0]); this.w("))(__ra), ((" + ep + ") => ("); this.emitExpr(n.kids[0]); this.w("))(__rb)); ")
+            if n.s2 == "desc" { this.w("__c = -__c; ") }
+            this.w("if (__c !== 0) return __c; ")
+            for oi in range(len(extraOrders)) {
+                eoi = extraOrders[oi]
+                okE = n.kids[3 + eoi * 2]
+                odS = n.tlist[eoi]
+                this.w("__c = __qcmp(((" + ep + ") => ("); this.emitExpr(okE); this.w("))(__ra), ((" + ep + ") => ("); this.emitExpr(okE); this.w("))(__rb)); ")
+                if odS == "desc" { this.w("__c = -__c; ") }
+                this.w("if (__c !== 0) return __c; ")
+            }
+            this.w("return 0; }); ")
         }
         if len(n.kids) >= 3 && (n.kids[1] >= 0 || n.kids[2] >= 0) {
-            this.w(".slice(")
+            this.w("__rows = __rows.slice(")
             if n.kids[1] >= 0 { this.emitExpr(n.kids[1]) } else { this.w("0") }
             if n.kids[2] >= 0 {
                 this.w(", (")
                 if n.kids[1] >= 0 { this.emitExpr(n.kids[1]); this.w(") + (") }
                 this.emitExpr(n.kids[2]); this.w(")")
             }
-            this.w(")")
+            this.w("); ")
         }
-        this.w(".map((" + v + ") => ("); this.emitExpr(n.c); this.w(")); return __r; })(")
+        this.w("let __r = __rows.map(({ " + envVars.join(", ") + " }) => ("); this.emitExpr(n.c); this.w(")); ")
+        if n.i1 != 0 {
+            this.w("{ const __seen = new Set(); __r = __r.filter((__x) => { const __k = (typeof __x === 'object' && __x !== null) ? JSON.stringify(__x) : (typeof __x + ':' + String(__x)); if (__seen.has(__k)) return false; __seen.add(__k); return true; }); } ")
+        }
+        this.w("return __r; })(")
         this.emitExpr(n.a); this.w(")")
     }
 
@@ -1419,7 +1544,13 @@ class JsEmitter {
             }
             this.emitExpr(n.a); return
         }
-        if k == UsNode.SatisfiesExpr || k == UsNode.NonNull || k == NodeKind.TryProp { this.emitExpr(n.a); return }
+        if k == UsNode.SatisfiesExpr || k == UsNode.NonNull { this.emitExpr(n.a); return }
+        if k == NodeKind.TryProp {
+            this.w("((__v) => { if (__v == null) throw __upTrySentinel; return __v; })(")
+            this.emitExpr(n.a)
+            this.w(")")
+            return
+        }
         if k == NodeKind.FreezeExpr { this.w("Object.freeze("); this.emitExpr(n.a); this.w(")"); return }
         if k == UsNode.AwaitExpr { this.w("(await "); this.emitExpr(n.a); this.w(")"); return }
         if k == UsNode.YieldExpr {

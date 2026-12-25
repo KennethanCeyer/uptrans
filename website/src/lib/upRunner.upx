@@ -537,7 +537,8 @@ func makeUiElement(tag, className, textContent) {
         .replace(new RegExp(">", "g"), "&gt;")
         .replace(new RegExp("\"", "g"), "&quot;")
 
-    const el = {
+    let el = null
+    el = {
         tag: tag,
         className: className || "",
         textContent: textContent || "",
@@ -628,7 +629,7 @@ export func runUpInBrowser(source, deterministic) {
     const __upClone = (xs) => Array.isArray(xs) ? xs.slice() : []
     const __upFlow = (fn) => ({ __val: fn() })
     const __upDown = (f) => f && typeof f === "object" && "__val" in f ? f.__val : f
-    const print = (...args) => {
+    func print(...args) {
         logs.push(args.map((v) => v === null || v === undefined ? "nil" : String(v)).join(" "))
     }
     const len = (x) => x == null ? 0 : (typeof x.length === "number" ? x.length : (typeof x.size === "number" ? x.size : 0))

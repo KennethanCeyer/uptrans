@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent from emit_common
+import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
 
 class JavaEmitResult {
     ok: bool
@@ -143,6 +143,7 @@ class JavaEmitter {
     curClassHasSuper: bool
     usedConcurrency: bool
     usedLenHelper: bool
+    usedTryProp: bool
     tmpSeq: int
 
     func init(p: UsParser, srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) {
@@ -169,6 +170,7 @@ class JavaEmitter {
         this.curClassHasSuper = false
         this.usedConcurrency = false
         this.usedLenHelper = false
+        this.usedTryProp = false
         this.tmpSeq = 0
     }
 
@@ -263,6 +265,7 @@ class JavaEmitter {
                 this.usedConcurrency = true
             }
             if nd.kind == NodeKind.Call && nd.s1 == "len" { this.usedLenHelper = true }
+            if nd.kind == NodeKind.TryProp { this.usedTryProp = true }
         }
     }
 
@@ -467,10 +470,16 @@ class JavaEmitter {
             for i in range(len(topClasses)) { this.emitClassDecl(this.p.nodes[topClasses[i]], true, true); this.wLn("") }
             for i in range(len(topFuncs)) { this.emitFuncDecl(this.p.nodes[topFuncs[i]], false, true); this.wLn("") }
             if this.usedLenHelper { this.emitLenHelper() }
+            if this.usedTryProp { this.emitTryPropHelper() }
             this.indent -= 1
             this.wLn("}")
         }
         return JavaEmitResult(this.sb.str(), this.className, this.packageName, this.androidImports, this.exportedFuncs)
+    }
+
+    func emitTryPropHelper() -> nil {
+        this.wIndent(); this.wLn("private static final class __UpTryNil extends RuntimeException {}")
+        this.wIndent(); this.wLn("private static <T> T __upTry(T v) { if (v == null) throw new __UpTryNil(); return v; }")
     }
 
     func emitLenHelper() -> nil {
@@ -544,6 +553,7 @@ class JavaEmitter {
             }
         }
         if !isStaticNested && this.usedLenHelper { this.wLn(""); this.emitLenHelper() }
+        if !isStaticNested && this.usedTryProp { this.wLn(""); this.emitTryPropHelper() }
         this.indent -= 1
         this.wIndent(); this.wLn("}")
         this.popScope()
@@ -614,11 +624,24 @@ class JavaEmitter {
     func emitFuncBodyBlock(n: Node, isCtor: bool, isAsync: bool) -> nil {
         if n.a < 0 { this.wLn("{}"); return }
         bn = this.p.nodes[n.a]
+        hasTry = !isCtor && emitHasTryProp(this.p, n.a)
         if isAsync && !isCtor {
             this.wLn("{")
             this.indent += 1
             this.wIndent()
-            if bn.kind == NodeKind.Block {
+            if hasTry {
+                this.wLn("return CompletableFuture.supplyAsync(() -> {")
+                this.indent += 1
+                this.wIndent(); this.w("try ")
+                if bn.kind == NodeKind.Block {
+                    this.emitBlockBody(bn)
+                } else {
+                    this.w("{ return "); this.emitExpr(n.a); this.w("; }")
+                }
+                this.wLn(" catch (__UpTryNil __e) { return null; }")
+                this.indent -= 1
+                this.wIndent(); this.wLn("});")
+            } else if bn.kind == NodeKind.Block {
                 this.w("return CompletableFuture.supplyAsync(() -> ")
                 this.emitBlockBody(bn)
                 this.wLn(");")
@@ -627,6 +650,23 @@ class JavaEmitter {
                 this.emitExpr(n.a)
                 this.wLn(");")
             }
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+            return
+        }
+        if hasTry {
+            this.wLn("{")
+            this.indent += 1
+            this.wIndent(); this.w("try ")
+            if bn.kind == NodeKind.Block {
+                this.emitBlockBody(bn)
+            } else {
+                this.w("{ ")
+                rt2 = javaMapType(n.s2)
+                if rt2 != "" && rt2 != "void" { this.w("return ") }
+                this.emitExpr(n.a); this.w("; }")
+            }
+            this.wLn(" catch (__UpTryNil __e) { return null; }")
             this.indent -= 1
             this.wIndent(); this.wLn("}")
             return
@@ -1251,7 +1291,8 @@ class JavaEmitter {
         }
         if k == NodeKind.Call || k == UsNode.CallExpr { this.emitCallExpr(n); return }
         if k == NodeKind.MethodCall || k == UsNode.OptCall { this.emitMethodCallExpr(n); return }
-        if k == NodeKind.TryProp || k == UsNode.NonNull { this.emitExpr(n.a); return }
+        if k == NodeKind.TryProp { this.w("__upTry("); this.emitExpr(n.a); this.w(")"); return }
+        if k == UsNode.NonNull { this.emitExpr(n.a); return }
         if k == NodeKind.Lambda || k == UsNode.ArrowFunc {
             this.w("(")
             if !(n.s1 == "__impl_it__" && len(n.kids) == 1 && !emitNodeUsesIdent(this.p, n.a, "it")) {

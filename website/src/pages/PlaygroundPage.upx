@@ -686,6 +686,18 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         runTranspile(code, nextFile, nextTarget, "", "")
     }
 
+    const activeTarget = result ? result.target : target
+    const codeTabLabel = activeTarget === "java"
+        ? "Emitted Java 8"
+        : (activeTarget === "swift"
+            ? "Emitted Swift 5.9"
+            : (activeTarget === "ts" ? "Emitted ES2022 JS" : "Emitted ES2022 JS"))
+    const mapTabLabel = activeTarget === "java"
+        ? "JNI & Gradle Bridge"
+        : (activeTarget === "swift"
+            ? "C-ABI & SPM Bridge"
+            : (activeTarget === "ts" ? "TypeScript .d.ts" : "Source Map v3"))
+
     const copyActiveText = () => {
         if !result { return }
         const text = outTab === "map" ? result.sourcemap : (outTab === "stdout" ? result.output : result.js)
@@ -698,18 +710,6 @@ export func PlaygroundPage({ initialCode, theme, onZoomImage }) {
         showToast("Copied " + copiedLabel + " to clipboard")
         setTimeout(() => setCopied(false), 1600)
     }
-
-    const activeTarget = result ? result.target : target
-    const codeTabLabel = activeTarget === "java"
-        ? "Emitted Java 8"
-        : (activeTarget === "swift"
-            ? "Emitted Swift 5.9"
-            : (activeTarget === "ts" ? "Emitted ES2022 JS" : "Emitted ES2022 JS"))
-    const mapTabLabel = activeTarget === "java"
-        ? "JNI & Gradle Bridge"
-        : (activeTarget === "swift"
-            ? "C-ABI & SPM Bridge"
-            : (activeTarget === "ts" ? "TypeScript .d.ts" : "Source Map v3"))
 
     const statusLabel = loading
         ? "compiling..."

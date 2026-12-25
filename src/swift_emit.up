@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent from emit_common
+import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
 
 class SwiftEmitResult {
     ok: bool
@@ -119,6 +119,7 @@ class SwiftEmitter {
     curClassHasSuper: bool
     curFuncThrows: bool
     usedThrow: bool
+    usedTryProp: bool
 
     func init(p: UsParser, srcText: str, srcFile: str, moduleName: str) {
         this.p = p
@@ -134,6 +135,7 @@ class SwiftEmitter {
         this.curClassHasSuper = false
         this.curFuncThrows = false
         this.usedThrow = false
+        this.usedTryProp = false
     }
 
     func pushScope() -> nil { this.scope.push() }
@@ -197,7 +199,9 @@ class SwiftEmitter {
             }
         }
         for i in range(len(this.p.nodes)) {
-            if this.p.nodes[i].kind == NodeKind.ThrowStmt { this.usedThrow = true; break }
+            nk = this.p.nodes[i].kind
+            if nk == NodeKind.ThrowStmt { this.usedThrow = true }
+            if nk == NodeKind.TryProp { this.usedTryProp = true }
         }
     }
 
@@ -210,6 +214,14 @@ class SwiftEmitter {
             this.wLn("public struct UpRuntimeError: Error, CustomStringConvertible {")
             this.wLn("    public let description: String")
             this.wLn("    public init(_ message: Any) { self.description = String(describing: message) }")
+            this.wLn("}")
+            this.wLn("")
+        }
+        if this.usedTryProp {
+            this.wLn("private struct __UpTryNil: Error {}")
+            this.wLn("private func __upTry<T>(_ v: T?) throws -> T {")
+            this.wLn("    guard let x = v else { throw __UpTryNil() }")
+            this.wLn("    return x")
             this.wLn("}")
             this.wLn("")
         }
@@ -337,15 +349,29 @@ class SwiftEmitter {
         this.w(" ")
         if n.a >= 0 {
             bn = this.p.nodes[n.a]
+            hasTry = !isCtor && emitHasTryProp(this.p, n.a)
             this.wLn("{")
             this.indent += 1
             if isExt { this.wIndent(); this.wLn("let it = self"); this.markDeclared("it") }
+            if hasTry {
+                this.wIndent(); this.wLn("do {")
+                this.indent += 1
+            }
             if bn.kind == NodeKind.Block {
                 for bi in range(len(bn.kids)) { this.emitStmt(bn.kids[bi]) }
             } else {
                 this.wIndent()
                 if !isCtor && n.s2 != "" && n.s2 != "nil" && n.s2 != "void" { this.w("return ") }
                 this.emitExpr(n.a); this.wLn("")
+            }
+            if hasTry {
+                this.indent -= 1
+                this.wIndent()
+                if doesThrow {
+                    this.wLn("} catch is __UpTryNil { return nil } catch { throw error }")
+                } else {
+                    this.wLn("} catch is __UpTryNil { return nil } catch { return nil }")
+                }
             }
             this.indent -= 1
             this.wIndent(); this.wLn("}")
@@ -854,7 +880,8 @@ class SwiftEmitter {
             this.w(")"); return
         }
         if k == NodeKind.MethodCall || k == UsNode.OptCall { this.emitMethodCallExpr(n); return }
-        if k == NodeKind.TryProp || k == UsNode.NonNull { this.emitExpr(n.a); return }
+        if k == NodeKind.TryProp { this.w("(try __upTry("); this.emitExpr(n.a); this.w("))"); return }
+        if k == UsNode.NonNull { this.emitExpr(n.a); return }
         if k == NodeKind.Lambda || k == UsNode.ArrowFunc {
             this.w("{ ")
             if len(n.kids) > 0 && !(n.s1 == "__impl_it__" && len(n.kids) == 1 && !emitNodeUsesIdent(this.p, n.a, "it")) {
