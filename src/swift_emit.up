@@ -8,7 +8,7 @@ import TokKind from token
 import NodeKind, Node from ast
 import Diag from diag
 import UsTok from upx_tok
-import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
+import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
 import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
 
@@ -80,7 +80,7 @@ func swiftMapType(upTy: str) -> str {
             "u8", "uint8", "byte" => "UInt8"
             "u16", "uint16" => "UInt16"
             "u32", "uint32" => "UInt32"
-            "u64", "uint64" => "UInt64"
+            "u64", "uint64", "uint" => "UInt64"
             "float", "f64", "float64" => "Double"
             "f32", "float32" => "Float"
             "bool" => "Bool"
@@ -225,6 +225,37 @@ class SwiftEmitter {
             this.wLn("}")
             this.wLn("")
         }
+        hasFmt = false
+        for ni in range(len(this.p.nodes)) {
+            nd = this.p.nodes[ni]
+            if (nd.kind == NodeKind.Call || nd.kind == UsNode.CallExpr) && nd.s1 == "format" { hasFmt = true; break }
+        }
+        if hasFmt {
+            this.wLn("private func __upFormat(_ fmt: String, _ args: Any...) -> String {")
+            this.wLn("    var out = \"\"; var ai = 0; let chars = Array(fmt); var i = 0")
+            this.wLn("    while i < chars.count {")
+            this.wLn("        if chars[i] == \"{\" && i + 1 < chars.count && chars[i + 1] == \"{\" { out.append(\"{\"); i += 2; continue }")
+            this.wLn("        if chars[i] == \"}\" && i + 1 < chars.count && chars[i + 1] == \"}\" { out.append(\"}\"); i += 2; continue }")
+            this.wLn("        if chars[i] == \"{\" {")
+            this.wLn("            var j = i + 1; while j < chars.count && chars[j] != \"}\" { j += 1 }")
+            this.wLn("            if j < chars.count && ai < args.count {")
+            this.wLn("                let sp = String(chars[(i + 1)..<j]); let v = args[ai]; ai += 1")
+            this.wLn("                if sp.hasPrefix(\":\") && sp.count > 1 {")
+            this.wLn("                    let fs = String(sp.dropFirst())")
+            this.wLn("                    if fs.hasSuffix(\"b\"), let iv = v as? Int { out.append((fs.contains(\"#\") ? \"0b\" : \"\") + String(iv, radix: 2)) }")
+            this.wLn("                    else if let dv = v as? Double { out.append(String(format: \"%\" + fs, dv)) }")
+            this.wLn("                    else if let iv = v as? Int { out.append(String(format: \"%\" + fs, iv)) }")
+            this.wLn("                    else { out.append(String(describing: v)) }")
+            this.wLn("                } else { out.append(String(describing: v)) }")
+            this.wLn("                i = j + 1; continue")
+            this.wLn("            }")
+            this.wLn("        }")
+            this.wLn("        out.append(chars[i]); i += 1")
+            this.wLn("    }")
+            this.wLn("    return out")
+            this.wLn("}")
+            this.wLn("")
+        }
         for i in range(len(this.p.stmts)) {
             sid = this.p.stmts[i]
             st = this.p.nodes[sid]
@@ -270,14 +301,18 @@ class SwiftEmitter {
 
         hasInit = false
         allFieldsInit = true
+        instFields = List<int>()
         for i in range(len(n.kids)) {
             m = this.p.nodes[n.kids[i]]
             if m.kind == UsNode.ClassField {
                 this.markDeclared(m.s1)
                 if m.a < 0 { allFieldsInit = false }
                 this.wIndent()
-                if (m.i1 & usFlagPrivate()) != 0 { this.w("private ") } else { this.w("public ") }
+                if (m.i1 & usFlagPrivate()) != 0 { this.w("private ") }
+                else if (m.i1 & usFlagProtected()) != 0 { this.w("internal ") }
+                else { this.w("public ") }
                 if (m.i1 & usFlagStatic()) != 0 { this.w("static ") }
+                else { instFields.push(n.kids[i]) }
                 if (m.i1 & usFlagReadonly()) != 0 { this.w("let ") } else { this.w("var ") }
                 this.w(m.s1)
                 if m.s2 != "" { this.w(": " + swiftMapType(m.s2)) }
@@ -293,6 +328,24 @@ class SwiftEmitter {
         if !hasInit && allFieldsInit && n.s2 == "" {
             this.wLn("")
             this.wIndent(); this.wLn("public init() {}")
+        } else if !hasInit && len(instFields) > 0 && n.s2 == "" {
+            this.wLn("")
+            this.wIndent(); this.w("public init(")
+            for fi in range(len(instFields)) {
+                fm = this.p.nodes[instFields[fi]]
+                ft = fm.s2 != "" ? swiftMapType(fm.s2) : "Any"
+                if fi > 0 { this.w(", ") }
+                this.w("_ " + fm.s1 + ": " + ft)
+                if fm.a >= 0 { this.w(" = "); this.emitExpr(fm.a) }
+            }
+            this.wLn(") {")
+            this.indent += 1
+            for fi in range(len(instFields)) {
+                fm = this.p.nodes[instFields[fi]]
+                this.wIndent(); this.wLn("self." + fm.s1 + " = " + fm.s1)
+            }
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
         }
         this.indent -= 1
         this.wIndent(); this.wLn("}")
@@ -327,7 +380,9 @@ class SwiftEmitter {
 
         this.wIndent()
         if isMethod && !isExt && !isCtor && this.curClassHasSuper && swiftIsUIKitOverride(fname) { this.w("override ") }
-        if isMethod && (n.i1 & usFlagPrivate()) != 0 { this.w("private ") } else if !isExt { this.w("public ") }
+        if isMethod && (n.i1 & usFlagPrivate()) != 0 { this.w("private ") }
+        else if isMethod && (n.i1 & usFlagProtected()) != 0 { this.w("internal ") }
+        else if !isExt { this.w("public ") }
         if isMethod && !isExt && (n.i1 & usFlagStatic()) != 0 { this.w("static ") }
         if isCtor { this.w("init(") } else { this.w("func " + fname + tp + "(") }
 
@@ -563,10 +618,29 @@ class SwiftEmitter {
                     this.w(", by: "); this.emitExpr(n.kids[0])
                     this.w(") "); this.emitSubStmt(n.c)
                 } else {
-                    this.w("for " + iv + " in ")
-                    if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w("..<"); this.emitExpr(n.b); this.w(" "); this.emitSubStmt(n.c)
+                    staticSafe = n.b >= 0 && n.b < len(this.p.nodes) && this.p.nodes[n.b].kind == NodeKind.IntLit && (n.a < 0 || (n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == NodeKind.IntLit))
+                    if staticSafe {
+                        loV = n.a >= 0 ? this.p.nodes[n.a].s1.toInt() : 0
+                        hiV = this.p.nodes[n.b].s1.toInt()
+                        if loV <= hiV {
+                            this.w("for " + iv + " in " + str(loV) + "..<" + str(hiV) + " "); this.emitSubStmt(n.c)
+                        } else {
+                            this.w("for " + iv + " in stride(from: " + str(loV) + ", to: " + str(hiV) + ", by: 1) "); this.emitSubStmt(n.c)
+                        }
+                    } else {
+                        this.w("for " + iv + " in stride(from: ")
+                        if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
+                        this.w(", to: "); this.emitExpr(n.b); this.w(", by: 1) "); this.emitSubStmt(n.c)
+                    }
                 }
+            } else if n.s2 != "" {
+                this.markDeclared(n.s2)
+                this.w("for (" + n.s2 + ", " + iv + ") in ("); this.emitExpr(n.a); this.w(").enumerated() "); this.emitSubStmt(n.c)
+            } else if n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == UsNode.RangeExpr {
+                rn = this.p.nodes[n.a]
+                this.w("for " + iv + " in stride(from: "); this.emitExpr(rn.a)
+                if rn.i1 == 1 { this.w(", through: ") } else { this.w(", to: ") }
+                this.emitExpr(rn.b); this.w(", by: 1) "); this.emitSubStmt(n.c)
             } else {
                 this.w("for " + iv + " in "); this.emitExpr(n.a); this.w(" "); this.emitSubStmt(n.c)
             }
@@ -683,6 +757,10 @@ class SwiftEmitter {
         else if m == "toLower" { sm = "lowercased" }
         else if m == "startsWith" { sm = "hasPrefix" }
         else if m == "endsWith" { sm = "hasSuffix" }
+        if m == "countOnes" && len(n.kids) == 0 { this.w("("); this.emitExpr(n.a); this.w(").nonzeroBitCount"); return }
+        if m == "leadingZeros" && len(n.kids) == 0 { this.w("("); this.emitExpr(n.a); this.w(").leadingZeroBitCount"); return }
+        if m == "trailingZeros" && len(n.kids) == 0 { this.w("("); this.emitExpr(n.a); this.w(").trailingZeroBitCount"); return }
+        if m == "swapBytes" && len(n.kids) == 0 { this.w("("); this.emitExpr(n.a); this.w(").byteSwapped"); return }
         if m == "sort" && len(n.kids) == 1 {
             this.emitExpr(n.a)
             this.w(".sort(by: { __a, __b in ("); this.emitExpr(n.kids[0]); this.w(")(__a, __b) < 0 })"); return
@@ -778,7 +856,10 @@ class SwiftEmitter {
                 this.w("Int(pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w(")))"); return
             }
             if n.i1 == UsTok.UShr || n.i1 == TokKind.Ushr {
-                this.w("Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> "); this.emitExpr(n.b); this.w(")"); return
+                this.w("Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> ("); this.emitExpr(n.b); this.w(" & 63))"); return
+            }
+            if n.i1 == TokKind.Percent && (this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b)) {
+                this.w("Double("); this.emitExpr(n.a); this.w(").truncatingRemainder(dividingBy: Double("); this.emitExpr(n.b); this.w("))"); return
             }
             if n.i1 == TokKind.FloorDiv {
                 if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
@@ -871,6 +952,14 @@ class SwiftEmitter {
             cn = n.s1
             if cn == "" && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident { cn = this.p.nodes[n.a].s1 }
             if cn == "str" && len(n.kids) == 1 { this.w("String("); this.emitExpr(n.kids[0]); this.w(")"); return }
+            if cn == "int" && len(n.kids) == 1 { this.w("Int("); this.emitExpr(n.kids[0]); this.w(")"); return }
+            if cn == "float" && len(n.kids) == 1 { this.w("Double("); this.emitExpr(n.kids[0]); this.w(")"); return }
+            if cn == "bool" && len(n.kids) == 1 { this.w("Bool("); this.emitExpr(n.kids[0]); this.w(")"); return }
+            if cn == "format" && len(n.kids) >= 1 {
+                this.w("__upFormat(")
+                for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }
+                this.w(")"); return
+            }
             if cn == "len" && len(n.kids) == 1 { this.emitExpr(n.kids[0]); this.w(".count"); return }
             if cn == "List" { this.w("[]"); return }
             if cn == "Map" { this.w("[:]"); return }
@@ -889,9 +978,30 @@ class SwiftEmitter {
                 this.w(" in ")
             }
             bn = this.p.nodes[n.a]
-            if bn.kind == NodeKind.Block { for bi in range(len(bn.kids)) { this.emitStmt(bn.kids[bi]) } }
-            else { this.emitExpr(n.a) }
+            if emitHasTryProp(this.p, n.a) {
+                this.w("do { ")
+                if bn.kind == NodeKind.Block { for bi in range(len(bn.kids)) { this.emitStmt(bn.kids[bi]) } }
+                else { this.w("return "); this.emitExpr(n.a) }
+                this.w(" } catch is __UpTryNil { return nil }")
+            } else if bn.kind == NodeKind.Block {
+                for bi in range(len(bn.kids)) { this.emitStmt(bn.kids[bi]) }
+            } else {
+                this.emitExpr(n.a)
+            }
             this.w(" }"); return
+        }
+        if k == NodeKind.UpQuery {
+            v = n.s1
+            if v == "" { v = "it" }
+            this.w("("); this.emitExpr(n.a); this.w(")")
+            if n.b >= 0 { this.w(".filter { " + v + " in "); this.emitExpr(n.b); this.w(" }") }
+            if len(n.kids) > 1 && n.kids[1] >= 0 {
+                cmpS = n.i1 == 1 ? ">" : "<"
+                this.w(".sorted { __a, __b in ({ " + v + " in "); this.emitExpr(n.kids[1]); this.w(" })(__a) " + cmpS + " ({ " + v + " in "); this.emitExpr(n.kids[1]); this.w(" })(__b) }")
+            }
+            if n.c >= 0 { this.w(".map { " + v + " in "); this.emitExpr(n.c); this.w(" }") }
+            if len(n.kids) > 0 && n.kids[0] >= 0 { this.w(".prefix("); this.emitExpr(n.kids[0]); this.w(")") }
+            return
         }
         if k == NodeKind.UpFlow { this.w("Task { "); this.emitExpr(n.a); this.w(" }"); return }
         if k == NodeKind.DownFlow { this.w("await "); this.emitExpr(n.a); this.w(".value"); return }

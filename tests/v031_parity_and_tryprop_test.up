@@ -252,3 +252,151 @@ test "uptrans v0.3.1: external .d.ts any sanitizes cleanly to unknown without to
     assert sym.typeStr.contains("unknown") && !sym.typeStr.contains("any")
     assert sym.paramTypes[0].contains("unknown") && !sym.paramTypes[0].contains("any")
 }
+
+test "uptrans v0.3.2: JS runtime parity (# format, replaceAll, any/all fn ref, bit ops, stdlib shims, TryProp)" {
+    src = """
+import toml
+import yaml
+import http
+import term
+import sync
+import sys
+import log
+import jsonl
+import pipe
+import cancel
+import encoding
+
+func isEven(x: int) -> bool { return x % 2 == 0 }
+func maybe(v: int) -> int? {
+    if v < 0 { return nil }
+    return v
+}
+func addTry(x: int) -> int? { return maybe(x)? + 1 }
+func subTry(x: int) -> int? { return maybe(x)? - 1 }
+
+class Base {
+    tag: str = "base"
+}
+class Child extends Base {
+    val: int = 0
+}
+
+func main() {
+    assert addTry(4) == 5
+    assert subTry(4) == 3
+    assert addTry(-1) == nil
+    assert `{255:#x}|{255:#X}|{15:#06x}|{-15:#06x}|{5:#b}|{63:#o}` == "0xff|0XFF|0x000f|-0x00f|0b101|0o77"
+    assert `{42.0:#.0f}|{3.4:.f}|{3.4:.1F}|{255:#x | upper}|{"ha" | repeat(3)}` == "42.|3|3.4|0XFF|hahaha"
+    assert "banana".replace("a", "X") == "bXnXnX"
+    xs = [2, 4, 6]
+    assert xs.all(isEven)
+    assert [1, 2, 3].any(isEven)
+    assert (15).countOnes() == 4
+    assert (8).trailingZeros() == 3
+    assert (0).leadingZeros() == 64
+    d = 7
+    d /= 2
+    assert d == 3
+    acc = 0
+    for i in 1..5 { acc += i }
+    for j in 1..=3 { acc += j }
+    assert acc == 16
+    c = Child(42)
+    assert c.val == 42
+
+    t = toml.parse("[app]\\nname = \\"up\\"\\nport = 8080\\n")
+    assert t.get("app").get_str("name") == "up"
+    assert t.get("app").get_int("port") == 8080
+    y = yaml.parse("host: localhost\\nport: 9000\\n")
+    assert y.get_str("host") == "localhost"
+    assert y.get_int("port") == 9000
+    assert jsonl.count("{\\"a\\":1}\\n{\\"b\\":2}\\n") == 2
+    log.set_level("warn")
+    assert log.level() == 2
+    assert log.get_level() == "warn"
+    pp = pipe.new(4)
+    _ = pipe.send(pp, 7)
+    assert pipe.len(pp) == 1
+    assert pipe.try_recv(pp) == 7
+    ct = cancel.with_timeout(5000)
+    ch = ct.child()
+    _ = ct.trigger("stop")
+    assert ch.is_cancelled()
+    assert ch.reason() == "stop"
+    assert encoding.base32_decode(encoding.base32_encode("hi")) == "hi"
+    qp = encoding.query_parse("a=1&b=hello%20world")
+    assert qp.get_str("b") == "hello world"
+    assert http.request("GET", "https://example.com").status() == 0
+    assert term.cols() > 0
+    assert sys.page_size() == 4096
+    mu = sync.mutex()
+    mu.lock()
+    mu.unlock()
+    print("V032_JS_OK")
+}
+"""
+    p = usParseSource(src, "v032_js.up")
+    assert len(p.errs) == 0, "parse err: " + str(p.errs)
+    em = usEmitJs(p, src, "v032_js.up", "v032_js.mjs")
+    out = runJsNode(em.js, "v032_js")
+    assert(out.contains("V032_JS_OK"))
+}
+
+test "uptrans v0.3.2: Java, Swift, and DTS emitter parity (uint, TryProp lambda, format, UpQuery, prot, for-range)" {
+    src = """
+class Box {
+    prot count: uint = 0
+    val: int
+    prot func bump() -> uint { return this.count }
+}
+func demo(xs: List<int>, opt: List<int>?) -> int {
+    _ = opt?.sort()
+    s = 0
+    for i in 1..5 { s += i }
+    for idx, v in xs { s += idx + v }
+    f = (x: int?) => x? + 1
+    n = int("42")
+    msg = format("{:#x}", 255)
+    q = from x in xs where x > 1 select x * 2
+    _ = q
+    _ = f
+    _ = msg
+    return s + n + (7).countOnes()
+}
+"""
+    jr = uptransEmitJava(src, "demo.up", "dev.up.test", "Demo", false)
+    assert jr.ok, jr.errMsg
+    assert jr.java.contains("protected long count")
+    assert jr.java.contains("public Box(")
+    assert jr.java.contains("for (int i = 1")
+    assert jr.java.contains("for (int idx = 0;")
+    assert jr.java.contains("catch (__UpTryNil __e)")
+    assert jr.java.contains("__upToInt(")
+    assert jr.java.contains("__upFormat(")
+    assert jr.java.contains(".stream().filter(")
+    assert jr.java.contains("Long.bitCount(")
+    assert jr.java.contains(".sort(null)) : null)")
+
+    sr = uptransEmitSwift(src, "demo.up", "DemoMod")
+    assert sr.ok, sr.errMsg
+    assert sr.swift.contains("internal var count: UInt64")
+    assert sr.swift.contains("public init(")
+    assert sr.swift.contains("stride(from: 1, to: 5, by: 1)")
+    assert sr.swift.contains("for (idx, v) in (xs).enumerated()")
+    assert sr.swift.contains("catch is __UpTryNil { return nil }")
+    assert sr.swift.contains("__upFormat(")
+    assert sr.swift.contains(".filter { x in")
+    assert sr.swift.contains(".nonzeroBitCount")
+
+    # Standalone minimal .up module using ONLY .replace(), .countOnes(), and custom class .all(param)
+    minSrc = "class Stmt { func all(p: str) -> str { return \"rows:\" + p } }\nexport func clean(s: str) -> str { return s.replace(\"a\", \"b\") }\nexport func bits(n: int) -> int { return n.countOnes() }\nexport func query(p: str) -> str { st = new Stmt(); return st.all(p) }\nprint(clean(\"banana\"), bits(7), query(\"ok\"))\n"
+    pMin = usParseSource(minSrc, "min_core.up")
+    assert len(pMin.errs) == 0
+    emMin = usEmitJs(pMin, minSrc, "min_core.up", "min_core.mjs")
+    assert emMin.js.contains("function __upxStrReplace")
+    assert emMin.js.contains("function __upxCountOnes")
+    assert emMin.js.contains("function __upxAll")
+    outMin = runJsNode(emMin.js.replace("export function", "function"), "min_core")
+    assert outMin.contains("bbnbnb 3 rows:ok")
+}

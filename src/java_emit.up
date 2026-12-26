@@ -8,7 +8,7 @@ import TokKind from token
 import NodeKind, Node from ast
 import Diag from diag
 import UsTok from upx_tok
-import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagRecv from upx_ast
+import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
 import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
 
@@ -105,7 +105,7 @@ func javaMapType(upTy: str) -> str {
     }
     base = match t {
         "int", "i32", "int32", "uint16", "u16" => "int"
-        "i64", "int64", "uint32", "u32", "uint64", "u64" => "long"
+        "i64", "int64", "uint32", "u32", "uint64", "u64", "uint" => "long"
         "i16", "int16" => "short"
         "u8", "i8", "int8", "uint8", "byte" => "byte"
         "float", "f64", "float64" => "double"
@@ -144,6 +144,8 @@ class JavaEmitter {
     usedConcurrency: bool
     usedLenHelper: bool
     usedTryProp: bool
+    usedFormatHelper: bool
+    usedConvHelper: bool
     tmpSeq: int
 
     func init(p: UsParser, srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) {
@@ -171,6 +173,8 @@ class JavaEmitter {
         this.usedConcurrency = false
         this.usedLenHelper = false
         this.usedTryProp = false
+        this.usedFormatHelper = false
+        this.usedConvHelper = false
         this.tmpSeq = 0
     }
 
@@ -471,10 +475,58 @@ class JavaEmitter {
             for i in range(len(topFuncs)) { this.emitFuncDecl(this.p.nodes[topFuncs[i]], false, true); this.wLn("") }
             if this.usedLenHelper { this.emitLenHelper() }
             if this.usedTryProp { this.emitTryPropHelper() }
+            if this.usedFormatHelper { this.emitFormatHelper() }
+            if this.usedConvHelper { this.emitConvHelper() }
             this.indent -= 1
             this.wLn("}")
         }
         return JavaEmitResult(this.sb.str(), this.className, this.packageName, this.androidImports, this.exportedFuncs)
+    }
+
+    func emitFormatHelper() -> nil {
+        this.wIndent(); this.wLn("private static String __upFormat(String fmt, Object... args) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("StringBuilder sb = new StringBuilder(); int ai = 0, n = fmt.length();")
+        this.wIndent(); this.wLn("for (int i = 0; i < n; ) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("char ch = fmt.charAt(i);")
+        this.wIndent(); this.wLn("if (ch == '{' && i + 1 < n && fmt.charAt(i + 1) == '{') { sb.append('{'); i += 2; continue; }")
+        this.wIndent(); this.wLn("if (ch == '}' && i + 1 < n && fmt.charAt(i + 1) == '}') { sb.append('}'); i += 2; continue; }")
+        this.wIndent(); this.wLn("if (ch == '{') {")
+        this.indent += 1
+        this.wIndent(); this.wLn("int j = fmt.indexOf('}', i + 1);")
+        this.wIndent(); this.wLn("if (j >= 0 && ai < args.length) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("String sp = fmt.substring(i + 1, j); Object v = args[ai++];")
+        this.wIndent(); this.wLn("if (sp.startsWith(\":\") && sp.length() > 1) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("String fs = sp.substring(1);")
+        this.wIndent(); this.wLn("if (fs.endsWith(\"b\")) { long lv = ((Number) v).longValue(); sb.append((fs.contains(\"#\") ? \"0b\" : \"\") + Long.toBinaryString(lv)); }")
+        this.wIndent(); this.wLn("else { sb.append(String.format(java.util.Locale.US, \"%\" + fs, v)); }")
+        this.indent -= 1
+        this.wIndent(); this.wLn("} else { sb.append(String.valueOf(v)); }")
+        this.wIndent(); this.wLn("i = j + 1; continue;")
+        this.indent -= 1
+        this.wIndent(); this.wLn("}")
+        this.indent -= 1
+        this.wIndent(); this.wLn("}")
+        this.wIndent(); this.wLn("sb.append(ch); i++;")
+        this.indent -= 1
+        this.wIndent(); this.wLn("}")
+        this.wIndent(); this.wLn("return sb.toString();")
+        this.indent -= 1
+        this.wIndent(); this.wLn("}")
+    }
+
+    func emitConvHelper() -> nil {
+        this.wIndent(); this.wLn("private static int __upToInt(Object x) {")
+        this.indent += 1
+        this.wIndent(); this.wLn("if (x instanceof Number) return ((Number) x).intValue();")
+        this.wIndent(); this.wLn("if (x instanceof String) return Integer.parseInt(((String) x).trim());")
+        this.wIndent(); this.wLn("if (x instanceof Boolean) return ((Boolean) x) ? 1 : 0;")
+        this.wIndent(); this.wLn("return 0;")
+        this.indent -= 1
+        this.wIndent(); this.wLn("}")
     }
 
     func emitTryPropHelper() -> nil {
@@ -532,14 +584,18 @@ class JavaEmitter {
                 this.declareVar(m.s1, ft)
             }
         }
+        hasExplicitCtor = false
+        instFields = List<int>()
         for i in range(len(n.kids)) {
             m = this.p.nodes[n.kids[i]]
             if m.kind == UsNode.ClassField {
                 this.wIndent()
                 vis = "public "
                 if (m.i1 & usFlagPrivate()) != 0 { vis = "private " }
+                else if (m.i1 & usFlagProtected()) != 0 { vis = "protected " }
                 this.w(vis)
                 if (m.i1 & usFlagStatic()) != 0 { this.w("static ") }
+                else { instFields.push(n.kids[i]) }
                 if (m.i1 & usFlagReadonly()) != 0 { this.w("final ") }
                 ft = this.lookupVar(m.s1)
                 if ft == "" { ft = "Object" }
@@ -547,13 +603,35 @@ class JavaEmitter {
                 if m.a >= 0 { this.w(" = "); this.emitExpr(m.a) }
                 this.wLn(";")
             } else if m.kind == UsNode.ClassMethod {
+                if m.s1 == "init" || m.s1 == "constructor" { hasExplicitCtor = true }
                 if m.a < 0 { continue }
                 this.wLn("")
                 this.emitFuncDecl(m, true, false)
             }
         }
+        if !hasExplicitCtor && len(instFields) > 0 {
+            this.wLn("")
+            this.wIndent(); this.w("public " + n.s1 + "(")
+            for fi in range(len(instFields)) {
+                fm = this.p.nodes[instFields[fi]]
+                ft = this.lookupVar(fm.s1)
+                if ft == "" { ft = "Object" }
+                if fi > 0 { this.w(", ") }
+                this.w(ft + " " + fm.s1)
+            }
+            this.wLn(") {")
+            this.indent += 1
+            for fi in range(len(instFields)) {
+                fm = this.p.nodes[instFields[fi]]
+                this.wIndent(); this.wLn("this." + fm.s1 + " = " + fm.s1 + ";")
+            }
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+        }
         if !isStaticNested && this.usedLenHelper { this.wLn(""); this.emitLenHelper() }
         if !isStaticNested && this.usedTryProp { this.wLn(""); this.emitTryPropHelper() }
+        if !isStaticNested && this.usedFormatHelper { this.wLn(""); this.emitFormatHelper() }
+        if !isStaticNested && this.usedConvHelper { this.wLn(""); this.emitConvHelper() }
         this.indent -= 1
         this.wIndent(); this.wLn("}")
         this.popScope()
@@ -581,7 +659,7 @@ class JavaEmitter {
 
         vis = "public "
         if isMethod && (n.i1 & usFlagPrivate()) != 0 { vis = "private " }
-        else if isMethod && this.curClassHasSuper && javaIsProtectedLifecycle(n.s1) { vis = "protected " }
+        else if isMethod && ((n.i1 & usFlagProtected()) != 0 || (this.curClassHasSuper && javaIsProtectedLifecycle(n.s1))) { vis = "protected " }
         this.w(vis)
         if isStaticTop || (isMethod && (n.i1 & usFlagStatic()) != 0) || isRecv { this.w("static ") }
 
@@ -828,6 +906,39 @@ class JavaEmitter {
                 this.w("; " + iv + " < "); this.emitExpr(n.b); this.w("; " + iv + "++) ")
             }
             this.emitSubStmt(n.c)
+        } else if n.s2 == "" && n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == UsNode.RangeExpr {
+            rn = this.p.nodes[n.a]
+            this.declareVar(iv, "int")
+            this.tmpSeq += 1
+            edV = "__re" + str(this.tmpSeq)
+            cmpOp = rn.i1 == 1 ? "<=" : "<"
+            this.w("for (int " + iv + " = "); this.emitExpr(rn.a); this.w(", " + edV + " = "); this.emitExpr(rn.b)
+            this.w("; " + iv + " " + cmpOp + " " + edV + "; " + iv + "++) ")
+            this.emitSubStmt(n.c)
+        } else if n.s2 != "" {
+            colTy = this.inferExprType(n.a)
+            elemTy = "Object"
+            if colTy.endsWith("[]") { elemTy = colTy.slice(0, len(colTy) - 2) }
+            else if colTy.startsWith("ArrayList<") && colTy.endsWith(">") { elemTy = colTy.slice(10, len(colTy) - 1) }
+            else if colTy.startsWith("List<") && colTy.endsWith(">") { elemTy = colTy.slice(5, len(colTy) - 1) }
+            this.tmpSeq += 1
+            colV = "__col" + str(this.tmpSeq)
+            this.declareVar(n.s2, "int")
+            this.declareVar(iv, elemTy)
+            this.wLn("java.util.List<" + javaBoxType(elemTy) + "> " + colV + " = " + "(")
+            this.wIndent(); this.emitExpr(n.a); this.wLn(");")
+            this.wIndent(); this.w("for (int " + n.s2 + " = 0; " + n.s2 + " < " + colV + ".size(); " + n.s2 + "++) { " + elemTy + " " + iv + " = " + colV + ".get(" + n.s2 + "); ")
+            bnF = this.p.nodes[n.c]
+            if bnF.kind == NodeKind.Block {
+                this.wLn("")
+                this.indent += 1
+                for bi in range(len(bnF.kids)) { this.emitStmt(bnF.kids[bi]) }
+                this.indent -= 1
+                this.wIndent(); this.wLn("}")
+            } else {
+                this.emitStmt(n.c)
+                this.wIndent(); this.wLn("}")
+            }
         } else {
             colTy = this.inferExprType(n.a)
             elemTy = "Object"
@@ -1023,7 +1134,13 @@ class JavaEmitter {
             this.w(")"); return
         }
         if cn == "str" && len(n.kids) == 1 { this.w("String.valueOf("); this.emitExpr(n.kids[0]); this.w(")"); return }
-        if cn == "int" && len(n.kids) == 1 { this.w("((int) ("); this.emitExpr(n.kids[0]); this.w("))"); return }
+        if cn == "int" && len(n.kids) == 1 { this.usedConvHelper = true; this.w("__upToInt("); this.emitExpr(n.kids[0]); this.w(")"); return }
+        if cn == "format" && len(n.kids) >= 1 {
+            this.usedFormatHelper = true
+            this.w("__upFormat(")
+            for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }
+            this.w(")"); return
+        }
         if cn == "float" && len(n.kids) == 1 { this.w("((double) ("); this.emitExpr(n.kids[0]); this.w("))"); return }
         if cn == "f32" && len(n.kids) == 1 { this.w("((float) ("); this.emitExpr(n.kids[0]); this.w("))"); return }
         if cn == "len" && len(n.kids) == 1 { this.usedLenHelper = true; this.w("__upLen("); this.emitExpr(n.kids[0]); this.w(")"); return }
@@ -1062,11 +1179,19 @@ class JavaEmitter {
         else if m == "toStr" || m == "str" { jm = "toString" }
         else if m == "has" { jm = "containsKey" }
         else if m == "toInt" { this.w("Integer.parseInt("); this.emitExpr(n.a); this.w(")"); return }
+        if m == "countOnes" && len(n.kids) == 0 { this.w("Long.bitCount((long) ("); this.emitExpr(n.a); this.w("))"); return }
+        if m == "leadingZeros" && len(n.kids) == 0 { this.w("Long.numberOfLeadingZeros((long) ("); this.emitExpr(n.a); this.w("))"); return }
+        if m == "trailingZeros" && len(n.kids) == 0 { this.w("Long.numberOfTrailingZeros((long) ("); this.emitExpr(n.a); this.w("))"); return }
+        if m == "swapBytes" && len(n.kids) == 0 { this.w("Long.reverseBytes((long) ("); this.emitExpr(n.a); this.w("))"); return }
+        if m == "rotateLeft" && len(n.kids) == 1 { this.w("Long.rotateLeft((long) ("); this.emitExpr(n.a); this.w("), (int) ("); this.emitExpr(n.kids[0]); this.w("))"); return }
+        if m == "rotateRight" && len(n.kids) == 1 { this.w("Long.rotateRight((long) ("); this.emitExpr(n.a); this.w("), (int) ("); this.emitExpr(n.kids[0]); this.w("))"); return }
         if isOpt {
             this.w("(("); this.emitExpr(n.a); this.w(") != null ? (")
         }
         if m == "sort" && len(n.kids) == 0 {
-            this.emitExpr(n.a); this.w(".sort(null)"); return
+            this.emitExpr(n.a); this.w(".sort(null)")
+            if isOpt { this.w(") : null)") }
+            return
         }
         if emitIsUpperStart(m) { this.w("new ") }
         this.emitExpr(n.a)
@@ -1300,8 +1425,29 @@ class JavaEmitter {
             }
             this.w(") -> ")
             bn = this.p.nodes[n.a]
-            if bn.kind == NodeKind.Block { this.emitBlockBody(bn) } else { this.emitExpr(n.a) }
+            if emitHasTryProp(this.p, n.a) {
+                this.w("{ try ")
+                if bn.kind == NodeKind.Block { this.emitBlockBody(bn) } else { this.w("{ return "); this.emitExpr(n.a); this.w("; }") }
+                this.w(" catch (__UpTryNil __e) { return null; } }")
+            } else if bn.kind == NodeKind.Block {
+                this.emitBlockBody(bn)
+            } else {
+                this.emitExpr(n.a)
+            }
             return
+        }
+        if k == NodeKind.UpQuery {
+            v = n.s1
+            if v == "" { v = "it" }
+            this.w("("); this.emitExpr(n.a); this.w(").stream()")
+            if n.b >= 0 { this.w(".filter(" + v + " -> "); this.emitExpr(n.b); this.w(")") }
+            if len(n.kids) > 1 && n.kids[1] >= 0 {
+                dirS = n.i1 == 1 ? ".reversed()" : ""
+                this.w(".sorted(java.util.Comparator.comparing(" + v + " -> "); this.emitExpr(n.kids[1]); this.w(")" + dirS + ")")
+            }
+            if n.c >= 0 { this.w(".map(" + v + " -> "); this.emitExpr(n.c); this.w(")") }
+            if len(n.kids) > 0 && n.kids[0] >= 0 { this.w(".limit("); this.emitExpr(n.kids[0]); this.w(")") }
+            this.w(".collect(java.util.stream.Collectors.toList())"); return
         }
         if k == NodeKind.UpFlow {
             this.usedConcurrency = true

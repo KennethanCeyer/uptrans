@@ -3,7 +3,7 @@
 # async Promise return types, interfaces, type aliases, enums, classes, and JSDoc comments.
 
 import NodeKind, Node from ast
-import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagReadonly, usFlagOptional, usFlagRecv from upx_ast
+import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagOptional, usFlagRecv from upx_ast
 import UsParser from upx_parser
 import emitExtractTypeParams, emitExtractDocComment, emitEscapeJsStr from emit_common
 
@@ -224,6 +224,7 @@ class DtsEmitter {
             if m.kind == UsNode.ClassField {
                 this.emitDoc(m.line, "  ")
                 this.sb.append("  ")
+                if (m.i1 & usFlagProtected()) != 0 { this.sb.append("protected ") }
                 if (m.i1 & usFlagStatic()) != 0 { this.sb.append("static ") }
                 if (m.i1 & usFlagReadonly()) != 0 { this.sb.append("readonly ") }
                 ft = "unknown"
@@ -231,7 +232,8 @@ class DtsEmitter {
                 else if m.a >= 0 { ft = this.inferLitType(m.a) }
                 this.sb.append(m.s1 + ": " + ft + ";\n")
             } else if m.kind == UsNode.ClassMethod {
-                this.emitFuncSig(m, "", true)
+                mPfx = (m.i1 & usFlagProtected()) != 0 ? "protected " : ""
+                this.emitFuncSig(m, mPfx, true)
             }
         }
         this.sb.append("}\n")
