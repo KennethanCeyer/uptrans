@@ -400,3 +400,60 @@ func demo(xs: List<int>, opt: List<int>?) -> int {
     outMin = runJsNode(emMin.js.replace("export function", "function"), "min_core")
     assert outMin.contains("bbnbnb 3 rows:ok")
 }
+
+test "uptrans v0.3.3: JS/Java/Swift parity (unary +/-(-x), float format, chr unicode, json.escape, strings UTF-8, encoding/file/process/http shims)" {
+    src = """
+import json
+import strings
+import encoding
+import file
+import http
+import process
+
+func main() {
+    a = +42
+    b = -(-7)
+    assert a == 42 && b == 7
+    assert `{3.5:06}` == "0003.5"
+    assert `{3.5:+}` == "+3.5"
+    assert `{1234.5:,}` == "1,234.5"
+    assert chr(128640) == "🚀"
+    assert json.escape("a\\"b\\\\c\\n") == "a\\\\\\"b\\\\\\\\c\\\\n"
+    s = "A한🚀B"
+    assert strings.utf8Next(s, 1) == 4
+    assert strings.utf8Prev(s, 8) == 4
+    assert strings.displayWidth(s) == 6
+    assert strings.truncateWidth(s, 3) == "A한"
+    assert encoding.utf8Sanitize("ok") == "ok"
+    assert file.tryReadAll("/missing_v033") == ""
+    _ = file.writeAll("/src_v033/a.txt", "hi")
+    assert file.copyDir("/src_v033", "/dst_v033")
+    assert file.readAll("/dst_v033/a.txt") == "hi"
+    assert http.requestTls("GET", "https://example.com", {}, "", 1000, "", "", "").status() == 0
+    assert process.runInherit(["true"]) == 1
+    assert process.spawnDetached(["true"]) == -1
+    opt: str? = nil
+    assert `{opt ?? "hi" | upper}` == "HI"
+    assert `{42 | padLeft(5, "0")}` == "00042"
+    x = 10
+    st = { x + 1, x * 2 }
+    assert st.len() == 2 && st.has(11) && st.has(20)
+    print("V033_JS_OK")
+}
+"""
+    p = usParseSource(src, "v033_js.up")
+    assert len(p.errs) == 0, "parse err: " + str(p.errs)
+    em = usEmitJs(p, src, "v033_js.up", "v033_js.mjs")
+    out = runJsNode(em.js, "v033_js")
+    assert out.contains("V033_JS_OK")
+
+    jswSrc = "func neg(x: int) -> int { return -(-x) + (+x) }\n"
+    jr = uptransEmitJava(jswSrc, "neg.up", "dev.up.test", "Neg", false)
+    assert jr.ok, jr.errMsg
+    assert jr.java.contains("-(-x)")
+    assert !jr.java.contains("--x")
+    sr = uptransEmitSwift(jswSrc, "neg.up", "NegMod")
+    assert sr.ok, sr.errMsg
+    assert sr.swift.contains("-(-x)")
+    assert !sr.swift.contains("--x")
+}

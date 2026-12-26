@@ -1327,8 +1327,13 @@ class JavaEmitter {
         if k == NodeKind.Unary {
             if n.i1 == TokKind.Bang { this.w("!") }
             else if n.i1 == TokKind.Minus { this.w("-") }
+            else if n.i1 == TokKind.Plus { this.w("+") }
             else if n.i1 == TokKind.Tilde { this.w("~") }
-            this.emitExpr(n.a); return
+            subNeedPar = n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == NodeKind.Unary
+            if subNeedPar { this.w("(") }
+            this.emitExpr(n.a)
+            if subNeedPar { this.w(")") }
+            return
         }
         if k == NodeKind.Binary { this.emitBinaryExpr(n); return }
         if k == NodeKind.Ternary || k == UsNode.Ternary {

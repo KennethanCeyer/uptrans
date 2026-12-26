@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.3.2)"
+        description: "Release tag to publish (e.g. v0.3.3)"
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  UP_VERSION: "0.5.2"
+  UP_VERSION: "0.5.3"
 
 jobs:
   build:
@@ -53,7 +53,7 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Install standalone up v0.5.2 (Unix)
+      - name: Install standalone up v0.5.3 (Unix)
         if: runner.os != 'Windows'
         working-directory: up
         shell: bash
@@ -63,7 +63,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.2 (Windows)
+      - name: Install standalone up v0.5.3 (Windows)
         if: runner.os == 'Windows'
         working-directory: up
         shell: pwsh

@@ -21,11 +21,11 @@ import uptransEmitSwift from swift_emit
 import uptransGenerateIosBridge from ios_bridge
 
 func uptransVersionStr() -> str {
-    return "0.3.2"
+    return "0.3.3"
 }
 
 func uptransUsage() -> str {
-    return """uptrans 0.3.2 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
+    return """uptrans 0.3.3 (Isomorphic Web, Android/Java, and iOS/Swift Transpiler for up)
 
 Usage:
   uptrans emit-js <in.up|dir> -o <out.js|dir> [--format esm|iife|script] [--iife] [--sourcemap] [--no-sourcemap] [--dts] [--no-check] [--json] [--no-color]
