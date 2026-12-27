@@ -399,12 +399,27 @@ func emitExtractDocComment(srcLines: List<str>, line1: int) -> str {
     return ""
 }
 
+func emitNormSlash(p: str) -> str {
+    s = p.replace("\\", "/")
+    while s.contains("//") {
+        s = s.replace("//", "/")
+    }
+    end = len(s)
+    while end > 1 && s.byteAt(end - 1) == 47 {
+        end -= 1
+    }
+    if end < len(s) {
+        return s.readN(0, end).toStr()
+    }
+    return s
+}
+
 func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
     if embedPath == "" { return false }
     for i in range(len(embedPath)) {
         if embedPath.byteAt(i) == 0 { return false }
     }
-    norm = embedPath.replace("\\", "/")
+    norm = emitNormSlash(embedPath)
     if norm == "/" || norm == "/dev" || norm.startsWith("/dev/") || norm == "/proc" || norm.startsWith("/proc/") || norm == "/sys" || norm.startsWith("/sys/") {
         return false
     }
@@ -419,10 +434,10 @@ func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
     # Enforce containment under either the source file directory or current working directory
     if path.isAbs(embedPath) {
         okRoot = false
-        cwdNorm = os.cwd().replace("\\", "/")
+        cwdNorm = emitNormSlash(os.cwd())
         if cwdNorm != "" && (norm == cwdNorm || norm.startsWith(cwdNorm + "/")) { okRoot = true }
         if !okRoot && srcFile != "" && !srcFile.startsWith("<") {
-            srcDir = path.dir(srcFile).replace("\\", "/")
+            srcDir = emitNormSlash(path.dir(srcFile))
             if srcDir != "" && srcDir != "." && (norm == srcDir || norm.startsWith(srcDir + "/")) { okRoot = true }
         }
         if !okRoot { return false }

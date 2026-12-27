@@ -57,6 +57,13 @@ test "uptrans v0.3.4 @embed security containment across JS, Java, and Swift" {
     assertTrue(sOk.swift.contains("\"hello\""))
     assertTrue(sOk.swift.contains("Data([104, 101, 108, 108, 111])"))
 
+    # Also verify macOS-style double-slash temp paths (e.g. /var/folders/.../T//dir/main.up)
+    srcPathDouble = tmpDir + "//main.up"
+    pJsD = UsParser(okSrc, srcPathDouble)
+    pJsD.parseProgram()
+    jsOkD = usEmitJs(pJsD, okSrc, srcPathDouble, "out.js")
+    assertTrue(jsOkD.js.contains("\"hello\""))
+
     # Traversal outside project/source dir is blocked cleanly
     badSrc = "func main() { t = @embed(\"/etc/passwd\"); b = @embedBytes(\"/etc/passwd\"); print(t, b) }"
     pBad = UsParser(badSrc, srcPath)
