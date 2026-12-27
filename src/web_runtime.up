@@ -101,7 +101,7 @@ function __upxPrint(...args) { console.log(...args); }
 }
 
 func webIsUpStdMod(name: str) -> bool {
-    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "jsonl" || name == "ini" || name == "cancel" || name == "pipe" || name == "log" || name == "term"
+    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "jsonl" || name == "ini" || name == "cancel" || name == "pipe" || name == "log" || name == "term" || name == "errors"
 }
 
 func webUpCoreRuntimeJs() -> str {
@@ -330,6 +330,12 @@ function __upxJsonWrap(v) {
     _v: v,
     isValid() { return this._v !== undefined; },
     isNull() { return this._v === null || this._v === undefined; },
+    isBool() { return typeof this._v === 'boolean'; },
+    isInt() { return typeof this._v === 'number' && Number.isInteger(this._v); },
+    isFloat() { return typeof this._v === 'number' && !Number.isInteger(this._v); },
+    isStr() { return typeof this._v === 'string'; },
+    isArray() { return Array.isArray(this._v); },
+    isObject() { return this._v !== null && typeof this._v === 'object' && !Array.isArray(this._v); },
     kind() { if (this._v === null || this._v === undefined) return 'null'; if (Array.isArray(this._v)) return 'array'; if (typeof this._v === 'boolean') return 'bool'; if (typeof this._v === 'number') return Number.isInteger(this._v) ? 'int' : 'float'; return typeof this._v; },
     set(k, x) { this._v[k] = x && x._v !== undefined ? x._v : x; return this; },
     setStr(k, x) { this._v[k] = String(x); return this; },
@@ -424,6 +430,10 @@ class __UpxBytes {
   writeI64Le(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), true); return this; }
   readI64Be(i) { return Number(this._dv.getBigInt64(i, false)); }
   writeI64Be(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), false); return this; }
+  readU64Le(i) { return Number(this._dv.getBigInt64(i, true)); }
+  writeU64Le(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), true); return this; }
+  readU64Be(i) { return Number(this._dv.getBigInt64(i, false)); }
+  writeU64Be(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(v)), false); return this; }
   readF32Le(i) { return this._dv.getFloat32(i, true); }
   writeF32Le(i, v) { this._dv.setFloat32(i, v, true); return this; }
   readF32Be(i) { return this._dv.getFloat32(i, false); }
@@ -432,8 +442,14 @@ class __UpxBytes {
   writeF64Le(i, v) { this._dv.setFloat64(i, v, true); return this; }
   readF64Be(i) { return this._dv.getFloat64(i, false); }
   writeF64Be(i, v) { this._dv.setFloat64(i, v, false); return this; }
+  getU16(i) { return this._dv.getUint16(i * 2, true); }
+  setU16(i, v) { this._dv.setUint16(i * 2, v & 65535, true); return this; }
+  getI16(i) { return this._dv.getInt16(i * 2, true); }
+  setI16(i, v) { this._dv.setInt16(i * 2, v | 0, true); return this; }
   getF32(i) { return this._dv.getFloat32(i * 4, true); }
   setF32(i, v) { this._dv.setFloat32(i * 4, v, true); return this; }
+  getF64(i) { return this._dv.getFloat64(i * 8, true); }
+  setF64(i, v) { this._dv.setFloat64(i * 8, v, true); return this; }
   getU32(i) { return this._dv.getUint32(i * 4, true); }
   setU32(i, v) { this._dv.setUint32(i * 4, v >>> 0, true); return this; }
   getI32(i) { return this._dv.getInt32(i * 4, true); }
@@ -458,17 +474,26 @@ class __UpxByteBuf {
   len() { return this._b.length; }
   cap() { return Math.max(this._cap, this._b.length); }
   clear() { this._b.length = 0; return this; }
+  reserve(n) { if (this._b.length + n > this._cap) this._cap = this._b.length + n; return this; }
+  truncate(n) { const l = Math.max(0, Math.min(this._b.length, n | 0)); this._b.length = l; return this; }
   get(i) { return this._b[i] | 0; }
   set(i, v) { this._b[i] = v & 255; return this; }
   push(v) { this._b.push(v & 255); return this; }
+  pushU8(v) { this._b.push(v & 255); return this; }
   pushBytes(b) { const u = b && b._u8 ? b._u8 : b; for (let i = 0; i < u.length; i++) this._b.push(u[i]); return this; }
   pushStr(s) { const u = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255); return this.pushBytes(u); }
   pushU16Le(v) { this._b.push(v & 255, (v >>> 8) & 255); return this; }
   pushU16Be(v) { this._b.push((v >>> 8) & 255, v & 255); return this; }
+  pushI16Le(v) { return this.pushU16Le(v); }
+  pushI16Be(v) { return this.pushU16Be(v); }
   pushU32Le(v) { this._b.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); return this; }
   pushU32Be(v) { this._b.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); return this; }
+  pushI32Le(v) { return this.pushU32Le(v); }
+  pushI32Be(v) { return this.pushU32Be(v); }
   pushI64Le(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setBigInt64(0, BigInt(Math.trunc(v)), true); return this.pushBytes(new Uint8Array(dv.buffer)); }
   pushI64Be(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setBigInt64(0, BigInt(Math.trunc(v)), false); return this.pushBytes(new Uint8Array(dv.buffer)); }
+  pushU64Le(v) { return this.pushI64Le(v); }
+  pushU64Be(v) { return this.pushI64Be(v); }
   pushF32Le(v) { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, v, true); return this.pushBytes(new Uint8Array(dv.buffer)); }
   pushF32Be(v) { const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, v, false); return this.pushBytes(new Uint8Array(dv.buffer)); }
   pushF64Le(v) { const dv = new DataView(new ArrayBuffer(8)); dv.setFloat64(0, v, true); return this.pushBytes(new Uint8Array(dv.buffer)); }
@@ -495,7 +520,7 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake((() => { let _st = 0x9e3779b97f4a7c15n; const next = () => { _st ^= (_st << 13n) & 0xffffffffffffffffn; _st ^= (_st >> 7n); _st ^= (_st << 17n) & 0xffffffffffffffffn; return _st; }; return { seed: (s) => { _st = BigInt.asUintN(64, BigInt(Math.trunc(s)) || 1n); }, u64: () => Number(BigInt.asIntN(64, next())), int: (lo, hi) => lo >= hi ? lo : lo + Number(next() % BigInt(hi - lo + 1)), float: () => Number(next() >> 11n) / 9007199254740992, rangeFloat: (lo, hi) => lo + (Number(next() >> 11n) / 9007199254740992) * (hi - lo), bool: () => (next() & 1n) === 1n, bytes: (n) => { const u = new Uint8Array(Math.max(0, n | 0)); for (let i = 0; i < u.length; i++) u[i] = Number(next() & 255n); return new __UpxBytes(u); } }; })());\n"
     }
     if modName == "strings" {
-        return "const " + alias + " = __upxSnake((() => { const cw = (cp) => (cp < 32 || (cp >= 0x300 && cp <= 0x36f)) ? 0 : ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff01 && cp <= 0xff60) || cp >= 0x1f000 ? 2 : 1); const enc = (s) => typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255); return { padLeft: (s, n, ch = ' ') => String(s).padStart(n, ch), padRight: (s, n, ch = ' ') => String(s).padEnd(n, ch), repeat: (s, n) => String(s).repeat(Math.max(0, n | 0)), join: (xs, sep) => xs.join(sep), fromCodePoint: (cp) => String.fromCodePoint(cp), utf8ByteLen: (b) => b < 128 ? 1 : (b < 224 ? 2 : (b < 240 ? 3 : 4)), charWidth: cw, utf8Prev: (s, pos) => { const u = enc(s); let p = Math.min(Math.max(0, pos | 0), u.length); if (p <= 0) return 0; p--; let st = 0; while (p > 0 && st < 3 && (u[p] & 192) === 128) { p--; st++; } return p; }, utf8Next: (s, pos) => { const u = enc(s); const p = pos | 0; if (p < 0) return 0; if (p >= u.length) return u.length; const b = u[p]; const step = b < 128 ? 1 : (b < 224 ? 2 : (b < 240 ? 3 : 4)); return Math.min(u.length, p + step); }, displayWidth: (s) => { let w = 0; for (const ch of String(s)) w += cw(ch.codePointAt(0)); return w; }, truncateWidth: (s, maxCols) => { if (maxCols <= 0) return ''; let out = '', w = 0; for (const ch of String(s)) { const d = cw(ch.codePointAt(0)); if (w + d > maxCols) break; out += ch; w += d; } return out; }, levenshtein: (a, b) => { a = String(a); b = String(b); const m = a.length, n = b.length; const dp = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { let prev = dp[0]; dp[0] = i; for (let j = 1; j <= n; j++) { const tmp = dp[j]; dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]); prev = tmp; } } return dp[n]; }, fnv1a64: (s) => { const u = enc(s); let h = 0xcbf29ce484222325n; for (let i = 0; i < u.length; i++) h = ((h ^ BigInt(u[i])) * 0x100000001b3n) & 0xffffffffffffffffn; return Number(BigInt.asIntN(64, h)); } }; })());\n"
+        return "const " + alias + " = __upxSnake((() => { const cw = (cp) => (cp < 32 || (cp >= 0x300 && cp <= 0x36f)) ? 0 : ((cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff01 && cp <= 0xff60) || cp >= 0x1f000 ? 2 : 1); const enc = (s) => typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(s)) : Uint8Array.from(String(s), (c) => c.charCodeAt(0) & 255); return { padLeft: (s, n, ch = ' ') => String(s).padStart(n, ch), padRight: (s, n, ch = ' ') => String(s).padEnd(n, ch), repeat: (s, n) => String(s).repeat(Math.max(0, n | 0)), join: (xs, sep) => xs.join(sep), fromCodePoint: (cp) => String.fromCodePoint(cp), utf8ByteLen: (b) => b < 128 ? 1 : (b < 224 ? 2 : (b < 240 ? 3 : 4)), charWidth: cw, utf8Prev: (s, pos) => { const u = enc(s); let p = Math.min(Math.max(0, pos | 0), u.length); if (p <= 0) return 0; p--; let st = 0; while (p > 0 && st < 3 && (u[p] & 192) === 128) { p--; st++; } return p; }, utf8Next: (s, pos) => { const u = enc(s); const p = pos | 0; if (p < 0) return 0; if (p >= u.length) return u.length; const b = u[p]; const step = b < 128 ? 1 : (b < 224 ? 2 : (b < 240 ? 3 : 4)); return Math.min(u.length, p + step); }, displayWidth: (s) => { let w = 0; for (const ch of String(s)) w += cw(ch.codePointAt(0)); return w; }, truncateWidth: (s, maxCols) => { if (maxCols <= 0) return ''; let out = '', w = 0; for (const ch of String(s)) { const d = cw(ch.codePointAt(0)); if (w + d > maxCols) break; out += ch; w += d; } return out; }, utf8Codepoints: (s) => { const out = []; for (const ch of String(s)) out.push(ch.codePointAt(0)); return out; }, levenshtein: (a, b) => { a = String(a); b = String(b); const m = a.length, n = b.length; const dp = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { let prev = dp[0]; dp[0] = i; for (let j = 1; j <= n; j++) { const tmp = dp[j]; dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]); prev = tmp; } } return dp[n]; }, fnv1a64: (s) => { const u = enc(s); let h = 0xcbf29ce484222325n; for (let i = 0; i < u.length; i++) h = ((h ^ BigInt(u[i])) * 0x100000001b3n) & 0xffffffffffffffffn; return Number(BigInt.asIntN(64, h)); } }; })());\n"
     }
     if modName == "path" {
         return "const " + alias + " = __upxSnake({ join: (a, b) => !a ? b : (!b ? a : (a.endsWith('/') ? a + b : a + '/' + b)), base: (p) => { const s = String(p).replace(/\\/+/g, '/').replace(/\\/$/, ''); const i = s.lastIndexOf('/'); return i >= 0 ? s.slice(i + 1) : s; }, dir: (p) => { const s = String(p).replace(/\\/+/g, '/').replace(/\\/$/, ''); const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : (i === 0 ? '/' : '.'); }, ext: (p) => { const b = String(p).split('/').pop() || ''; const i = b.lastIndexOf('.'); return i > 0 ? b.slice(i) : ''; }, isAbs: (p) => String(p).startsWith('/') || /^[A-Za-z]:[\\\\/]/.test(String(p)) });\n"
@@ -555,7 +580,10 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake({ connect: () => -1, listen: () => -1, accept: () => -1, closeFd: () => {}, send: () => -1, recv: () => '' });\n"
     }
     if modName == "term" {
-        return "const " + alias + " = __upxSnake({ isTty: () => false, cols: () => 80, rows: () => 24, colorDepth: () => 8, clear: () => '', moveTo: (r, c) => '\\x1b[' + r + ';' + c + 'H', style: (s) => String(s) });\n"
+        return "const " + alias + " = __upxSnake({ isTty: () => false, width: () => 80, height: () => 24, cols: () => 80, rows: () => 24, supportsTruecolor: () => false, colorDepth: () => 8, clear: () => '', moveTo: (r, c) => '\\x1b[' + r + ';' + c + 'H', style: (s) => String(s) });\n"
+    }
+    if modName == "errors" {
+        return "const " + alias + " = __upxSnake((() => { const mk = (code, msg) => __upxSnake({ code: () => code | 0, message: () => String(msg ?? ''), isOk: () => (code | 0) === 0, isErr: () => (code | 0) !== 0, wrap: (ctx) => mk(code, String(ctx) + ': ' + String(msg ?? '')) }); return { new: (c, m) => mk(c, m), ok: () => mk(0, ''), wrap: (e, ctx) => mk(e && e.code ? e.code() : -1, String(ctx) + ': ' + (e && e.message ? e.message() : String(e ?? ''))) }; })());\n"
     }
     if modName == "sync" {
         return "const " + alias + " = __upxSnake({ mutex: () => __upxSnake({ lock: () => {}, unlock: () => {} }), rwLock: () => __upxSnake({ rlock: () => {}, runlock: () => {}, wlock: () => {}, wunlock: () => {} }), waitGroup: () => { let _n = 0; return __upxSnake({ add: (d = 1) => { _n += d; }, done: () => { _n = Math.max(0, _n - 1); }, wait: () => {} }); }, once: () => { let _d = false; return __upxSnake({ run: (fn) => { if (!_d) { _d = true; fn(); } } }); } });\n"
@@ -567,7 +595,7 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake({ print: (s) => console.log(s), println: (s) => console.log(s), eprint: (s) => console.error(s), eprintln: (s) => console.error(s), flush: () => {}, readLine: () => '', readByte: () => -1, readAll: () => '', readAllBytes: () => new __UpxBytes(0) });\n"
     }
     if modName == "process" {
-        return "const " + alias + " = __upxSnake((() => { const mkRes = () => __upxSnake({ code: () => 1, ok: () => false, timedOut: () => false, stdout: () => '', stderr: () => '' }); const mkChild = () => __upxSnake({ pid: () => -1, alive: () => false, write: () => 0, writeBytes: () => 0, closeStdin: () => {}, read: () => '', readStderr: () => '', readLine: () => '', kill: () => false, wait: () => 1, close: () => {} }); return { exec: () => 1, capture: () => '', run: mkRes, runEnv: mkRes, spawn: mkChild, spawnEnv: mkChild, runInherit: () => 1, spawnDetached: () => -1 }; })());\n"
+        return "const " + alias + " = __upxSnake((() => { const mkRes = () => __upxSnake({ code: () => 1, ok: () => false, timedOut: () => false, stdout: () => '', stderr: () => '' }); const mkChild = () => __upxSnake({ pid: () => -1, alive: () => false, write: () => 0, writeBytes: () => 0, closeStdin: () => {}, read: () => '', readStderr: () => '', readLine: () => '', kill: () => false, wait: () => 1, close: () => {} }); return { exec: () => 1, capture: () => '', shellQuote: (s) => \"'\" + String(s).replace(/'/g, \"'\\\\''\") + \"'\", run: mkRes, runEnv: mkRes, spawn: mkChild, spawnEnv: mkChild, runInherit: () => 1, spawnDetached: () => -1 }; })());\n"
     }
     if modName == "chan" {
         return "const " + alias + " = __upxSnake({ new: () => { const q = []; let cl = false; const ch = __upxSnake({ send: (v) => { q.push(v); return ch; }, recv: () => q.length ? q.shift() : 0, close: () => { cl = true; return ch; }, isClosed: () => cl }); return ch; }, send: (c, v) => c.send(v), recv: (c) => c.recv(), close: (c) => c.close(), isClosed: (c) => c.isClosed() });\n"

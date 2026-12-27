@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
+import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed from emit_common
 
 class SwiftEmitResult {
     ok: bool
@@ -904,6 +904,10 @@ class SwiftEmitter {
             return
         }
         if k == NodeKind.EmbedBytes {
+            if !emitEmbedPathAllowed(n.s1, this.srcFile) {
+                if n.i1 == 1 { this.w("\"\""); return }
+                this.w("Data([])"); return
+            }
             if n.i1 == 1 {
                 this.w(emitEscapeQuotedStr(file.readAll(n.s1))); return
             }
@@ -998,14 +1002,17 @@ class SwiftEmitter {
         if k == NodeKind.UpQuery {
             v = n.s1
             if v == "" { v = "it" }
+            if n.i1 == 1 { this.w("({ var __seen: [String: Bool] = [:]; return (") }
             this.w("("); this.emitExpr(n.a); this.w(")")
             if n.b >= 0 { this.w(".filter { " + v + " in "); this.emitExpr(n.b); this.w(" }") }
-            if len(n.kids) > 1 && n.kids[1] >= 0 {
-                cmpS = n.i1 == 1 ? ">" : "<"
-                this.w(".sorted { __a, __b in ({ " + v + " in "); this.emitExpr(n.kids[1]); this.w(" })(__a) " + cmpS + " ({ " + v + " in "); this.emitExpr(n.kids[1]); this.w(" })(__b) }")
+            if len(n.kids) > 0 && n.kids[0] >= 0 {
+                cmpS = n.s2 == "desc" ? ">" : "<"
+                this.w(".sorted { __a, __b in ({ " + v + " in "); this.emitExpr(n.kids[0]); this.w(" })(__a) " + cmpS + " ({ " + v + " in "); this.emitExpr(n.kids[0]); this.w(" })(__b) }")
             }
+            if len(n.kids) > 1 && n.kids[1] >= 0 { this.w(".dropFirst("); this.emitExpr(n.kids[1]); this.w(")") }
+            if len(n.kids) > 2 && n.kids[2] >= 0 { this.w(".prefix("); this.emitExpr(n.kids[2]); this.w(")") }
             if n.c >= 0 { this.w(".map { " + v + " in "); this.emitExpr(n.c); this.w(" }") }
-            if len(n.kids) > 0 && n.kids[0] >= 0 { this.w(".prefix("); this.emitExpr(n.kids[0]); this.w(")") }
+            if n.i1 == 1 { this.w(").filter { __x in let __k = String(describing: __x); if __seen[__k] != nil { return false }; __seen[__k] = true; return true } }())") }
             return
         }
         if k == NodeKind.UpFlow { this.w("Task { "); this.emitExpr(n.a); this.w(" }"); return }

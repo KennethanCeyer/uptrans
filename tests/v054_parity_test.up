@@ -1,0 +1,145 @@
+# uptrans v0.3.4 parity & bugfix tests: Java/Swift UpQuery order/skip/take/distinct,
+# @embed security containment (JS/Java/Swift), and v0.5.4 web_runtime shims.
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+
+test "uptrans v0.3.4 Java & Swift UpQuery fixes orderby/skip/take/distinct" {
+    src = """
+func runQuery(xs: List<int>) -> List<int> {
+    return from x in xs where x > 0 orderby x desc skip 1 take 2 distinct select x * 10
+}
+"""
+    jr = uptransEmitJava(src, "q.up", "app", "QueryMod", false)
+    assertTrue(jr.ok)
+    assertTrue(jr.java.contains(".filter("))
+    assertTrue(jr.java.contains(".sorted(java.util.Comparator.comparing(x -> x).reversed())"))
+    assertTrue(jr.java.contains(".skip(1)"))
+    assertTrue(jr.java.contains(".limit(2)"))
+    assertTrue(jr.java.contains(".distinct()"))
+
+    sr = uptransEmitSwift(src, "q.up", "QueryMod")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains(".filter { x in (x > 0) }"))
+    assertTrue(sr.swift.contains(".sorted { __a, __b in"))
+    assertTrue(sr.swift.contains(" > "))
+    assertTrue(sr.swift.contains(".dropFirst(1)"))
+    assertTrue(sr.swift.contains(".prefix(2)"))
+    assertTrue(sr.swift.contains("__seen"))
+}
+
+test "uptrans v0.3.4 @embed security containment across JS, Java, and Swift" {
+    tmpDir = file.tempDir() + "/uptrans_v034_emb_" + str(os.pid())
+    _ = file.mkdirAll(tmpDir)
+    dataPath = tmpDir + "/hi.txt"
+    _ = file.writeAll(dataPath, "hello")
+    srcPath = tmpDir + "/main.up"
+    okSrc = "func main() { t = @embed(\"hi.txt\"); b = @embedBytes(\"hi.txt\"); print(t, b) }"
+
+    pJs = UsParser(okSrc, srcPath)
+    pJs.parseProgram()
+    jsOk = usEmitJs(pJs, okSrc, srcPath, "out.js")
+    assertTrue(jsOk.js.contains("\"hello\""))
+    assertTrue(jsOk.js.contains("104,101,108,108,111"))
+
+    jOk = uptransEmitJava(okSrc, srcPath, "app", "Emb", false)
+    assertTrue(jOk.ok)
+    assertTrue(jOk.java.contains("\"hello\""))
+    assertTrue(jOk.java.contains("(byte) 104"))
+
+    sOk = uptransEmitSwift(okSrc, srcPath, "Emb")
+    assertTrue(sOk.ok)
+    assertTrue(sOk.swift.contains("\"hello\""))
+    assertTrue(sOk.swift.contains("Data([104, 101, 108, 108, 111])"))
+
+    # Traversal outside project/source dir is blocked cleanly
+    badSrc = "func main() { t = @embed(\"/etc/passwd\"); b = @embedBytes(\"/etc/passwd\"); print(t, b) }"
+    pBad = UsParser(badSrc, srcPath)
+    pBad.parseProgram()
+    jsBad = usEmitJs(pBad, badSrc, srcPath, "out.js")
+    assertFalse(jsBad.js.contains("root:"))
+    jBad = uptransEmitJava(badSrc, srcPath, "app", "EmbBad", false)
+    assertFalse(jBad.java.contains("root:"))
+    sBad = uptransEmitSwift(badSrc, srcPath, "EmbBad")
+    assertFalse(sBad.swift.contains("root:"))
+
+    _ = file.removeAll(tmpDir)
+}
+
+test "uptrans v0.3.4 web_runtime JS parity for v0.5.4 stdlib" {
+    src = """
+import bytes
+import json
+import strings
+import process
+import errors
+import term
+
+func main() {
+    b = bytes.alloc(16)
+    b.writeU64Le(0, 123456)
+    b.writeU64Be(8, 654321)
+    assertEq(b.readU64Le(0), 123456)
+    assertEq(b.readU64Be(8), 654321)
+    b.setU16(0, 50000)
+    assertEq(b.getU16(0), 50000)
+    b.setI16(1, -123)
+    assertEq(b.getI16(1), -123)
+    b.setF64(1, 2.5)
+    assertEq(b.getF64(1), 2.5)
+
+    bb = bytes.buf()
+    bb.reserve(32)
+    bb.pushU8(7)
+    bb.pushI16Le(-2)
+    bb.pushI16Be(-3)
+    bb.pushI32Le(-4)
+    bb.pushI32Be(-5)
+    bb.pushU64Le(6)
+    bb.pushU64Be(7)
+    assertEq(bb.len(), 29)
+    bb.truncate(4)
+    assertEq(bb.len(), 4)
+
+    j = json.object()
+    j.setStr("s", "ok")
+    j.setInt("i", 9)
+    j.setFloat("f", 1.5)
+    j.setBool("b", true)
+    assertTrue(j.isObject())
+    assertTrue(j.get("s").isStr())
+    assertTrue(j.get("i").isInt())
+    assertTrue(j.get("f").isFloat())
+    assertTrue(j.get("b").isBool())
+
+    cps = strings.utf8Codepoints("A한")
+    assertEq(len(cps), 2)
+    assertEq(cps[0], 65)
+    assertEq(cps[1], 54620)
+    assertEq(process.shellQuote("a'b"), "'a'\\\\''b'")
+
+    e = errors.new(404, "missing")
+    assertTrue(e.isErr())
+    assertEq(errors.wrap(e, "io").message(), "io: missing")
+    assertTrue(errors.ok().isOk())
+    assertEq(term.width(), 80)
+    assertEq(term.height(), 24)
+    print("UPTRANS_V034_OK")
+}
+main()
+"""
+    p = UsParser(src, "v034_rt.up")
+    p.parseProgram()
+    res = usEmitJs(p, src, "v034_rt.up", "v034_rt.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v034_rt_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V034_OK"))
+}

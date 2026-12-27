@@ -12,7 +12,7 @@ import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
 import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webUpJsonWrapJs, webUpSnakeHelperJs, webIsUpStdMod, webUpStdModJs from web_runtime
 import jsxIsIntrinsicTag, jsxCleanText, jsxNormalizeText, jsxDecodeEntities, jsxEscapeStr from jsx_plugin
-import emitEscapeJsStr, emitIsUpperStart, emitHasTryProp from emit_common
+import emitEscapeJsStr, emitIsUpperStart, emitHasTryProp, emitEmbedPathAllowed from emit_common
 import jsCanonScalarType, jsIsUpMathBuiltinName, jsIsIntLit32, jsRewriteModSpec, jsSingleReturnExpr, jsLeftmostIdentName, jsBinOpPrec, jsEscapeTmplChunk, jsAssignOpStr, jsIsKnownIntField from js_emit_helpers
 
 class JsEmitResult {
@@ -1547,6 +1547,10 @@ class JsEmitter {
             this.w("((__v) => " + jsTypeCheckCond("__v", n.s1) + ")("); this.emitExpr(n.a); this.w(")"); return
         }
         if k == NodeKind.EmbedBytes {
+            if !emitEmbedPathAllowed(n.s1, this.srcFile) {
+                if n.i1 == 1 { this.w("\"\""); return }
+                this.w("new __UpxBytes(new Uint8Array([]))"); return
+            }
             if n.i1 == 1 {
                 this.w(emitEscapeJsStr(file.readAll(n.s1))); return
             }

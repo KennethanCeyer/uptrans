@@ -2,6 +2,9 @@
 # operator mapping, generic type-parameter extraction, and JSDoc comment extraction)
 # reused across JS, TypeScript `.d.ts`, Java/Android, and Swift/iOS backends.
 
+import file
+import os
+import path
 import TokKind from token
 import NodeKind from ast
 import UsTok from upx_tok
@@ -394,4 +397,35 @@ func emitExtractDocComment(srcLines: List<str>, line1: int) -> str {
         return sb.str()
     }
     return ""
+}
+
+func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
+    if embedPath == "" { return false }
+    for i in range(len(embedPath)) {
+        if embedPath.byteAt(i) == 0 { return false }
+    }
+    norm = embedPath.replace("\\", "/")
+    if norm == "/" || norm == "/dev" || norm.startsWith("/dev/") || norm == "/proc" || norm.startsWith("/proc/") || norm == "/sys" || norm.startsWith("/sys/") {
+        return false
+    }
+    if norm.contains("/../") || norm.startsWith("../") || norm.endsWith("/..") || norm == ".." {
+        return false
+    }
+    if file.isSymlink(embedPath) || !file.exists(embedPath) || file.isDir(embedPath) {
+        return false
+    }
+    sz = file.size(embedPath)
+    if sz < 0 || sz > 33554432 { return false }
+    # Enforce containment under either the source file directory or current working directory
+    if path.isAbs(embedPath) {
+        okRoot = false
+        cwdNorm = os.cwd().replace("\\", "/")
+        if cwdNorm != "" && (norm == cwdNorm || norm.startsWith(cwdNorm + "/")) { okRoot = true }
+        if !okRoot && srcFile != "" && !srcFile.startsWith("<") {
+            srcDir = path.dir(srcFile).replace("\\", "/")
+            if srcDir != "" && srcDir != "." && (norm == srcDir || norm.startsWith(srcDir + "/")) { okRoot = true }
+        }
+        if !okRoot { return false }
+    }
+    return true
 }

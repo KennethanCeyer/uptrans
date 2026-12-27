@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp from emit_common
+import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed from emit_common
 
 class JavaEmitResult {
     ok: bool
@@ -1390,6 +1390,10 @@ class JavaEmitter {
             return
         }
         if k == NodeKind.EmbedBytes {
+            if !emitEmbedPathAllowed(n.s1, this.srcFile) {
+                if n.i1 == 1 { this.w("\"\""); return }
+                this.w("new byte[0]"); return
+            }
             if n.i1 == 1 {
                 this.w(emitEscapeQuotedStr(file.readAll(n.s1))); return
             }
@@ -1446,12 +1450,14 @@ class JavaEmitter {
             if v == "" { v = "it" }
             this.w("("); this.emitExpr(n.a); this.w(").stream()")
             if n.b >= 0 { this.w(".filter(" + v + " -> "); this.emitExpr(n.b); this.w(")") }
-            if len(n.kids) > 1 && n.kids[1] >= 0 {
-                dirS = n.i1 == 1 ? ".reversed()" : ""
-                this.w(".sorted(java.util.Comparator.comparing(" + v + " -> "); this.emitExpr(n.kids[1]); this.w(")" + dirS + ")")
+            if len(n.kids) > 0 && n.kids[0] >= 0 {
+                dirS = n.s2 == "desc" ? ".reversed()" : ""
+                this.w(".sorted(java.util.Comparator.comparing(" + v + " -> "); this.emitExpr(n.kids[0]); this.w(")" + dirS + ")")
             }
+            if len(n.kids) > 1 && n.kids[1] >= 0 { this.w(".skip("); this.emitExpr(n.kids[1]); this.w(")") }
+            if len(n.kids) > 2 && n.kids[2] >= 0 { this.w(".limit("); this.emitExpr(n.kids[2]); this.w(")") }
             if n.c >= 0 { this.w(".map(" + v + " -> "); this.emitExpr(n.c); this.w(")") }
-            if len(n.kids) > 0 && n.kids[0] >= 0 { this.w(".limit("); this.emitExpr(n.kids[0]); this.w(")") }
+            if n.i1 == 1 { this.w(".distinct()") }
             this.w(".collect(java.util.stream.Collectors.toList())"); return
         }
         if k == NodeKind.UpFlow {
