@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed from emit_common
+import EmitScope, emitEscapeQuotedStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName from emit_common
 
 class SwiftEmitResult {
     ok: bool
@@ -277,8 +277,9 @@ class SwiftEmitter {
         this.indent += 1
         for i in range(len(n.slist)) {
             this.wIndent()
-            if n.i1 == 1 && i < len(n.tlist) {
-                this.wLn("case " + n.slist[i] + " = " + emitEscapeQuotedStr(n.tlist[i]))
+            if i < len(n.tlist) && n.tlist[i] != "" {
+                if n.i1 == 1 { this.wLn("case " + n.slist[i] + " = " + emitEscapeQuotedStr(n.tlist[i])) }
+                else { this.wLn("case " + n.slist[i] + " = " + n.tlist[i]) }
             } else {
                 this.wLn("case " + n.slist[i])
             }
@@ -289,13 +290,25 @@ class SwiftEmitter {
 
     func emitClassDecl(n: Node) -> nil {
         prevSup = this.curClassHasSuper
-        this.curClassHasSuper = n.s2 != ""
+        isSupIface = n.s2 != "" && emitIsInterfaceName(this.p, n.s2)
+        this.curClassHasSuper = n.s2 != "" && !isSupIface
         this.pushScope()
 
         tp = emitFormatSwiftTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
         this.wIndent()
         this.w("public class " + n.s1 + tp)
-        if n.s2 != "" { this.w(": " + n.s2) }
+        inhList = List<str>()
+        if n.s2 != "" { inhList.push(n.s2) }
+        for ii in range(n.c) {
+            if ii < len(n.tlist) && n.tlist[ii] != "" { inhList.push(n.tlist[ii]) }
+        }
+        if len(inhList) > 0 {
+            this.w(": ")
+            for ii in range(len(inhList)) {
+                if ii > 0 { this.w(", ") }
+                this.w(inhList[ii])
+            }
+        }
         this.wLn(" {")
         this.indent += 1
 
@@ -608,8 +621,27 @@ class SwiftEmitter {
             if n.a >= 0 { this.w("return "); this.emitExpr(n.a); this.wLn("") } else { this.wLn("return") }
             return
         }
-        if k == NodeKind.BreakStmt { this.wIndent(); this.wLn("break"); return }
-        if k == NodeKind.ContinueStmt { this.wIndent(); this.wLn("continue"); return }
+        if k == NodeKind.BreakStmt { this.wIndent(); if n.s1 != "" { this.wLn("break " + n.s1) } else { this.wLn("break") }; return }
+        if k == NodeKind.ContinueStmt { this.wIndent(); if n.s1 != "" { this.wLn("continue " + n.s1) } else { this.wLn("continue") }; return }
+        if k == NodeKind.WithStmt {
+            wv = n.s1
+            if wv == "" { wv = "__withRes" }
+            this.wIndent(); this.wLn("do {")
+            this.indent += 1
+            this.pushScope()
+            this.markDeclared(wv)
+            this.wIndent(); this.w("let " + wv + " = "); this.emitExpr(n.a); this.wLn("")
+            bnW = this.p.nodes[n.b]
+            if bnW.kind == NodeKind.Block {
+                for bi in range(len(bnW.kids)) { this.emitStmt(bnW.kids[bi]) }
+            } else {
+                this.emitStmt(n.b)
+            }
+            this.popScope()
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+            return
+        }
         if k == NodeKind.ThrowStmt {
             this.wIndent(); this.w("throw UpRuntimeError("); this.emitExpr(n.a); this.wLn(")"); return
         }
@@ -620,7 +652,10 @@ class SwiftEmitter {
             this.wIndent(); this.w("repeat "); this.emitBlockBody(this.p.nodes[n.a]); this.w(" while "); this.emitExpr(n.b); this.wLn(""); return
         }
         if k == NodeKind.OutStmt {
-            this.wIndent(); this.w("defer "); this.emitBlockBody(this.p.nodes[n.a]); this.wLn(""); return
+            this.wIndent()
+            if n.i1 == 1 { this.w("defer "); this.emitBlockBody(this.p.nodes[n.a]); this.wLn("") }
+            else { this.w("defer { _ = "); this.emitExpr(n.a); this.wLn(" }") }
+            return
         }
         if k == NodeKind.AssertStmt {
             this.wIndent(); this.w("assert("); this.emitExpr(n.a)
@@ -628,7 +663,13 @@ class SwiftEmitter {
             this.wLn(")"); return
         }
         if k == NodeKind.MultiAssign {
-            this.wIndent(); this.w("let (")
+            allDeclared = true
+            for mi in range(len(n.slist)) {
+                mn = n.slist[mi]
+                if mn != "_" && !this.isDeclared(mn) { allDeclared = false; break }
+            }
+            this.wIndent()
+            if allDeclared { this.w("(") } else { this.w("let (") }
             for mi in range(len(n.slist)) {
                 if mi > 0 { this.w(", ") }
                 mn = n.slist[mi]
@@ -871,7 +912,9 @@ class SwiftEmitter {
                 this.w("case ")
                 for pi in range(len(arm.kids)) {
                     if pi > 0 { this.w(", ") }
-                    this.emitExpr(arm.kids[pi])
+                    pk = this.p.nodes[arm.kids[pi]]
+                    if pk.kind == NodeKind.Ident && arm.b >= 0 { this.w("let " + pk.s1) }
+                    else { this.emitExpr(arm.kids[pi]) }
                 }
                 if arm.b >= 0 { this.w(" where "); this.emitExpr(arm.b) }
                 this.w(": return ")
@@ -905,6 +948,9 @@ class SwiftEmitter {
             return
         }
         if k == NodeKind.Binary {
+            if n.i1 == TokKind.At {
+                this.w("zip("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(").reduce(0) { $0 + $1.0 * $1.1 }"); return
+            }
             if n.i1 == TokKind.Pow {
                 if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
                     this.w("pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w("))"); return
@@ -1076,9 +1122,22 @@ class SwiftEmitter {
         if k == NodeKind.DownFlow { this.w("await "); this.emitExpr(n.a); this.w(".value"); return }
         if k == UsNode.AwaitExpr { this.w("await "); this.emitExpr(n.a); return }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
+        if k == UsNode.NewExpr {
+            this.emitExpr(n.a)
+            this.w("(")
+            for i in range(len(n.kids)) {
+                if i > 0 { this.w(", ") }
+                this.emitExpr(n.kids[i])
+            }
+            this.w(")"); return
+        }
+        if k == UsNode.PostfixOp {
+            opS = n.i1 == UsTok.Inc ? " += 1" : " -= 1"
+            this.w("({ let __old = "); this.emitExpr(n.a); this.w("; "); this.emitExpr(n.a); this.w(opS + "; return __old }())"); return
+        }
         if k == UsNode.AssignExpr {
             if n.i1 == UsTok.UShrAssign || n.i1 == TokKind.UshrAssign {
-                this.w("("); this.emitExpr(n.a); this.w(" = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> "); this.emitExpr(n.b); this.w("))"); return
+                this.w("("); this.emitExpr(n.a); this.w(" = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> ("); this.emitExpr(n.b); this.w(" & 63)))"); return
             }
             if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
                 if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {

@@ -434,7 +434,7 @@ func tryNoCatch() -> int {
     assert(dts.contains("Set<string>"))
     assert(dts.contains("Promise<number>"))
     assert(dts.contains("string[]"))
-    assert(dts.contains("export declare class Holder<T extends Base = Base> extends Base"))
+    assert(dts.contains("export declare class Holder<T extends Base = Base> implements Base"))
     assert(dts.contains("flag: boolean;"))
     assert(dts.contains("title: string;"))
     assert(dts.contains("empty: null;"))

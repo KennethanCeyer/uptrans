@@ -1,0 +1,155 @@
+# uptrans v0.3.9 full parity tests across JS, Java, Swift, .d.ts, web_runtime, and @embed symlink guard.
+
+import file
+import os
+import usParseSource from upx_parser
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransEmitDts from dts_emit
+import emitEmbedPathAllowed from emit_common
+
+test "v0.3.9 JS emitter: interface class decl, std.* import, .upx template format, @ dot product, paramProp, env/fmt/sync/sys runtime" {
+    # 1. Interface implementation in `class Dog : Named` must NOT emit `extends Named`
+    srcIface = """interface Named {
+    func name() -> str
+}
+class Dog : Named {
+    n: str
+    func init(n: str) { this.n = n }
+    func name() -> str { return this.n }
+}
+"""
+    rI = usEmitJs(usParseSource(srcIface, "dog.up"), srcIface, "dog.up", "dog.js")
+    assert(!rI.js.contains("extends Named"))
+    assert(rI.js.contains("class Dog") || rI.js.contains("__upxClass"))
+
+    # 2. `import std.math` / `import std.env` / `import std.fmt` / `import std.sync` / `import std.sys` / `import std.thread`
+    srcStd = """import std.math
+import std.env
+import std.fmt
+import std.sync
+import std.sys
+import std.thread
+func run() -> int {
+    _ = env.set("K", "V")
+    _ = fmt.join(["a", "b"], "-")
+    m = sync.mutex()
+    sync.mutexLock(m)
+    sync.mutexUnlock(m)
+    sync.mutexFree(m)
+    a = sync.atomicNew(5)
+    _ = sync.atomicAdd(a, 2)
+    sync.atomicFree(a)
+    _ = sys.platform()
+    _ = sys.cwd()
+    thread.sleepMs(0)
+    dot = [1, 2, 3] @ [4, 5, 6]
+    return int(math.floor(3.7)) + dot
+}
+"""
+    rS = usEmitJs(usParseSource(srcStd, "std_test.up"), srcStd, "std_test.up", "std_test.js")
+    assert(!rS.js.contains("./std/"))
+    assert(rS.js.contains("const env = __upxSnake"))
+    assert(rS.js.contains("const fmt = __upxSnake"))
+    assert(rS.js.contains("mutexLock:"))
+    assert(rS.js.contains("platform:"))
+    assert(rS.js.contains("const thread = __upxSnake"))
+    assert(!rS.js.contains(" @ "))
+
+    # 3. `.upx` template with format spec emits `format(...)` runtime helper
+    srcUpx = """export function render(x: number): string {
+    return `${x:.2f}`
+}
+"""
+    rUpx = usEmitJs(usParseSource(srcUpx, "fmt.upx"), srcUpx, "fmt.upx", "fmt.js")
+    assert(rUpx.js.contains("function format("))
+
+    # 4. Constructor parameter property flag (usFlagParamProp = 4096) emits `this.x = x;` without colliding with protected
+    srcProp = """class Point {
+    constructor(public x: number, protected y: number) {}
+}
+"""
+    rProp = usEmitJs(usParseSource(srcProp, "pt.upx"), srcProp, "pt.upx", "pt.js")
+    assert(rProp.js.contains("this.x = x;"))
+    assert(rProp.js.contains("this.y = y;"))
+}
+
+test "v0.3.9 Java & Swift & .d.ts emitters: interface implements, enum values, with/out, Java 8 instanceof, Swift MultiAssign/New/Postfix, dts types" {
+    srcMulti = """interface Runnable {
+    func run() -> int
+}
+enum HttpCode {
+    Ok = 200
+    NotFound = 404
+}
+class Task : Runnable {
+    prot label: str
+    func init(label: str) { this.label = label }
+    prot func helper() -> int { return 1 }
+    func run() -> int {
+        with res = makeRes() {
+            out closeRes(res)
+            a = 1
+            b = 2
+            a, b = b, a
+            return a + b
+        }
+    }
+}
+func dot(xs: List<int>, ys: List<int>) -> int {
+    return xs @ ys
+}
+func inspect(v: object) -> int {
+    match v {
+        s: str => return 1
+        _ => return 0
+    }
+}
+func sigTypes(a: Array[int|4], b: Bytes, s: Span<str>, t: (int, str), cb: (int) -> bool, ...rest: int) -> Side<int> {
+    return makeSide()
+}
+"""
+    # Java checks
+    rj = uptransEmitJava(srcMulti, "task.up", "com.test", "TaskMod", false)
+    assert(rj.ok)
+    assert(rj.java.contains("implements Runnable"))
+    assert(!rj.java.contains("extends Runnable"))
+    assert(rj.java.contains("Ok(200)"))
+    assert(rj.java.contains("AutoCloseable"))
+    assert(!rj.java.contains("instanceof String s"))
+
+    # Swift checks
+    rs = uptransEmitSwift(srcMulti, "task.up", "TaskMod")
+    assert(rs.ok)
+    assert(rs.swift.contains("case Ok = 200"))
+    assert(rs.swift.contains("public class Task: Runnable"))
+    assert(rs.swift.contains("defer { _ = closeRes(res) }"))
+    assert(rs.swift.contains("(a, b) ="))
+    assert(rs.swift.contains("zip(xs, ys).reduce(0)"))
+
+    # .d.ts checks
+    rd = uptransEmitDts(usParseSource(srcMulti, "task.up"), srcMulti)
+    assert(rd.contains("implements Runnable"))
+    assert(!rd.contains("extends Runnable"))
+    assert(rd.contains("protected helper(): number;"))
+    assert(rd.contains("a: number[]"))
+    assert(rd.contains("b: Uint8Array"))
+    assert(rd.contains("s: string[]"))
+    assert(rd.contains("t: [number, string]"))
+    assert(rd.contains("cb: (arg0: number) => boolean"))
+    assert(rd.contains("...rest: number[]"))
+    assert(rd.contains("Generator<number>"))
+}
+
+test "v0.3.9 security: emitEmbedPathAllowed rejects intermediate directory symlinks" {
+    if os.platform() != "windows" {
+        tmpDir = os.cwd() + "/.tmp_v039_embed_sym_" + str(os.pid())
+        _ = file.mkdirAll(tmpDir + "/real")
+        _ = file.writeAll(tmpDir + "/real/data.txt", "hello")
+        _ = file.symlink(tmpDir + "/real", tmpDir + "/linkdir")
+        assert(emitEmbedPathAllowed(tmpDir + "/real/data.txt", tmpDir + "/main.up"))
+        assert(!emitEmbedPathAllowed(tmpDir + "/linkdir/data.txt", tmpDir + "/main.up"))
+        _ = file.removeAll(tmpDir)
+    }
+}

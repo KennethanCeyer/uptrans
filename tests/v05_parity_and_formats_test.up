@@ -272,7 +272,7 @@ func mathOps(a: int, b: int) -> int {
     assert jr.java.contains("((Object)(a)) instanceof Integer")
     assert jr.java.contains("xs.sort(null)")
     assert jr.java.contains("new LinkedHashSet<>(Arrays.asList(1, 2, 3))")
-    assert jr.java.contains("instanceof Integer x")
+    assert jr.java.contains("final Integer x = (Integer)")
     assert jr.java.contains("instanceof Integer")
     assert jr.java.contains("+= __st1")
     assert jr.java.contains("final int __matchVal")

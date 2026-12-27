@@ -100,7 +100,15 @@ function __upxPrint(...args) { console.log(...args); }
 """
 }
 
-func webIsUpStdMod(name: str) -> bool {
+func webStripStdPrefix(name: str) -> str {
+    if name.startsWith("std.") || name.startsWith("std/") {
+        return name.slice(4, len(name))
+    }
+    return name
+}
+
+func webIsUpStdMod(rawName: str) -> bool {
+    name = webStripStdPrefix(rawName)
     return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "env" || name == "fmt" || name == "thread" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "jsonl" || name == "ini" || name == "xml" || name == "msgpack" || name == "cbor" || name == "xlsx" || name == "cancel" || name == "pipe" || name == "log" || name == "term" || name == "errors"
 }
 
@@ -256,7 +264,9 @@ const abs = Math.abs, min = Math.min, max = Math.max, sqrt = Math.sqrt, floor = 
 const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 const byte = (x) => (x & 255), chr = (x) => String.fromCodePoint(x), ord = (s) => (s && s.length ? s.codePointAt(0) : 0), formatFloat = (v, p = 6) => Number(v).toFixed(p);
 const isNil = (v) => v == null, isSome = (v) => v != null, unwrapOr = (v, d) => (v == null ? d : v), expect = (v, m) => { if (v == null) throw new Error(m || 'expect failed'); return v; };
-const assertEq = (a, b) => { if (a !== b) throw new Error('assertEq failed: ' + a + ' !== ' + b); }, assertNe = (a, b) => { if (a === b) throw new Error('assertNe failed'); }, assertTrue = (c) => { if (!c) throw new Error('assertTrue failed'); }, assertFalse = (c) => { if (c) throw new Error('assertFalse failed'); };
+const assertEq = (a, b) => { const eq = typeof __upxEq === 'function' ? __upxEq(a, b) : (a === b); if (!eq) throw new Error('assertEq failed: ' + a + ' !== ' + b); }, assertNe = (a, b) => { const eq = typeof __upxEq === 'function' ? __upxEq(a, b) : (a === b); if (eq) throw new Error('assertNe failed'); }, assertTrue = (c) => { if (!c) throw new Error('assertTrue failed'); }, assertFalse = (c) => { if (c) throw new Error('assertFalse failed'); };
+const assert_eq = assertEq, assert_ne = assertNe, assert_true = assertTrue, assert_false = assertFalse, is_nil = isNil, is_some = isSome, unwrap_or = unwrapOr, format_float = formatFloat;
+const dbg = (v) => { console.log('[dbg]', v); return v; }, clockMs = () => Date.now(), isFrozen = (v) => (v != null && typeof v === 'object') ? Object.isFrozen(v) : false;
 const assertLt = (a, b) => { if (!(a < b)) throw new Error('assertLt failed: ' + a + ' < ' + b); }, assertLe = (a, b) => { if (!(a <= b)) throw new Error('assertLe failed: ' + a + ' <= ' + b); }, assertGt = (a, b) => { if (!(a > b)) throw new Error('assertGt failed: ' + a + ' > ' + b); }, assertGe = (a, b) => { if (!(a >= b)) throw new Error('assertGe failed: ' + a + ' >= ' + b); };
 const panic = (m) => { throw new Error(String(m ?? 'panic')); }, fail = panic, todo = (m) => { throw new Error('todo: ' + String(m ?? '')); }, unreachable = (m) => { throw new Error('unreachable: ' + String(m ?? '')); };
 const isNaN = Number.isNaN, isInf = (x) => !Number.isFinite(x) && !Number.isNaN(x), isFinite = Number.isFinite;
@@ -668,11 +678,20 @@ func webUpStdModJs(modName: str, alias: str) -> str {
     if modName == "errors" {
         return "const " + alias + " = __upxSnake((() => { const mk = (code, msg) => __upxSnake({ code: () => code | 0, message: () => String(msg ?? ''), isOk: () => (code | 0) === 0, isErr: () => (code | 0) !== 0, wrap: (ctx) => mk(code, String(ctx) + ': ' + String(msg ?? '')) }); return { new: (c, m) => mk(c, m), ok: () => mk(0, ''), wrap: (e, ctx) => mk(e && e.code ? e.code() : -1, String(ctx) + ': ' + (e && e.message ? e.message() : String(e ?? ''))) }; })());\n"
     }
+    if modName == "env" {
+        return "const " + alias + " = __upxSnake((() => { const _mem = new Map(); const _p = typeof process !== 'undefined' && process && process.env ? process.env : null; return { get: (k) => _p ? String(_p[k] ?? '') : String(_mem.get(k) ?? ''), set: (k, v) => { if (_p) _p[k] = String(v); else _mem.set(k, String(v)); return true; }, has: (k) => _p ? Object.prototype.hasOwnProperty.call(_p, k) : _mem.has(k), unset: (k) => { if (_p) delete _p[k]; else _mem.delete(k); return true; } }; })());\n"
+    }
+    if modName == "fmt" {
+        return "const " + alias + " = __upxSnake({ join: (xs, sep = '') => Array.isArray(xs) ? xs.map(String).join(String(sep)) : '', repeat: (s, n) => String(s).repeat(Math.max(0, Math.trunc(n))), padLeft: (s, w, p = ' ') => String(s).padStart(Math.max(0, Math.trunc(w)), String(p || ' ')), padRight: (s, w, p = ' ') => String(s).padEnd(Math.max(0, Math.trunc(w)), String(p || ' ')) });\n"
+    }
+    if modName == "thread" {
+        return "const " + alias + " = __upxSnake({ sleepMs: (_ms) => {}, spawn: () => 0, join: () => 0 });\n"
+    }
     if modName == "sync" {
-        return "const " + alias + " = __upxSnake({ mutex: () => __upxSnake({ lock: () => {}, unlock: () => {} }), rwLock: () => __upxSnake({ rlock: () => {}, runlock: () => {}, wlock: () => {}, wunlock: () => {} }), waitGroup: () => { let _n = 0; return __upxSnake({ add: (d = 1) => { _n += d; }, done: () => { _n = Math.max(0, _n - 1); }, wait: () => {} }); }, once: () => { let _d = false; return __upxSnake({ run: (fn) => { if (!_d) { _d = true; fn(); } } }); } });\n"
+        return "const " + alias + " = __upxSnake((() => { let _nh = 1; const _mtx = new Map(); const _atm = new Map(); return { mutex: () => { const id = _nh++; const m = __upxSnake({ lock: () => { _mtx.set(id, true); }, unlock: () => { _mtx.set(id, false); }, [Symbol.toPrimitive]: () => id }); _mtx.set(id, false); _mtx.set(m, id); return m; }, mutexLock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, true); }, mutexUnlock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, false); }, mutexFree: (h) => { if (typeof h !== 'number' && _mtx.has(h)) { const id = _mtx.get(h); _mtx.delete(h); _mtx.delete(id); } else { _mtx.delete(h); } }, atomicNew: (v = 0) => { const id = _nh++; _atm.set(id, Math.trunc(v)); return id; }, atomicLoad: (h) => _atm.has(h) ? _atm.get(h) : 0, atomicStore: (h, v) => { if (_atm.has(h)) _atm.set(h, Math.trunc(v)); }, atomicAdd: (h, d) => { const nv = (_atm.get(h) ?? 0) + Math.trunc(d); _atm.set(h, nv); return nv; }, atomicCas: (h, exp, des) => { if (_atm.get(h) === Math.trunc(exp)) { _atm.set(h, Math.trunc(des)); return true; } return false; }, atomicFree: (h) => { _atm.delete(h); }, rwLock: () => __upxSnake({ rlock: () => {}, runlock: () => {}, wlock: () => {}, wunlock: () => {} }), waitGroup: () => { let _n = 0; return __upxSnake({ add: (d = 1) => { _n += d; }, done: () => { _n = Math.max(0, _n - 1); }, wait: () => {} }); }, once: () => { let _d = false; return __upxSnake({ run: (fn) => { if (!_d) { _d = true; fn(); } } }); } }; })());\n"
     }
     if modName == "sys" {
-        return "const " + alias + " = __upxSnake({ os: () => 'web', arch: () => 'wasm', cpuCount: () => 1, pid: () => 1, pageSize: () => 4096, exit: (c = 0) => { if (typeof process !== 'undefined' && process.exit) process.exit(c); } });\n"
+        return "const " + alias + " = __upxSnake({ platform: () => (typeof process !== 'undefined' && process.platform) ? process.platform : 'web', os: () => (typeof process !== 'undefined' && process.platform) ? process.platform : 'web', arch: () => (typeof process !== 'undefined' && process.arch) ? process.arch : 'wasm', cwd: () => (typeof process !== 'undefined' && process.cwd) ? process.cwd() : '/', args: () => (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv.slice() : [], cpuCount: () => 1, pid: () => (typeof process !== 'undefined' && process.pid) ? process.pid : 1, rssBytes: () => (typeof process !== 'undefined' && process.memoryUsage) ? process.memoryUsage().rss : 0, pageSize: () => 4096, exit: (c = 0) => { if (typeof process !== 'undefined' && process.exit) process.exit(c); } });\n"
     }
     if modName == "io" {
         return "const " + alias + " = __upxSnake({ print: (s) => console.log(s), println: (s) => console.log(s), eprint: (s) => console.error(s), eprintln: (s) => console.error(s), flush: () => {}, readLine: () => '', readByte: () => -1, readAll: () => '', readAllBytes: () => new __UpxBytes(0) });\n"

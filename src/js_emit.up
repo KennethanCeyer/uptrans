@@ -7,12 +7,12 @@ import file
 import TokKind from token
 import NodeKind, Node from ast
 import UsTok from upx_tok
-import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagRecv, usFlagSide from upx_ast
+import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagRecv, usFlagSide, usFlagParamProp from upx_ast
 import UsParser from upx_parser
 import SourceMapBuilder, SmSegment from sourcemap
-import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webUpJsonWrapJs, webUpSnakeHelperJs, webIsUpStdMod, webUpStdModJs from web_runtime
+import webConcurrencyRuntimeJs, webHelpersRuntimeJs, webUpCoreRuntimeJs, webUpMathBuiltinsJs, webUpBytesHelperJs, webUpJsonWrapJs, webUpSnakeHelperJs, webIsUpStdMod, webStripStdPrefix, webUpStdModJs from web_runtime
 import jsxIsIntrinsicTag, jsxCleanText, jsxNormalizeText, jsxDecodeEntities, jsxEscapeStr from jsx_plugin
-import emitEscapeJsStr, emitIsUpperStart, emitHasTryProp, emitEmbedPathAllowed from emit_common
+import emitEscapeJsStr, emitIsUpperStart, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName from emit_common
 import jsCanonScalarType, jsIsUpMathBuiltinName, jsIsIntLit32, jsRewriteModSpec, jsSingleReturnExpr, jsLeftmostIdentName, jsBinOpPrec, jsEscapeTmplChunk, jsAssignOpStr, jsIsKnownIntField from js_emit_helpers
 
 class JsEmitResult {
@@ -291,6 +291,7 @@ class JsEmitter {
                 s = nd.s1
                 if s == "Pipe" || s == "FlowGroup" || s == "CancelToken" || s == "Chan" { this.usedConcurrency = true }
                 else if s == "len" || s == "range" || s == "print" || s == "println" { this.usedHelpers = true }
+                else if s == "format" { this.usedUpMathBuiltins = true }
                 else if this.isUpFile {
                     if s == "StrBuf" || s == "Map" || s == "Set" { this.usedUpCore = true }
                     else if s == "ByteBuf" { this.usedUpBytes = true }
@@ -320,8 +321,9 @@ class JsEmitter {
                     this.recvMethods[rn.s2].push(rn.s1 + "|" + nd.s1)
                 }
             } else if nk == NodeKind.ImportDecl && this.isUpFile && webIsUpStdMod(nd.s1) {
-                if nd.s1 == "bytes" || nd.s1 == "c" || nd.s1 == "file" || nd.s1 == "crypto" || nd.s1 == "random" || nd.s1 == "encoding" || nd.s1 == "compress" || nd.s1 == "io" || nd.s1 == "msgpack" || nd.s1 == "cbor" || nd.s1 == "xlsx" { this.usedUpBytes = true }
-                if nd.s1 == "json" || nd.s1 == "csv" || nd.s1 == "jsonl" || nd.s1 == "ini" || nd.s1 == "toml" || nd.s1 == "yaml" || nd.s1 == "xml" || nd.s1 == "msgpack" || nd.s1 == "cbor" || nd.s1 == "xlsx" || nd.s1 == "encoding" { this.usedUpJson = true }
+                stdN = webStripStdPrefix(nd.s1)
+                if stdN == "bytes" || stdN == "c" || stdN == "file" || stdN == "crypto" || stdN == "random" || stdN == "encoding" || stdN == "compress" || stdN == "io" || stdN == "msgpack" || stdN == "cbor" || stdN == "xlsx" { this.usedUpBytes = true }
+                if stdN == "json" || stdN == "csv" || stdN == "jsonl" || stdN == "ini" || stdN == "toml" || stdN == "yaml" || stdN == "xml" || stdN == "msgpack" || stdN == "cbor" || stdN == "xlsx" || stdN == "encoding" { this.usedUpJson = true }
             }
         }
     }
@@ -460,9 +462,10 @@ class JsEmitter {
     func emitImportStmt(n: Node) -> nil {
         if n.kind == NodeKind.ImportDecl {
             if this.isUpFile && webIsUpStdMod(n.s1) {
+                stdN = webStripStdPrefix(n.s1)
                 alias = n.s2
-                if alias == "" { alias = n.s1 }
-                this.stdModNames.push(n.s1); this.stdModAliases.push(alias)
+                if alias == "" { alias = stdN }
+                this.stdModNames.push(stdN); this.stdModAliases.push(alias)
                 this.markDeclaredTyped(alias, "__top_ro__"); return
             }
             if this.format == "iife" || this.format == "script" { return }
@@ -1010,7 +1013,7 @@ class JsEmitter {
             if pIdx > 0 { if this.minify { this.w(",") } else { this.w(", ") } }
             pIdx += 1
             pn = this.p.nodes[n.kids[i]]
-            if (pn.i1 & 2048) != 0 && !pn.s1.startsWith("...") { pPropAssigns.push(pn.s1) }
+            if (pn.i1 & usFlagParamProp()) != 0 && !pn.s1.startsWith("...") { pPropAssigns.push(pn.s1) }
             if pn.a >= 0 { this.emitPattern(pn.a) }
             else {
                 this.w(pn.s1)
@@ -1060,7 +1063,7 @@ class JsEmitter {
         }
         this.w("class")
         if !isExpr && n.s1 != "" { this.w(" " + n.s1) }
-        if n.s2 != "" { this.w(" extends " + n.s2) }
+        if n.s2 != "" && !emitIsInterfaceName(this.p, n.s2) { this.w(" extends " + n.s2) }
         this.wLn(" {"); this.indent += 1
         hasExplicitCtor = false
         instFields = List<int>()
@@ -1200,8 +1203,12 @@ class JsEmitter {
             if n.s1 == "!=" { this.w("!") }
             this.w("__upxEq("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
-        if this.isUpFile && n.s1 == "*" && (this.inferExprType(n.a) == "str" || this.inferExprType(n.a) == "List" || this.inferExprType(n.a).startsWith("List<")) {
-            this.w("((__a, __n) => typeof __a === \"string\" ? __a.repeat(Math.max(0, Math.trunc(__n))) : Array.isArray(__a) ? Array.from({ length: Math.max(0, Math.trunc(__n)) }, () => __a).flat() : __a * __n)(")
+        if n.i1 == TokKind.At {
+            this.w("((__a, __b) => { let __s = 0; const __n = Math.min(__a.length, __b.length); for (let __i = 0; __i < __n; __i++) __s += __a[__i] * __b[__i]; return __s; })(")
+            this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
+        }
+        if this.isUpFile && n.s1 == "*" && (this.inferExprType(n.a) == "str" || this.inferExprType(n.a) == "List" || this.inferExprType(n.a).startsWith("List<") || this.inferExprType(n.b) == "str" || this.inferExprType(n.b) == "List" || this.inferExprType(n.b).startsWith("List<")) {
+            this.w("((__a, __b) => { if (typeof __a === \"string\") return __a.repeat(Math.max(0, Math.trunc(__b))); if (typeof __b === \"string\") return __b.repeat(Math.max(0, Math.trunc(__a))); if (Array.isArray(__a) && typeof __b === \"number\") return __a.map((__x) => __x * __b); if (typeof __a === \"number\" && Array.isArray(__b)) return __b.map((__x) => __a * __x); return __a * __b; })(")
             this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
         if this.isUpFile && n.s1 == "/" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {

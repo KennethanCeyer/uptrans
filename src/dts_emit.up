@@ -5,7 +5,7 @@
 import NodeKind, Node from ast
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagOptional, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import emitExtractTypeParams, emitExtractDocComment, emitEscapeJsStr from emit_common
+import emitExtractTypeParams, emitExtractDocComment, emitEscapeJsStr, emitIsInterfaceName from emit_common
 
 func dtsSplitTopLevel(s: str, sepByte: int) -> List<str> {
     out = List<str>()
@@ -41,6 +41,54 @@ func dtsMapType(raw: str) -> str {
         }
         return sb.str()
     }
+    # Function types `(A, B) -> R`
+    arrIdx = t.indexOf("->")
+    if t.startsWith("(") && arrIdx > 0 {
+        rp = t.lastIndexOf(")")
+        if rp > 0 && rp < arrIdx {
+            pRaw = t.readN(1, rp - 1).toStr()
+            rRaw = t.readN(arrIdx + 2, len(t) - arrIdx - 2).toStr().trim()
+            pList = dtsSplitTopLevel(pRaw, 44)
+            fsb = StrBuf()
+            fsb.append("(")
+            for pi in range(len(pList)) {
+                if pi > 0 { fsb.append(", ") }
+                ps = pList[pi].trim()
+                if ps == "" { continue }
+                colP = ps.indexOf(":")
+                if colP > 0 {
+                    fsb.append(ps.readN(0, colP).toStr().trim() + ": " + dtsMapType(ps.readN(colP + 1, len(ps) - colP - 1).toStr()))
+                } else {
+                    fsb.append("arg" + str(pi) + ": " + dtsMapType(ps))
+                }
+            }
+            fsb.append(") => " + dtsMapType(rRaw))
+            return fsb.str()
+        }
+    }
+    # Tuple types `(A, B)` -> `[A, B]`
+    if t.startsWith("(") && t.endsWith(")") {
+        tParts = dtsSplitTopLevel(t.readN(1, len(t) - 2).toStr(), 44)
+        if len(tParts) >= 2 {
+            tsb = StrBuf()
+            tsb.append("[")
+            for ti in range(len(tParts)) {
+                if ti > 0 { tsb.append(", ") }
+                tsb.append(dtsMapType(tParts[ti]))
+            }
+            tsb.append("]")
+            return tsb.str()
+        }
+    }
+    # Fixed-length array `Array[T|N]` -> `T[]`
+    if t.startsWith("Array[") && t.endsWith("]") {
+        barP = t.indexOf("|")
+        if barP > 6 {
+            innerA = dtsMapType(t.readN(6, barP - 6).toStr())
+            if innerA.contains(" | ") { return "Array<" + innerA + ">" }
+            return innerA + "[]"
+        }
+    }
     # Optional shorthand `T?` -> `T | null`
     if t.endsWith("?") && !t.contains("=>") {
         inner = dtsMapType(t.readN(0, len(t) - 1).toStr())
@@ -64,25 +112,27 @@ func dtsMapType(raw: str) -> str {
             mappedArgs.append(dtsMapType(args[i]))
         }
         ma = mappedArgs.str()
-        if head == "List" || head == "Array" {
+        if head == "List" || head == "Array" || head == "Span" {
             if ma.contains(" | ") { return "Array<" + ma + ">" }
             return ma + "[]"
         }
+        if head == "Side" { return "Generator<" + ma + ">" }
+        if head == "Weak" { return "WeakRef<" + ma + ">" }
         if head == "UpFlow" || head == "Promise" { return "Promise<" + ma + ">" }
         if head == "Map" { return "Map<" + ma + ">" }
         if head == "Set" { return "Set<" + ma + ">" }
         return head + "<" + ma + ">"
     }
     match t {
-        "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "byte", "float", "float32", "float64", "f32", "f64", "number" => return "number"
-        "str", "string" => return "string"
+        "int", "int4", "int8", "int16", "int32", "int64", "uint", "uint4", "uint8", "uint16", "uint32", "uint64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "byte", "float", "float32", "float64", "f32", "f64", "number" => return "number"
+        "str", "string", "StrSpan", "StrBuf" => return "string"
+        "Bytes", "ByteBuf" => return "Uint8Array"
         "bool", "boolean" => return "boolean"
         "null" => return "null"
         "undefined" => return "undefined"
         "unknown" => return "unknown"
         "never" => return "never"
         "any" => return "any"
-        "StrBuf" => return "string"
         _ => return t
     }
 }
@@ -163,8 +213,14 @@ class DtsEmitter {
             pty = "unknown"
             if rawTy != "" { pty = dtsMapType(rawTy) }
             else if pn.b >= 0 { pty = this.inferLitType(pn.b) }
-            if pn.i1 == 1 { this.sb.append("...") }
-            this.sb.append(pn.s1)
+            isRest = pn.i1 == 1 || pn.s1.startsWith("...")
+            pname = pn.s1
+            if pname.startsWith("...") { pname = pname.readN(3, len(pname) - 3).toStr() }
+            if isRest {
+                this.sb.append("...")
+                if !pty.endsWith("[]") && !pty.startsWith("Array<") { pty = pty + "[]" }
+            }
+            this.sb.append(pname)
             if isOpt { this.sb.append("?") }
             this.sb.append(": " + pty)
         }
@@ -191,7 +247,7 @@ class DtsEmitter {
         isAsync = (n.i1 & usFlagAsync()) != 0
         tp = dtsMapTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
         if isMethod {
-            this.sb.append("  ")
+            this.sb.append("  " + prefix)
             if (n.i1 & usFlagStatic()) != 0 { this.sb.append("static ") }
             if isCtor {
                 this.sb.append("constructor")
@@ -216,7 +272,21 @@ class DtsEmitter {
         this.emitDoc(n.line, "")
         tp = dtsMapTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
         this.sb.append(prefix + "class " + n.s1 + tp)
-        if n.s2 != "" { this.sb.append(" extends " + dtsMapType(n.s2)) }
+        impls = List<str>()
+        if n.s2 != "" {
+            if emitIsInterfaceName(this.p, n.s2) { impls.push(dtsMapType(n.s2)) }
+            else { this.sb.append(" extends " + dtsMapType(n.s2)) }
+        }
+        for ii in range(n.c) {
+            if ii < len(n.tlist) && n.tlist[ii] != "" { impls.push(dtsMapType(n.tlist[ii])) }
+        }
+        if len(impls) > 0 {
+            this.sb.append(" implements ")
+            for ii in range(len(impls)) {
+                if ii > 0 { this.sb.append(", ") }
+                this.sb.append(impls[ii])
+            }
+        }
         this.sb.append(" {\n")
         for i in range(len(n.kids)) {
             m = this.p.nodes[n.kids[i]]

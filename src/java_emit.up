@@ -10,7 +10,7 @@ import Diag from diag
 import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
 import UsParser from upx_parser
-import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed from emit_common
+import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName from emit_common
 
 class JavaEmitResult {
     ok: bool
@@ -548,21 +548,42 @@ class JavaEmitter {
     }
 
     func emitEnumDecl(n: Node, isStatic: bool) -> nil {
+        hasVals = n.i1 == 1 && len(n.tlist) > 0
+        if !hasVals && len(n.tlist) > 0 {
+            for vi in range(len(n.tlist)) {
+                if n.tlist[vi] != "" && n.tlist[vi] != str(vi) { hasVals = true; break }
+            }
+        }
         this.wIndent()
         if isStatic { this.w("public static enum ") } else { this.w("public enum ") }
         this.w(n.s1 + " { ")
         for i in range(len(n.slist)) {
             if i > 0 { this.w(", ") }
             this.w(n.slist[i])
+            if hasVals && i < len(n.tlist) && n.tlist[i] != "" {
+                if n.i1 == 1 { this.w("(" + emitEscapeQuotedStr(n.tlist[i]) + ")") }
+                else { this.w("(" + n.tlist[i] + ")") }
+            }
         }
-        this.wLn(" }")
+        if hasVals {
+            vTy = n.i1 == 1 ? "String" : "int"
+            this.wLn(";")
+            this.indent += 1
+            this.wIndent(); this.wLn("public final " + vTy + " value;")
+            this.wIndent(); this.wLn(n.s1 + "(" + vTy + " value) { this.value = value; }")
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+        } else {
+            this.wLn(" }")
+        }
     }
 
     func emitClassDecl(n: Node, isPublic: bool, isStaticNested: bool) -> nil {
         prevCls = this.curClassName
         prevSup = this.curClassHasSuper
         this.curClassName = n.s1
-        this.curClassHasSuper = n.s2 != ""
+        isSupIface = n.s2 != "" && emitIsInterfaceName(this.p, n.s2)
+        this.curClassHasSuper = n.s2 != "" && !isSupIface
         this.pushScope()
 
         tp = emitFormatJavaTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
@@ -570,7 +591,21 @@ class JavaEmitter {
         if isPublic { this.w("public ") }
         if isStaticNested { this.w("static ") }
         this.w("class " + n.s1 + tp)
-        if n.s2 != "" { this.w(" extends " + n.s2) }
+        impls = List<str>()
+        if n.s2 != "" {
+            if isSupIface { impls.push(n.s2) }
+            else { this.w(" extends " + n.s2) }
+        }
+        for ii in range(n.c) {
+            if ii < len(n.tlist) && n.tlist[ii] != "" { impls.push(n.tlist[ii]) }
+        }
+        if len(impls) > 0 {
+            this.w(" implements ")
+            for ii in range(len(impls)) {
+                if ii > 0 { this.w(", ") }
+                this.w(impls[ii])
+            }
+        }
         this.wLn(" {")
         this.indent += 1
 
@@ -992,8 +1027,26 @@ class JavaEmitter {
             if n.a >= 0 { this.w("return "); this.emitExpr(n.a); this.wLn(";") } else { this.wLn("return;") }
             return
         }
-        if k == NodeKind.BreakStmt { this.wIndent(); this.wLn("break;"); return }
-        if k == NodeKind.ContinueStmt { this.wIndent(); this.wLn("continue;"); return }
+        if k == NodeKind.BreakStmt { this.wIndent(); if n.s1 != "" { this.wLn("break " + n.s1 + ";") } else { this.wLn("break;") }; return }
+        if k == NodeKind.ContinueStmt { this.wIndent(); if n.s1 != "" { this.wLn("continue " + n.s1 + ";") } else { this.wLn("continue;") }; return }
+        if k == NodeKind.WithStmt {
+            this.tmpSeq += 1
+            wv = n.s1
+            if wv == "" { wv = "__with" + str(this.tmpSeq) }
+            wty = this.inferExprType(n.a)
+            if wty == "" || wty == "void" { wty = "Object" }
+            this.pushScope()
+            this.declareVar(wv, wty)
+            this.wIndent(); this.w("final " + wty + " " + wv + " = "); this.emitExpr(n.a); this.wLn(";")
+            this.wIndent(); this.w("try "); this.emitBlockBody(this.p.nodes[n.b])
+            this.wLn(" finally { if (" + wv + " instanceof AutoCloseable) { try { ((AutoCloseable) " + wv + ").close(); } catch (Exception __ignored) {} } }")
+            this.popScope()
+            return
+        }
+        if k == NodeKind.OutStmt {
+            if n.i1 == 1 { this.emitSubStmt(n.a) } else { this.wIndent(); this.emitExpr(n.a); this.wLn(";") }
+            return
+        }
         if k == NodeKind.ThrowStmt {
             this.wIndent(); this.w("throw new RuntimeException(String.valueOf("); this.emitExpr(n.a); this.wLn("));"); return
         }
@@ -1062,10 +1115,11 @@ class JavaEmitter {
             } else {
                 if first { this.w("if (") } else { this.w("else if (") }
                 first = false
+                bindTy = ""
                 if arm.s2 != "" && len(arm.kids) == 0 {
                     jty = javaBoxType(javaMapType(arm.s2))
-                    if arm.s1 != "" { this.w("(" + scr + " instanceof " + jty + " " + arm.s1 + ")") }
-                    else { this.w("(" + scr + " instanceof " + jty + ")") }
+                    this.w("(" + scr + " instanceof " + jty + ")")
+                    if arm.s1 != "" { bindTy = jty }
                 } else {
                     for pi in range(len(arm.kids)) {
                         if pi > 0 { this.w(" || ") }
@@ -1082,7 +1136,24 @@ class JavaEmitter {
                     }
                 }
                 if arm.b >= 0 { this.w(" && ("); this.emitExpr(arm.b); this.w(")") }
-                this.w(") "); this.emitSubStmt(arm.a)
+                if bindTy != "" {
+                    this.wLn(") {")
+                    this.indent += 1
+                    this.pushScope()
+                    this.declareVar(arm.s1, bindTy)
+                    this.wIndent(); this.wLn("final " + bindTy + " " + arm.s1 + " = (" + bindTy + ") " + scr + ";")
+                    bnA = this.p.nodes[arm.a]
+                    if bnA.kind == NodeKind.Block {
+                        for bi in range(len(bnA.kids)) { this.emitStmt(bnA.kids[bi]) }
+                    } else {
+                        this.emitStmt(arm.a)
+                    }
+                    this.popScope()
+                    this.indent -= 1
+                    this.wIndent(); this.wLn("}")
+                } else {
+                    this.w(") "); this.emitSubStmt(arm.a)
+                }
             }
         }
     }

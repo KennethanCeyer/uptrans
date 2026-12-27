@@ -414,6 +414,34 @@ func emitNormSlash(p: str) -> str {
     return s
 }
 
+func emitIsInterfaceName(p: UsParser, name: str) -> bool {
+    if name == "" { return false }
+    for i in range(len(p.interfaces)) {
+        iid = p.interfaces[i]
+        if iid >= 0 && iid < len(p.nodes) && p.nodes[iid].s1 == name { return true }
+    }
+    return false
+}
+
+func emitHasSymlinkComponent(rawPath: str, rootDir: str) -> bool {
+    norm = emitNormSlash(rawPath)
+    parts = norm.split("/")
+    cur = ""
+    if norm.startsWith("/") { cur = "/" }
+    rootNorm = emitNormSlash(rootDir)
+    for i in range(len(parts)) {
+        seg = parts[i]
+        if seg == "" { continue }
+        if cur == "" { cur = seg }
+        else if cur == "/" { cur = "/" + seg }
+        else { cur = cur + "/" + seg }
+        # Skip OS-level symlinks strictly above the allowed root (e.g. /var -> /private/var on macOS)
+        if rootNorm != "" && rootNorm.startsWith(cur + "/") { continue }
+        if file.isSymlink(cur) { return true }
+    }
+    return false
+}
+
 func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
     if embedPath == "" { return false }
     for i in range(len(embedPath)) {
@@ -432,15 +460,16 @@ func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
     sz = file.size(embedPath)
     if sz < 0 || sz > 33554432 { return false }
     # Enforce containment under either the source file directory or current working directory
+    allowedRoot = ""
     if path.isAbs(embedPath) {
-        okRoot = false
         cwdNorm = emitNormSlash(os.cwd())
-        if cwdNorm != "" && (norm == cwdNorm || norm.startsWith(cwdNorm + "/")) { okRoot = true }
-        if !okRoot && srcFile != "" && !srcFile.startsWith("<") {
+        if cwdNorm != "" && (norm == cwdNorm || norm.startsWith(cwdNorm + "/")) { allowedRoot = cwdNorm }
+        if allowedRoot == "" && srcFile != "" && !srcFile.startsWith("<") {
             srcDir = emitNormSlash(path.dir(srcFile))
-            if srcDir != "" && srcDir != "." && (norm == srcDir || norm.startsWith(srcDir + "/")) { okRoot = true }
+            if srcDir != "" && srcDir != "." && (norm == srcDir || norm.startsWith(srcDir + "/")) { allowedRoot = srcDir }
         }
-        if !okRoot { return false }
+        if allowedRoot == "" { return false }
     }
+    if emitHasSymlinkComponent(embedPath, allowedRoot) { return false }
     return true
 }
