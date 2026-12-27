@@ -1,0 +1,119 @@
+# uptrans v0.3.6 parity tests: up v0.5.6 / upx v0.2.6 spec parity across JS/Swift emitters,
+# web_runtime shims (Bytes/ByteBuf/Ptr/math f16/strings/compress Ogg CRC/regex.replace), and typechecker narrowing.
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import UsTypeChecker from upx_types
+import TypeRegistry from upx_d_type
+import usEmitJs from js_emit
+import uptransEmitSwift from swift_emit
+
+test "uptrans v0.3.6 JS web_runtime parity: !is, as/is ternary, Bytes/ByteBuf/Ptr/f16/fnv1a32/crc32Ogg/regex.replace" {
+    src = """
+import bytes
+import compress
+import math
+import regex
+import strings
+
+func main() {
+    a = "hi"
+    r1 = a is str ? "yes" : "no"
+    r2 = a !is int ? "ok" : "bad"
+    assertEq(r1, "yes")
+    assertEq(r2, "ok")
+
+    b = bytes.fromList([65, 66, 67, 68])
+    assertEq(b.toStr(), "ABCD")
+    assertEq(b.indexOf(bytes.fromStr("BC")), 1)
+    ls = b.toList()
+    assertEq(len(ls), 4)
+    assertEq(ls[0], 65)
+    pcm = bytes.alloc(3)
+    _ = pcm.writeI24Le(0, -12345)
+    assertEq(pcm.readI24Le(0), -12345)
+
+    p = b.ptr()
+    p.writeU16Be(0, 0x1234)
+    assertEq(p.readU16Be(0), 0x1234)
+    assertTrue(Ptr.null().isNull())
+
+    bb = bytes.buf()
+    assertTrue(bb.isEmpty())
+    _ = bb.pushU16Le(0x3412)
+    _ = bb.pushU32Be(0x55667788)
+    assertFalse(bb.isEmpty())
+    assertEq(bb.readU16Le(0), 0x3412)
+    assertEq(bb.readU32Be(2), 0x55667788)
+    assertEq(bb.slice(0, 2).readU16Le(0), 0x3412)
+
+    assertEq(bytes.fnv1a32(bytes.fromStr("hello")), 1335831723)
+    assertEq(strings.fnv1a32("hello"), 1335831723)
+    assertEq(strings.utf8SnapBoundary("A가B", 2), 1)
+    assertEq(math.f16ToBits(1.0), 0x3C00)
+    assertEq(math.bitsToF16(0x3C00), 1.0)
+    assertEq(compress.crc32Ogg(bytes.fromStr("123456789")), 0x89A1897F)
+    assertEq(regex.replace("[0-9]+", "a1b2c", "X"), "aXb2c")
+    assertEq(regex.replaceAll("[0-9]+", "a1b2c", "X"), "aXbXc")
+    print("UPTRANS_V036_OK")
+}
+main()
+"""
+    p = UsParser(src, "v036_std.up")
+    p.parseProgram()
+    assertEq(len(p.diags), 0)
+    tc = UsTypeChecker(p, TypeRegistry())
+    tc.checkProgram()
+    assertEq(len(tc.diags), 0)
+    res = usEmitJs(p, src, "v036_std.up", "v036_std.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v036_std_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V036_OK"))
+}
+
+test "uptrans v0.3.6 Swift emitter handles >>>=, **=, //= compound assignment" {
+    src = """
+func ops(x: int) -> int {
+    v = x
+    v >>>= 1
+    v **= 2
+    v //= 3
+    return v
+}
+"""
+    sr = uptransEmitSwift(src, "v036_swift.up", "V036Swift")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("UInt(bitPattern:"))
+    assertTrue(sr.swift.contains("pow(Double("))
+    assertTrue(sr.swift.contains("floor(Double("))
+    assertFalse(sr.swift.contains(">>>="))
+}
+
+test "uptrans v0.3.6 TS type assertions: union | undefined, intersection & {...}, leading | keyof typeof, and bitwise | / &" {
+    src = """
+const LANG_EXTENSIONS = { ts: "ts", up: "up" };
+function check(obj: Record<string, unknown>, err: unknown, ext: string): number {
+    const appNode = obj["k"] as Record<string, unknown> | undefined;
+    const withProps = err as Error & { code?: string; status?: number };
+    const lang = ext as
+        | keyof typeof LANG_EXTENSIONS
+        | undefined;
+    const bits = (3.9 as int | 4) + (255.2 as int & 15);
+    return (appNode ? 1 : 0) + (withProps ? 1 : 0) + (lang ? 1 : 0) + bits;
+}
+"""
+    p = UsParser(src, "v036_ts_as.up")
+    p.parseProgram()
+    assertEq(len(p.diags), 0)
+    res = usEmitJs(p, src, "v036_ts_as.up", "v036_ts_as.mjs")
+    assertFalse(res.js.contains("| undefined"))
+    assertTrue(res.js.contains("const appNode = obj[\"k\"];"))
+    assertTrue(res.js.contains("const withProps = err;"))
+    assertTrue(res.js.contains("| 4"))
+    assertTrue(res.js.contains("& 15"))
+}

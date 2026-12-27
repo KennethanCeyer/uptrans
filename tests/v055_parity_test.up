@@ -159,7 +159,8 @@ func main() {
     parts = re.split("a12b345c")
     assertEq(len(parts), 3)
     assertEq(re.replaceFirst("a12b345c", "X"), "aXb345c")
-    assertEq(re.replace("a12b345c", "X"), "aXbXc")
+    assertEq(re.replace("a12b345c", "X"), "aXb345c")
+    assertEq(re.replaceAll("a12b345c", "X"), "aXbXc")
 
     rows = csv.parse("a;b\\n1;2", ";")
     assertEq(rows.len(), 2)

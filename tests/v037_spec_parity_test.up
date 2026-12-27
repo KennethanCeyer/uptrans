@@ -1,0 +1,98 @@
+# uptrans v0.3.7 parity tests: structural equality (__upxEq) on List/Bytes/Map/Set,
+# standalone Ptr.null() tree-shaking, StrBuf.clear() chaining, List.readN(), and Swift Double //=/ **=.
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import UsTypeChecker from upx_types
+import TypeRegistry from upx_d_type
+import usEmitJs from js_emit
+import uptransEmitSwift from swift_emit
+
+test "uptrans v0.3.7 JS parity: structural ==/!=, StrBuf.clear() chaining, List.readN()" {
+    src = """
+import bytes
+
+func main() {
+    assertTrue([1, 2, 3] == [1, 2, 3])
+    assertFalse([1, 2, 3] != [1, 2, 3])
+    assertTrue([1, 2, 3] != [1, 2, 4])
+    assertTrue(bytes.fromStr("abc") == bytes.fromStr("abc"))
+    assertTrue(bytes.fromStr("abc") != bytes.fromStr("xyz"))
+    m1 = {"a": 1, "b": 2}
+    m2 = {"b": 2, "a": 1}
+    assertTrue(m1 == m2)
+    assertTrue({1, 2, 3} == {3, 2, 1})
+    nanV = 0.0 / 0.0
+    assertFalse([nanV] == [nanV])
+
+    sb = StrBuf()
+    assertEq(sb.append("old").clear().append("ok").toStr(), "ok")
+
+    xs = [10, 20, 30, 40]
+    sl = xs.readN(1, 2)
+    assertTrue(sl == [20, 30])
+    print("UPTRANS_V037_STRUCT_OK")
+}
+main()
+"""
+    p = UsParser(src, "v037_struct.up")
+    p.parseProgram()
+    assertEq(len(p.diags), 0)
+    tc = UsTypeChecker(p, TypeRegistry())
+    tc.checkProgram()
+    assertEq(len(tc.diags), 0)
+    res = usEmitJs(p, src, "v037_struct.up", "v037_struct.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v037_struct_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V037_STRUCT_OK"))
+}
+
+test "uptrans v0.3.7 JS parity: standalone Ptr.null() without import bytes" {
+    src = """
+func main() {
+    p = Ptr.null()
+    assertTrue(p.isNull())
+    assertEq(p.addr(), 0)
+    print("UPTRANS_V037_PTR_OK")
+}
+main()
+"""
+    p = UsParser(src, "v037_ptr.up")
+    p.parseProgram()
+    assertEq(len(p.diags), 0)
+    res = usEmitJs(p, src, "v037_ptr.up", "v037_ptr.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v037_ptr_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V037_PTR_OK"))
+}
+
+test "uptrans v0.3.7 Swift emitter preserves Double for field/index //= and **=" {
+    src = """
+class Box {
+    v: float
+    func init(v: float) { this.v = v }
+}
+func ops(b: Box, xs: List<float>) -> float {
+    b.v //= 2.0
+    b.v **= 2.0
+    xs[0] //= 2.0
+    xs[0] **= 2.0
+    return b.v + xs[0]
+}
+"""
+    sr = uptransEmitSwift(src, "v037_swift.up", "V037Swift")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("b.v = floor(Double(b.v) / Double(2.0))"))
+    assertTrue(sr.swift.contains("b.v = pow(Double(b.v), Double(2.0))"))
+    assertTrue(sr.swift.contains("xs[0] = floor(Double(xs[0]) / Double(2.0))"))
+    assertTrue(sr.swift.contains("xs[0] = pow(Double(xs[0]), Double(2.0))"))
+    assertFalse(sr.swift.contains("Int(floor(Double(b.v)"))
+}

@@ -571,9 +571,15 @@ class SwiftEmitter {
                 this.emitExpr(n.a); this.w("." + n.s1 + " = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w("." + n.s1 + ") >> ("); this.emitExpr(n.b); this.wLn("))"); return
             }
             if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                if this.isDoubleExpr(n.b) {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = pow(Double("); this.emitExpr(n.a); this.w("." + n.s1 + "), Double("); this.emitExpr(n.b); this.wLn("))"); return
+                }
                 this.emitExpr(n.a); this.w("." + n.s1 + " = Int(pow(Double("); this.emitExpr(n.a); this.w("." + n.s1 + "), Double("); this.emitExpr(n.b); this.wLn(")))"); return
             }
             if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                if this.isDoubleExpr(n.b) {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = floor(Double("); this.emitExpr(n.a); this.w("." + n.s1 + ") / Double("); this.emitExpr(n.b); this.wLn("))"); return
+                }
                 this.emitExpr(n.a); this.w("." + n.s1 + " = Int(floor(Double("); this.emitExpr(n.a); this.w("." + n.s1 + ") / Double("); this.emitExpr(n.b); this.wLn(")))"); return
             }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(""); return
@@ -584,9 +590,15 @@ class SwiftEmitter {
                 this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) >> ("); this.emitExpr(n.c); this.wLn("))"); return
             }
             if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                if this.isDoubleExpr(n.c) {
+                    this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = pow(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]), Double("); this.emitExpr(n.c); this.wLn("))"); return
+                }
                 this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(pow(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]), Double("); this.emitExpr(n.c); this.wLn(")))"); return
             }
             if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                if this.isDoubleExpr(n.c) {
+                    this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = floor(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) / Double("); this.emitExpr(n.c); this.wLn("))"); return
+                }
                 this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Int(floor(Double("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) / Double("); this.emitExpr(n.c); this.wLn(")))"); return
             }
             this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(""); return
@@ -1044,6 +1056,21 @@ class SwiftEmitter {
         if k == UsNode.AwaitExpr { this.w("await "); this.emitExpr(n.a); return }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
         if k == UsNode.AssignExpr {
+            if n.i1 == UsTok.UShrAssign || n.i1 == TokKind.UshrAssign {
+                this.w("("); this.emitExpr(n.a); this.w(" = Int(bitPattern: UInt(bitPattern: "); this.emitExpr(n.a); this.w(") >> "); this.emitExpr(n.b); this.w("))"); return
+            }
+            if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
+                if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
+                    this.w("("); this.emitExpr(n.a); this.w(" = Foundation.pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w(")))"); return
+                }
+                this.w("("); this.emitExpr(n.a); this.w(" = Int(Foundation.pow(Double("); this.emitExpr(n.a); this.w("), Double("); this.emitExpr(n.b); this.w("))))"); return
+            }
+            if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
+                if this.isDoubleExpr(n.a) || this.isDoubleExpr(n.b) {
+                    this.w("("); this.emitExpr(n.a); this.w(" = Foundation.floor(Double("); this.emitExpr(n.a); this.w(") / Double("); this.emitExpr(n.b); this.w(")))"); return
+                }
+                this.w("("); this.emitExpr(n.a); this.w(" = Int(Foundation.floor(Double("); this.emitExpr(n.a); this.w(") / Double("); this.emitExpr(n.b); this.w("))))"); return
+            }
             this.w("("); this.emitExpr(n.a); this.w(" " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.w(")"); return
         }
         this.w("nil")

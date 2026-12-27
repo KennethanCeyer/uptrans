@@ -298,8 +298,10 @@ class JsEmitter {
             else if nk == NodeKind.MapLit && this.isUpFile { this.usedUpCore = true }
             else if nk == NodeKind.ForStmt && nd.i1 != 0 && nd.s2 != "" { this.usedUpCore = true }
             else if nk == UsNode.ObjLit && nd.i1 == 1 && this.isUpFile { this.usedUpCore = true }
+            else if nk == NodeKind.Ident && this.isUpFile && nd.s1 == "Ptr" { this.usedUpBytes = true }
+            else if nk == NodeKind.Binary && this.isUpFile && (nd.s1 == "==" || nd.s1 == "!=") && this.mayBeStructEq(nd.a) && this.mayBeStructEq(nd.b) { this.usedUpCore = true }
             else if nk == NodeKind.EmbedBytes { this.usedUpBytes = true }
-            else if (nk == NodeKind.IsExpr || nk == NodeKind.CastExpr) && (nd.s1 == "Bytes" || nd.s1 == "ByteBuf") { this.usedUpBytes = true }
+            else if (nk == NodeKind.IsExpr || nk == NodeKind.CastExpr) && (nd.s1 == "Bytes" || nd.s1 == "ByteBuf" || nd.s1 == "Ptr") { this.usedUpBytes = true }
             else if nk == UsNode.UsClassDecl && this.isUpFile && !this.hasExplicitExport { this.usedUpCore = true }
             else if nk == NodeKind.MethodCall && this.isUpFile {
                 ms = nd.s1
@@ -1153,9 +1155,25 @@ class JsEmitter {
         if asExpr { this.w(" })("); this.emitExpr(n.a); this.w(")") } else { this.w(" }") }
     }
 
+    func mayBeStructEq(nid: int) -> bool {
+        if nid < 0 || nid >= len(this.p.nodes) { return false }
+        ty = this.inferExprType(nid)
+        if ty == "int" || ty == "float" || ty == "bool" || ty == "str" { return false }
+        nd = this.p.nodes[nid]
+        k = nd.kind
+        if k == NodeKind.IntLit || k == NodeKind.FloatLit || k == NodeKind.StrLit || k == NodeKind.BoolLit || k == NodeKind.NilLit || k == UsNode.TmplLit || k == UsNode.RegexLit { return false }
+        if k == NodeKind.Binary || k == NodeKind.Unary || k == NodeKind.IsExpr { return false }
+        if k == NodeKind.Call && (nd.s1 == "len" || nd.s1 == "str" || nd.s1 == "int" || nd.s1 == "float" || nd.s1 == "bool") { return false }
+        return true
+    }
+
     func emitBinaryExpr(n: Node) -> nil {
         if n.i1 == TokKind.FloorDiv {
             this.w("Math.floor(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w("))"); return
+        }
+        if this.isUpFile && (n.s1 == "==" || n.s1 == "!=") && this.mayBeStructEq(n.a) && this.mayBeStructEq(n.b) {
+            if n.s1 == "!=" { this.w("!") }
+            this.w("__upxEq("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
         if this.isUpFile && n.s1 == "/" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
             this.w("Math.trunc(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w("))"); return
