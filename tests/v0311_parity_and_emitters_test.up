@@ -8,6 +8,7 @@
 
 import process
 import file
+import path
 import os
 import usEmitJs from js_emit
 import uptransEmitJava from java_emit
@@ -77,7 +78,7 @@ func main() {
     # Execute generated JS with Node.js to prove runtime semantics end-to-end!
     nodeBin = os.lookPath("node")
     if nodeBin != "" {
-        tmpJs = "/tmp/uptrans_v0311_js_test.mjs"
+        tmpJs = path.join(file.tempDir(), "uptrans_v0311_js_test_" + str(os.pid()) + ".mjs")
         runJs = em.js + "\nmain();\nrunFlow().then((r) => console.log('FLOW:' + r));\n"
         file.writeAll(tmpJs, runJs)
         res = process.run([nodeBin, tmpJs])
