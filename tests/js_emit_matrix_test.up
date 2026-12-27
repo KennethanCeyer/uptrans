@@ -183,7 +183,7 @@ async func runForAwait(xs: List<int>) -> int {
     assert em.js.contains("do {")
     assert em.js.contains("} while ((dw < 2));")
     assert em.js.contains("for (const v of items)")
-    assert em.js.contains("for (const [idx, val] of (items).entries())")
+    assert em.js.contains("for (const [idx, val] of __upxEntries(items))")
     assert em.js.contains("for (const x of items)")
     assert em.js.contains("for await (const v of xs)")
     assert em.js.contains("for (const k in obj)")

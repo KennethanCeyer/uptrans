@@ -945,9 +945,30 @@ class JavaEmitter {
             if colTy.endsWith("[]") { elemTy = colTy.slice(0, len(colTy) - 2) }
             else if colTy.startsWith("ArrayList<") && colTy.endsWith(">") { elemTy = colTy.slice(10, len(colTy) - 1) }
             else if colTy.startsWith("List<") && colTy.endsWith(">") { elemTy = colTy.slice(5, len(colTy) - 1) }
-            this.declareVar(iv, elemTy)
-            this.w("for (" + elemTy + " " + iv + " : "); this.emitExpr(n.a); this.w(") ")
-            this.emitSubStmt(n.c)
+            else if colTy.startsWith("LinkedHashSet<") && colTy.endsWith(">") { elemTy = colTy.slice(14, len(colTy) - 1) }
+            else if colTy.startsWith("Set<") && colTy.endsWith(">") { elemTy = colTy.slice(4, len(colTy) - 1) }
+            if colTy == "String" {
+                this.declareVar(iv, "String")
+                this.w("for (char __ch : ("); this.emitExpr(n.a); this.w(").toCharArray()) { String " + iv + " = String.valueOf(__ch); ")
+                bnS = this.p.nodes[n.c]
+                if bnS.kind == NodeKind.Block {
+                    this.wLn("")
+                    this.indent += 1
+                    for bi in range(len(bnS.kids)) { this.emitStmt(bnS.kids[bi]) }
+                    this.indent -= 1
+                    this.wIndent(); this.wLn("}")
+                } else {
+                    this.emitStmt(n.c); this.wIndent(); this.wLn("}")
+                }
+            } else if colTy.startsWith("LinkedHashMap<") || colTy.startsWith("Map<") {
+                this.declareVar(iv, "Object")
+                this.w("for (Object " + iv + " : ("); this.emitExpr(n.a); this.w(").keySet()) ")
+                this.emitSubStmt(n.c)
+            } else {
+                this.declareVar(iv, elemTy)
+                this.w("for (" + elemTy + " " + iv + " : "); this.emitExpr(n.a); this.w(") ")
+                this.emitSubStmt(n.c)
+            }
         }
         this.popScope()
     }
@@ -978,6 +999,27 @@ class JavaEmitter {
         }
         if k == NodeKind.IfStmt { this.wIndent(); this.emitIfInner(n); return }
         if k == NodeKind.WhileStmt { this.wIndent(); this.w("while ("); this.emitExpr(n.a); this.w(") "); this.emitSubStmt(n.b); return }
+        if k == UsNode.DoWhileStmt {
+            this.wIndent(); this.w("do "); this.emitBlockBody(this.p.nodes[n.a]); this.w(" while ("); this.emitExpr(n.b); this.wLn(");"); return
+        }
+        if k == NodeKind.AssertStmt {
+            this.wIndent(); this.w("if (!("); this.emitExpr(n.a); this.w(")) throw new AssertionError(")
+            if n.b >= 0 { this.emitExpr(n.b) } else { this.w("\"assertion failed\"") }
+            this.wLn(");"); return
+        }
+        if k == NodeKind.MultiAssign {
+            this.tmpSeq += 1
+            tv = "__tup" + str(this.tmpSeq)
+            this.wIndent(); this.w("Object[] " + tv + " = (Object[]) ("); this.emitExpr(n.a); this.wLn(");")
+            for mi in range(len(n.slist)) {
+                mn = n.slist[mi]
+                if mn != "_" {
+                    this.declareVar(mn, "Object")
+                    this.wIndent(); this.wLn("Object " + mn + " = " + tv + "[" + str(mi) + "];")
+                }
+            }
+            return
+        }
         if k == NodeKind.ForStmt { this.emitForStmt(n); return }
         if k == NodeKind.MatchStmt { this.emitMatchStmt(n); return }
         if k == NodeKind.TryCatch {
@@ -1172,12 +1214,20 @@ class JavaEmitter {
             for i in range(len(n.kids)) { this.w(", "); this.emitExpr(n.kids[i]) }
             this.w(")"); return
         }
+        recvTyM = this.inferExprType(n.a)
         jm = m
         if m == "push" { jm = "add" }
         else if m == "toUpper" { jm = "toUpperCase" }
         else if m == "toLower" { jm = "toLowerCase" }
         else if m == "toStr" || m == "str" { jm = "toString" }
-        else if m == "has" { jm = "containsKey" }
+        else if m == "has" {
+            if recvTyM.startsWith("LinkedHashSet<") || recvTyM.startsWith("Set<") { jm = "contains" }
+            else { jm = "containsKey" }
+        }
+        else if m == "delete" { jm = "remove" }
+        else if m == "len" {
+            if recvTyM == "String" { jm = "length" } else { jm = "size" }
+        }
         else if m == "toInt" { this.w("Integer.parseInt("); this.emitExpr(n.a); this.w(")"); return }
         if m == "countOnes" && len(n.kids) == 0 { this.w("Long.bitCount((long) ("); this.emitExpr(n.a); this.w("))"); return }
         if m == "leadingZeros" && len(n.kids) == 0 { this.w("Long.numberOfLeadingZeros((long) ("); this.emitExpr(n.a); this.w("))"); return }
@@ -1468,6 +1518,11 @@ class JavaEmitter {
             this.usedConcurrency = true
             this.w("("); this.emitExpr(n.a); this.w(").join()"); return
         }
+        if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
+        if k == UsNode.AssignExpr {
+            this.w("("); this.emitExpr(n.a); this.w(" " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.w(")"); return
+        }
+        if k == UsNode.PostfixOp { this.emitExpr(n.a); this.w(n.s1); return }
         this.w("null")
     }
 }

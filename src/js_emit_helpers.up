@@ -20,7 +20,7 @@ func jsCanonScalarType(raw: str) -> str {
 }
 
 func jsIsUpMathBuiltinName(s: str) -> bool {
-    return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "trunc" || s == "sign" || s == "clamp" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "ord" || s == "formatFloat" || s == "format" || s == "isNil" || s == "isSome" || s == "unwrapOr" || s == "expect" || s == "assertEq" || s == "assertNe" || s == "assertTrue" || s == "assertFalse"
+    return s == "abs" || s == "min" || s == "max" || s == "sqrt" || s == "floor" || s == "ceil" || s == "round" || s == "trunc" || s == "sign" || s == "clamp" || s == "exp" || s == "log" || s == "sin" || s == "cos" || s == "tanh" || s == "pow" || s == "byte" || s == "chr" || s == "ord" || s == "formatFloat" || s == "format" || s == "isNil" || s == "isSome" || s == "unwrapOr" || s == "expect" || s == "assertEq" || s == "assertNe" || s == "assertTrue" || s == "assertFalse" || s == "assertLt" || s == "assertLe" || s == "assertGt" || s == "assertGe" || s == "panic" || s == "fail" || s == "todo" || s == "unreachable" || s == "isNaN" || s == "isInf" || s == "isFinite"
 }
 
 func jsIsIntLit32(p: UsParser, nid: int) -> bool {

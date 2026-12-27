@@ -1,0 +1,308 @@
+# uptrans v0.3.5 parity tests: JS runtime shims (Map, __upxEntries, List HOFs,
+# Error(code, msg), sized-int & union is/as?, (-x)**2 minify, xml/msgpack/cbor/xlsx/regex/csv),
+# type checker narrowing & globals, and Java/Swift statement/collection emission.
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgramWeb from upx_types
+import usEmitJs, usEmitJsWithOpts from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+
+test "uptrans v0.3.5 JS runtime parity: Map.take, __upxEntries, List HOFs, is/as?, Error(code,msg), (-x)**2" {
+    src = """
+import bytes
+import math
+
+func main() {
+    m = Map<str, int>()
+    m.set("a", 1)
+    m.set("b", 2)
+    assertTrue(m.has("a"))
+    assertEq(m.get("a"), 1)
+    assertEq(m.take("a"), 1)
+    assertFalse(m.has("a"))
+    assertEq(m.len(), 1)
+    m.set("c", 3)
+    assertEq(m.get("c"), 3)
+
+    sSum = 0
+    for i, ch in "abc" {
+        sSum = sSum + i + len(ch)
+    }
+    assertEq(sSum, 6)
+
+    b = bytes.fromStr("AB")
+    bSum = 0
+    for i, v in b {
+        bSum = bSum + i + v
+    }
+    assertEq(bSum, 0 + 65 + 1 + 66)
+
+    mSum = 0
+    for k, v in m {
+        mSum = mSum + len(k) + v
+    }
+    assertEq(mSum, 7)
+
+    xs = [3, 1, 2, 1, 3]
+    assertEq(len(xs.take(2)), 2)
+    assertEq(xs.take(2)[1], 1)
+    assertEq(len(xs.skip(2)), 3)
+    assertEq(xs.skip(2)[0], 2)
+    assertEq(len(xs.unique()), 3)
+    assertEq(xs.unique()[2], 2)
+
+    assertLt(1, 2)
+    assertLe(2, 2)
+    assertGt(3, 2)
+    assertGe(3, 3)
+    assertFalse(isNaN(1.5))
+    assertFalse(isInf(1.5))
+    assertTrue(isFinite(1.5))
+
+    e = Error(404, "not found")
+    assertEq(e.message, "not found")
+
+    var u: int | str = 42
+    assertTrue(u is int | str)
+    assertTrue(u is int)
+    assertFalse(u is str)
+    assertTrue(u is uint8)
+    assertFalse(300 is uint8)
+    assertTrue(5 is int4)
+    assertTrue(12 is uint4)
+    assertTrue(-10 is int8)
+    assertTrue(1000 is int16)
+    assertTrue(60000 is uint16)
+    assertTrue(300 is int32)
+    assertTrue(300 is uint32)
+    assertTrue(300 is uint64)
+    assertTrue(1.5 is float32)
+    assertEq((42 as? uint8) ?? 0, 42)
+    assertEq((300 as? uint8) ?? -1, -1)
+
+    x = 3
+    assertEq((-x) ** 2, 9)
+
+    caught = false
+    try {
+        panic("boom")
+    } catch err {
+        caught = true
+    }
+    assertTrue(caught)
+    print("UPTRANS_V035_CORE_OK")
+}
+main()
+"""
+    p = UsParser(src, "v035_core.up")
+    p.parseProgram()
+    res = usEmitJs(p, src, "v035_core.up", "v035_core.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v035_core_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V035_CORE_OK"))
+
+    # Verify minified JS preserves parentheses on (-x)**2 so Node parses it cleanly
+    pMin = UsParser(src, "v035_min.up")
+    pMin.parseProgram()
+    resMin = usEmitJsWithOpts(pMin, src, "v035_min.up", "v035_min.mjs", false, true)
+    tmpMin = file.tempDir() + "/uptrans_v035_min_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpMin, resMin.js)
+    prMin = process.run(["node", tmpMin], "", "", 10000)
+    _ = file.remove(tmpMin)
+    assertTrue(prMin.ok())
+    assertTrue(prMin.stdout().contains("UPTRANS_V035_CORE_OK"))
+}
+
+test "uptrans v0.3.5 JS web_runtime parity: xml, msgpack, cbor, xlsx, regex, csv" {
+    src = """
+import xml
+import msgpack
+import cbor
+import xlsx
+import regex
+import csv
+
+func main() {
+    doc = xml.parse("<root id=\"1\"><item>hi</item></root>")
+    outXml = xml.stringify(doc)
+    assertTrue(outXml.contains("<root"))
+
+    mp = msgpack.encode({"k": 7, "ok": true})
+    mpDec = msgpack.decode(mp)
+    assertEq(mpDec.get("k").asInt(), 7)
+
+    cb = cbor.encode([1, 2, 3])
+    cbDec = cbor.decode(cb)
+    assertEq(cbDec.len(), 3)
+
+    wb = xlsx.writeSheet("S1", [["a", "b"], ["1", "2"]])
+    wbRead = xlsx.read(wb)
+    assertEq(wbRead.get("S1").len(), 2)
+    s1 = xlsx.readSheet(wb, "S1")
+    assertEq(s1.len(), 2)
+    names = xlsx.sheetNames(wb)
+    assertEq(len(names), 1)
+    assertEq(names[0], "S1")
+
+    re = regex.compile("[0-9]+")
+    matches = re.findAll("a12b345c")
+    assertEq(len(matches), 2)
+    assertEq(matches[1], "345")
+    parts = re.split("a12b345c")
+    assertEq(len(parts), 3)
+    assertEq(re.replaceFirst("a12b345c", "X"), "aXb345c")
+    assertEq(re.replace("a12b345c", "X"), "aXbXc")
+
+    rows = csv.parse("a;b\\n1;2", ";")
+    assertEq(rows.len(), 2)
+    assertEq(rows.at(1).at(1).asStr(), "2")
+    print("UPTRANS_V035_STDLIB_OK")
+}
+main()
+"""
+    p = UsParser(src, "v035_std.up")
+    p.parseProgram()
+    res = usEmitJs(p, src, "v035_std.up", "v035_std.mjs")
+    tmpJs = file.tempDir() + "/uptrans_v035_std_" + str(os.pid()) + ".mjs"
+    _ = file.writeAll(tmpJs, res.js)
+    pr = process.run(["node", tmpJs], "", "", 10000)
+    _ = file.remove(tmpJs)
+    assertTrue(pr.ok())
+    assertTrue(pr.stdout().contains("UPTRANS_V035_STDLIB_OK"))
+}
+
+test "uptrans v0.3.5 UsTypeChecker nil/typeof narrowing, v0.5.5 stdlib, and Web/Node globals" {
+    src = """
+import xml
+import msgpack
+import cbor
+import xlsx
+import regex
+import process
+import json
+import bytes
+
+func narrowTest(s: str?) -> int {
+    let timer: int? = 5
+    if timer != nil {
+        _ = timer + 1
+        timer = nil
+    }
+    if s != nil {
+        return len(s)
+    }
+    if nil != s {
+        return len(s)
+    }
+    return 0
+}
+
+func checkStdlib(xs: List<int>) -> int {
+    _ = process.shellQuote("a b")
+    _ = json.escape("a\\"b")
+    _ = regex.match("[0-9]+", "123")
+    _ = "a-b".replace_all("-", "_")
+    _ = xml.parse("<a/>")
+    _ = msgpack.encode(1)
+    _ = cbor.encode(1)
+    _ = xlsx.writeSheet("S", [["1"]])
+    t = xs.take(2)
+    u = t.skip(1).unique()
+    b = bytes.fromStr("hi")
+    total = 0
+    for ch in b {
+        total = total + ch
+    }
+    _ = WebAssembly
+    _ = DOMMatrix
+    _ = TextEncoderStream
+    _ = setImmediate
+    return total + len(u)
+}
+"""
+    p = UsParser(src, "v035_tc.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    diags = usCheckProgramWeb(p, TypeRegistry())
+    assertEq(len(diags), 0)
+}
+
+test "uptrans v0.3.5 Java and Swift emitter parity for DoWhile, Assert, MultiAssign, Freeze, and Collections" {
+    src = """
+func runOps(s: str, m: Map<str, int>, st: Set<int>) -> int {
+    let a = 1
+    let b = 2
+    a, b = b, a
+    assert a > 0
+    let f = freeze([1, 2, 3])
+    let i = 0
+    do {
+        i++
+    } while i < 2
+    let c = 0
+    for ch in s {
+        c = c + 1
+    }
+    for k in m {
+        c = c + 1
+    }
+    for v in st {
+        c = c + v
+    }
+    if st.has(1) && m.has("k") {
+        st.add(2)
+        m.delete("k")
+        c = c + s.len() + m.len() + st.len()
+    }
+    return c + f.len()
+}
+"""
+    jr = uptransEmitJava(src, "ops.up", "app", "OpsMod", false)
+    assertTrue(jr.ok)
+    assertTrue(jr.java.contains("do {"))
+    assertTrue(jr.java.contains("while ("))
+    assertTrue(jr.java.contains("toCharArray()"))
+    assertTrue(jr.java.contains(".keySet()"))
+    assertTrue(jr.java.contains(".contains("))
+    assertTrue(jr.java.contains(".containsKey("))
+    assertTrue(jr.java.contains(".remove("))
+    assertTrue(jr.java.contains("i++"))
+
+    srcSwift = """
+func runSwiftOps(xs: List<int>, st: Set<int>) -> int {
+    out {
+        print("done")
+    }
+    let a = 1
+    let b = 2
+    a, b = b, a
+    assert a > 0
+    let f = freeze(xs)
+    let i = 0
+    do {
+        i = i + 1
+    } while i < 2
+    if st.has(1) {
+        st.add(2)
+        _ = xs.pop()
+    }
+    return i + f.len()
+}
+"""
+    sr = uptransEmitSwift(srcSwift, "ops.up", "OpsMod")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("defer {"))
+    assertTrue(sr.swift.contains("repeat {"))
+    assertTrue(sr.swift.contains("assert("))
+    assertTrue(sr.swift.contains(".contains("))
+    assertTrue(sr.swift.contains(".insert("))
+    assertTrue(sr.swift.contains(".removeLast()"))
+}

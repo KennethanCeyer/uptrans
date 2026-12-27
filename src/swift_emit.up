@@ -604,6 +604,27 @@ class SwiftEmitter {
         if k == NodeKind.TryCatch { this.emitTryStmt(n); return }
         if k == NodeKind.IfStmt { this.wIndent(); this.emitIfInner(n); return }
         if k == NodeKind.WhileStmt { this.wIndent(); this.w("while "); this.emitExpr(n.a); this.w(" "); this.emitSubStmt(n.b); return }
+        if k == UsNode.DoWhileStmt {
+            this.wIndent(); this.w("repeat "); this.emitBlockBody(this.p.nodes[n.a]); this.w(" while "); this.emitExpr(n.b); this.wLn(""); return
+        }
+        if k == NodeKind.OutStmt {
+            this.wIndent(); this.w("defer "); this.emitBlockBody(this.p.nodes[n.a]); this.wLn(""); return
+        }
+        if k == NodeKind.AssertStmt {
+            this.wIndent(); this.w("assert("); this.emitExpr(n.a)
+            if n.b >= 0 { this.w(", String(describing: "); this.emitExpr(n.b); this.w(")") }
+            this.wLn(")"); return
+        }
+        if k == NodeKind.MultiAssign {
+            this.wIndent(); this.w("let (")
+            for mi in range(len(n.slist)) {
+                if mi > 0 { this.w(", ") }
+                mn = n.slist[mi]
+                if mn != "_" { this.markDeclared(mn) }
+                this.w(mn)
+            }
+            this.w(") = "); this.emitExpr(n.a); this.wLn(""); return
+        }
         if k == NodeKind.ForStmt {
             this.wIndent()
             iv = n.s1
@@ -753,6 +774,9 @@ class SwiftEmitter {
         m = n.s1
         sm = m
         if m == "push" { sm = "append" }
+        else if m == "pop" && len(n.kids) == 0 { sm = "removeLast" }
+        else if m == "add" && len(n.kids) == 1 { sm = "insert" }
+        else if m == "has" && len(n.kids) == 1 { sm = "contains" }
         else if m == "toUpper" { sm = "uppercased" }
         else if m == "toLower" { sm = "lowercased" }
         else if m == "startsWith" { sm = "hasPrefix" }
@@ -1018,6 +1042,10 @@ class SwiftEmitter {
         if k == NodeKind.UpFlow { this.w("Task { "); this.emitExpr(n.a); this.w(" }"); return }
         if k == NodeKind.DownFlow { this.w("await "); this.emitExpr(n.a); this.w(".value"); return }
         if k == UsNode.AwaitExpr { this.w("await "); this.emitExpr(n.a); return }
+        if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
+        if k == UsNode.AssignExpr {
+            this.w("("); this.emitExpr(n.a); this.w(" " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.w(")"); return
+        }
         this.w("nil")
     }
 }
