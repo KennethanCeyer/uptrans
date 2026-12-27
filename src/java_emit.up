@@ -1014,8 +1014,12 @@ class JavaEmitter {
             for mi in range(len(n.slist)) {
                 mn = n.slist[mi]
                 if mn != "_" {
-                    this.declareVar(mn, "Object")
-                    this.wIndent(); this.wLn("Object " + mn + " = " + tv + "[" + str(mi) + "];")
+                    if this.lookupVar(mn) != "" {
+                        this.wIndent(); this.wLn(mn + " = " + tv + "[" + str(mi) + "];")
+                    } else {
+                        this.declareVar(mn, "Object")
+                        this.wIndent(); this.wLn("Object " + mn + " = " + tv + "[" + str(mi) + "];")
+                    }
                 }
             }
             return
@@ -1175,6 +1179,9 @@ class JavaEmitter {
             }
             this.w(")"); return
         }
+        if cn == "__upxTplDefault" && len(n.kids) == 2 {
+            this.w("((java.util.function.BiFunction<String, String, String>) (__s, __fb) -> __s.isEmpty() ? __fb : __s).apply(String.valueOf("); this.emitExpr(n.kids[0]); this.w("), String.valueOf("); this.emitExpr(n.kids[1]); this.w("))"); return
+        }
         if cn == "str" && len(n.kids) == 1 { this.w("String.valueOf("); this.emitExpr(n.kids[0]); this.w(")"); return }
         if cn == "int" && len(n.kids) == 1 { this.usedConvHelper = true; this.w("__upToInt("); this.emitExpr(n.kids[0]); this.w(")"); return }
         if cn == "format" && len(n.kids) >= 1 {
@@ -1243,6 +1250,11 @@ class JavaEmitter {
             if isOpt { this.w(") : null)") }
             return
         }
+        if m == "sort" && len(n.kids) == 1 {
+            this.emitExpr(n.a); this.w(".sort((__a, __b) -> Integer.compare((int) ("); this.emitExpr(n.kids[0]); this.w(").apply(__a, __b), 0))")
+            if isOpt { this.w(") : null)") }
+            return
+        }
         if emitIsUpperStart(m) { this.w("new ") }
         this.emitExpr(n.a)
         if jm != "" { this.w("." + jm) }
@@ -1308,7 +1320,7 @@ class JavaEmitter {
         }
         lt = this.inferExprType(n.a)
         rt = this.inferExprType(n.b)
-        if (op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe) && (lt == "String" || rt == "String") {
+        if (op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe) && (lt == "String" || rt == "String" || lt.startsWith("List<") || rt.startsWith("List<") || lt.startsWith("ArrayList<") || rt.startsWith("ArrayList<") || lt.startsWith("Map<") || rt.startsWith("Map<") || lt.startsWith("LinkedHashMap<") || rt.startsWith("LinkedHashMap<") || lt.startsWith("Set<") || rt.startsWith("Set<") || lt.startsWith("LinkedHashSet<") || rt.startsWith("LinkedHashSet<")) {
             if op == TokKind.Ne || op == UsTok.StrictNe { this.w("!") }
             this.w("Objects.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
             return
@@ -1340,6 +1352,11 @@ class JavaEmitter {
         this.w("(")
         emitted = 0
         if n.kind == UsNode.TmplLit {
+            startsWithStr = len(n.slist) > 0 && len(n.slist[0]) > 0
+            if !startsWithStr && len(n.kids) > 0 {
+                this.w("\"\"")
+                emitted = 1
+            }
             for i in range(len(n.slist)) {
                 if len(n.slist[i]) > 0 {
                     if emitted > 0 { this.w(" + ") }
@@ -1353,6 +1370,10 @@ class JavaEmitter {
                 }
             }
         } else {
+            if len(n.kids) > 0 && this.p.nodes[n.kids[0]].kind != NodeKind.StrLit {
+                this.w("\"\"")
+                emitted = 1
+            }
             for i in range(len(n.kids)) {
                 if emitted > 0 { this.w(" + ") }
                 this.emitExpr(n.kids[i])

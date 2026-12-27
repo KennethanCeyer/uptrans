@@ -447,7 +447,7 @@ func rethrowFinally() {
     jC = uptransEmitJava(jswSrc, "calc.up", "com.demo", "Calc", false)
     assert jC.ok && jC.java.contains("((int) Math.pow(") && jC.java.contains("Math.floor(")
     sC = uptransEmitSwift(jswSrc, "calc.up", "CalcMod")
-    assert sC.ok && sC.swift.contains("Int(pow(Double(") && sC.swift.contains("floor(Double(") && sC.swift.contains("t.0") && sC.swift.contains("func rethrowFinally() throws") && sC.swift.contains("catch { throw error }")
+    assert sC.ok && sC.swift.contains("if __e < 0 { return 0 }") && sC.swift.contains("floor(Double(") && sC.swift.contains("t.0") && sC.swift.contains("func rethrowFinally() throws") && sC.swift.contains("catch { throw error }")
 
     # web bundle handles `export var` from v0.5.0 module-level `var` globals without SyntaxError
     varMod = td + "/var_mod.up"

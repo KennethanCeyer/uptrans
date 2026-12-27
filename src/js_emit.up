@@ -157,6 +157,8 @@ class JsEmitter {
         k = nd.kind
         if k == NodeKind.IntLit { return "int" }
         if k == NodeKind.FloatLit { return "float" }
+        if k == NodeKind.StrLit { return "str" }
+        if k == NodeKind.ListLit { return "List" }
         if k == NodeKind.Ident { return this.lookupVarType(nd.s1) }
         if k == NodeKind.Field {
             if nd.a >= 0 && this.p.nodes[nd.a].kind == NodeKind.Ident && this.p.nodes[nd.a].s1 == "this" {
@@ -185,7 +187,7 @@ class JsEmitter {
             rt = this.inferExprType(nd.b)
             if lt == "float" || rt == "float" { return "float" }
             if lt == "int" && rt == "int" {
-                if nd.s1 == "+" || nd.s1 == "-" || nd.s1 == "*" || nd.s1 == "/" || nd.s1 == "%" || nd.s1 == "&" || nd.s1 == "|" || nd.s1 == "^" || nd.s1 == "<<" || nd.s1 == ">>" {
+                if nd.s1 == "+" || nd.s1 == "-" || nd.s1 == "*" || nd.s1 == "/" || nd.s1 == "//" || nd.s1 == "%" || nd.s1 == "&" || nd.s1 == "|" || nd.s1 == "^" || nd.s1 == "<<" || nd.s1 == ">>" || nd.s1 == ">>>" {
                     return "int"
                 }
             }
@@ -587,21 +589,38 @@ class JsEmitter {
         }
         if k == NodeKind.FieldAssign {
             if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
-                this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floor(("); this.emitExpr(n.a); this.w("." + n.s1 + ") / ("); this.emitExpr(n.b); this.wLn("));"); return
+                objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
+                this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w("; " + objV + "." + n.s1 + " = Math.floor((" + objV + "." + n.s1 + ") / ("); this.emitExpr(n.b); this.wLn(")); })();"); return
             }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + jsAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(";"); return
         }
         if k == NodeKind.IndexAssign {
             if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
-                this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] = Math.floor(("); this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]) / ("); this.emitExpr(n.c); this.wLn("));"); return
+                objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
+                idxV = "__k" + str(this.discardLoopId); this.discardLoopId += 1
+                this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w(", " + idxV + " = "); this.emitExpr(n.b); this.w("; " + objV + "[" + idxV + "] = Math.floor((" + objV + "[" + idxV + "]) / ("); this.emitExpr(n.c); this.wLn(")); })();"); return
             }
             this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + jsAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(";"); return
         }
         allNew = true
+        newVars = List<str>()
         for i in range(len(n.slist)) {
-            if n.slist[i] != "_" && this.isDeclared(n.slist[i]) { allNew = false }
+            if n.slist[i] != "_" {
+                if this.isDeclared(n.slist[i]) { allNew = false }
+                else { newVars.push(n.slist[i]) }
+            }
         }
-        if allNew { this.w("let ") }
+        if allNew {
+            this.w("let ")
+        } else if len(newVars) > 0 {
+            this.w("let ")
+            for ni in range(len(newVars)) {
+                if ni > 0 { this.w(", ") }
+                this.w(newVars[ni])
+            }
+            this.wLn(";")
+            this.wIndent()
+        }
         this.w("[")
         for i in range(len(n.slist)) {
             if i > 0 { this.w(", ") }
@@ -625,20 +644,26 @@ class JsEmitter {
                 this.markDeclaredTyped(lvar, "int")
                 if len(n.kids) > 0 {
                     stVar = "__st" + str(this.discardLoopId); this.discardLoopId += 1
+                    edVar = "__ed" + str(this.discardLoopId); this.discardLoopId += 1
                     this.w("for (let " + lvar + " = ")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w(", " + stVar + " = "); this.emitExpr(n.kids[0])
-                    this.w("; " + stVar + " !== 0 && (" + stVar + " > 0 ? " + lvar + " < "); this.emitExpr(n.b)
-                    this.w(" : " + lvar + " > "); this.emitExpr(n.b)
-                    this.w("); " + lvar + " += " + stVar + ") ")
+                    this.w(", " + edVar + " = "); this.emitExpr(n.b)
+                    this.w(", " + stVar + " = (() => { const __s = "); this.emitExpr(n.kids[0])
+                    this.w("; if (__s === 0) throw new Error(\"E_RANGE_STEP: range() step must not be zero\"); return __s; })()")
+                    this.w("; " + stVar + " > 0 ? " + lvar + " < " + edVar + " : " + lvar + " > " + edVar)
+                    this.w("; " + lvar + " += " + stVar + ") ")
                 } else if this.minify {
+                    edVar = "__ed" + str(this.discardLoopId); this.discardLoopId += 1
                     this.w("for(let " + lvar + "=")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w(";" + lvar + "<"); this.emitExpr(n.b); this.w(";" + lvar + "++)")
+                    this.w("," + edVar + "="); this.emitExpr(n.b)
+                    this.w(";" + lvar + "<" + edVar + ";" + lvar + "++)")
                 } else {
+                    edVar = "__ed" + str(this.discardLoopId); this.discardLoopId += 1
                     this.w("for (let " + lvar + " = ")
                     if n.a >= 0 { this.emitExpr(n.a) } else { this.w("0") }
-                    this.w("; " + lvar + " < "); this.emitExpr(n.b); this.w("; " + lvar + "++) ")
+                    this.w(", " + edVar + " = "); this.emitExpr(n.b)
+                    this.w("; " + lvar + " < " + edVar + "; " + lvar + "++) ")
                 }
                 this.emitSubStmt(n.c)
             } else if n.s2 == "" && n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == UsNode.RangeExpr {
@@ -1175,6 +1200,10 @@ class JsEmitter {
             if n.s1 == "!=" { this.w("!") }
             this.w("__upxEq("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
+        if this.isUpFile && n.s1 == "*" && (this.inferExprType(n.a) == "str" || this.inferExprType(n.a) == "List" || this.inferExprType(n.a).startsWith("List<")) {
+            this.w("((__a, __n) => typeof __a === \"string\" ? __a.repeat(Math.max(0, Math.trunc(__n))) : Array.isArray(__a) ? Array.from({ length: Math.max(0, Math.trunc(__n)) }, () => __a).flat() : __a * __n)(")
+            this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
+        }
         if this.isUpFile && n.s1 == "/" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
             this.w("Math.trunc(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w("))"); return
         }
@@ -1216,7 +1245,10 @@ class JsEmitter {
             for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }
             this.w(")"); return
         }
-        if fn == "listFill" && len(n.kids) == 2 {
+        if fn == "__upxTplDefault" && len(n.kids) == 2 {
+            this.w("((__d) => __d === \"\" ? String("); this.emitExpr(n.kids[1]); this.w(") : __d)(String("); this.emitExpr(n.kids[0]); this.w("))"); return
+        }
+        if (fn == "listFill" || fn == "list_fill") && len(n.kids) == 2 {
             this.w("new Array("); this.emitExpr(n.kids[0]); this.w(").fill("); this.emitExpr(n.kids[1]); this.w(")"); return
         }
         if fn == "len" { fn = "__upxLen" }
@@ -1285,7 +1317,10 @@ class JsEmitter {
             }
             this.emitExpr(n.a); this.w(")"); return
         }
-        if this.isUpFile && mn == "replace" && len(n.kids) == 2 && n.i1 != 1 {
+        if this.isUpFile && mn == "replace" && len(n.kids) == 2 {
+            if n.i1 == 1 {
+                this.w("((__r) => __r == null ? undefined : __upxStrReplace(__r, "); this.emitExpr(n.kids[0]); this.w(", "); this.emitExpr(n.kids[1]); this.w("))("); this.emitExpr(n.a); this.w(")"); return
+            }
             this.w("__upxStrReplace("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.kids[0]); this.w(", "); this.emitExpr(n.kids[1]); this.w(")"); return
         }
         if this.isUpFile && len(n.kids) == 0 && (mn == "countOnes" || mn == "leadingZeros" || mn == "trailingZeros" || mn == "swapBytes") {

@@ -1,0 +1,105 @@
+# uptrans v0.3.8 parity tests across JS, Java, Swift, and .d.ts emitters
+
+import usParseSource from upx_parser
+import usCheckProgramWeb from upx_types
+import TypeRegistry from upx_d_type
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransEmitDts from dts_emit
+
+test "v0.3.8 JS emitter: MultiAssign mixed vars, FloorDivAssign single-eval, range single-eval & step=0, str/List repeat, opt replace, list_fill, __upxTplDefault" {
+    src = """
+func runAll(items: List<int>, optS: str?) -> str {
+    a = 1
+    a, b = [2, 3]
+    arr = [10, 20, 30]
+    i = 0
+    arr[i] //= 3
+    total = 0
+    for k in range(0, len(items), 1) {
+        total += items[k]
+    }
+    rep = "ab" * 3
+    filled = list_fill(3, 7)
+    r = optS?.replace("a", "b")
+    t = `{rep | default("none")}`
+    return str(a + b + arr[0] + total + len(filled)) + (r ?? "") + t
+}
+"""
+    p = usParseSource(src, "js_v038.up")
+    assertEq(len(p.diags), 0)
+    js = usEmitJs(p, src, "js_v038.up", "js_v038.js").js
+    assertTrue(js.contains("let b;"))
+    assertTrue(js.contains("[a, b] = "))
+    assertTrue(js.contains("const __o"))
+    assertTrue(js.contains("E_RANGE_STEP"))
+    assertTrue(js.contains(".repeat("))
+    assertTrue(js.contains("new Array(3).fill(7)"))
+    assertTrue(js.contains("__upxStrReplace(__r"))
+    assertTrue(js.contains("__d === \"\""))
+}
+
+test "v0.3.8 Java emitter: template leading int, MultiAssign re-decl, List.sort(cmp), Objects.equals on collections, __upxTplDefault" {
+    src = """
+func javaCheck(a: int, b: int, xs: List<int>, ys: List<int>) -> str {
+    s = `{a}{b}`
+    x = 1
+    x, y = (2, 3)
+    xs.sort((p: int, q: int) -> int => p - q)
+    same = xs == ys
+    d = `{s | default("z")}`
+    return d + str(same)
+}
+"""
+    p = usParseSource(src, "java_v038.up")
+    assertEq(len(p.diags), 0)
+    jv = uptransEmitJava(src, "java_v038.up", "demo", "JavaV038", false).java
+    assertTrue(jv.contains("\"\" + (a) + (b)"))
+    assertTrue(jv.contains("x = __tup"))
+    assertTrue(jv.contains("Object y = __tup"))
+    assertTrue(jv.contains("Integer.compare"))
+    assertTrue(jv.contains("Objects.equals(xs, ys)"))
+    assertTrue(jv.contains("__s.isEmpty()"))
+}
+
+test "v0.3.8 Swift emitter: for k, v in map, 64-bit Int // and **, mixed Int+Double, optional sort, __upxTplDefault" {
+    src = """
+func swiftCheck(m: Map<str, int>, xs: List<int>?, a: int, f: float) -> int {
+    sum = 0
+    for k, v in m {
+        sum += v
+    }
+    q = a // 2
+    p = a ** 3
+    mixed = a + f
+    xs?.sort((x: int, y: int) -> int => x - y)
+    tag = `{sum | default("0")}`
+    return q + p + int(mixed) + len(tag)
+}
+"""
+    p = usParseSource(src, "swift_v038.up")
+    assertEq(len(p.diags), 0)
+    sw = uptransEmitSwift(src, "swift_v038.up", "SwiftV038").swift
+    assertTrue(sw.contains("for (k, v) in (m) "))
+    assertFalse(sw.contains("(m).enumerated()"))
+    assertTrue(sw.contains("__q = __a / __b"))
+    assertTrue(sw.contains("if __e < 0 { return 0 }"))
+    assertTrue(sw.contains("Double(a) + Double(f)"))
+    assertTrue(sw.contains("xs?.sort(by:"))
+    assertTrue(sw.contains("__d.isEmpty"))
+}
+
+test "v0.3.8 .d.ts emitter: full-name numeric types map to TS number" {
+    src = """
+export func pack(a: uint64, b: uint32, c: int32, d: int8, e: float32, f: float64, g: uint) -> uint16 {
+    return 0
+}
+"""
+    p = usParseSource(src, "dts_v038.up")
+    assertEq(len(p.diags), 0)
+    dts = uptransEmitDts(p, src)
+    assertTrue(dts.contains("a: number, b: number, c: number, d: number, e: number, f: number, g: number): number"))
+    assertFalse(dts.contains("uint64"))
+    assertFalse(dts.contains("float32"))
+}

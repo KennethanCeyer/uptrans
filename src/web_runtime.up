@@ -95,13 +95,13 @@ function FlowGroup() { return new __UpxFlowGroup(); }
 func webHelpersRuntimeJs() -> str {
     return """
 function __upxLen(x) { if (x == null) return 0; if (typeof x.len === 'function') return x.len(); if (typeof x.length === 'number') return x.length; if (typeof x.size === 'number') return x.size; return Object.keys(x).length; }
-function __upxRange(a, b, step = 1) { const st = b === undefined ? 0 : a, ed = b === undefined ? a : b, out = []; if (step === 0) return out; if (step > 0) { for (let i = st; i < ed; i += step) out.push(i); } else { for (let i = st; i > ed; i += step) out.push(i); } return out; }
+function __upxRange(a, b, step = 1) { const st = b === undefined ? 0 : a, ed = b === undefined ? a : b, out = []; if (step === 0) throw new Error('E_RANGE_STEP: range() step must not be zero'); if (step > 0) { for (let i = st; i < ed; i += step) out.push(i); } else { for (let i = st; i > ed; i += step) out.push(i); } return out; }
 function __upxPrint(...args) { console.log(...args); }
 """
 }
 
 func webIsUpStdMod(name: str) -> bool {
-    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "jsonl" || name == "ini" || name == "xml" || name == "msgpack" || name == "cbor" || name == "xlsx" || name == "cancel" || name == "pipe" || name == "log" || name == "term" || name == "errors"
+    return name == "math" || name == "os" || name == "c" || name == "file" || name == "bytes" || name == "time" || name == "json" || name == "process" || name == "sync" || name == "sys" || name == "env" || name == "fmt" || name == "thread" || name == "net" || name == "http" || name == "path" || name == "crypto" || name == "random" || name == "regex" || name == "date" || name == "strings" || name == "encoding" || name == "io" || name == "chan" || name == "compress" || name == "toml" || name == "yaml" || name == "csv" || name == "jsonl" || name == "ini" || name == "xml" || name == "msgpack" || name == "cbor" || name == "xlsx" || name == "cancel" || name == "pipe" || name == "log" || name == "term" || name == "errors"
 }
 
 func webUpCoreRuntimeJs() -> str {

@@ -74,7 +74,7 @@ func dtsMapType(raw: str) -> str {
         return head + "<" + ma + ">"
     }
     match t {
-        "int", "i32", "i64", "u8", "byte", "float", "f32", "f64", "number" => return "number"
+        "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "byte", "float", "float32", "float64", "f32", "f64", "number" => return "number"
         "str", "string" => return "string"
         "bool", "boolean" => return "boolean"
         "null" => return "null"
