@@ -90,7 +90,7 @@ func ops(x: int) -> int {
     assertTrue(sr.ok)
     assertTrue(sr.swift.contains("UInt(bitPattern:"))
     assertTrue(sr.swift.contains("pow(Double("))
-    assertTrue(sr.swift.contains("floor(Double("))
+    assertTrue(sr.swift.contains("let __q = __a / __b"))
     assertFalse(sr.swift.contains(">>>="))
 }
 

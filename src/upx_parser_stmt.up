@@ -222,8 +222,24 @@ func usParseControlStmt(p: UsParser, t: Tok) -> int {
         p.noAs = prevNoAs
         p.inCondHeader = prevCondW
         vname = ""
-        if p.curTok.kind == TokKind.KwAs { p.adv(); vname = p.expectIdentName().val }
-        return p.addNode(NodeKind.WithStmt, vname, "", 0, re, p.parseBlock(1), -1, t)
+        wNames = List<str>()
+        if p.curTok.kind == TokKind.KwAs {
+            p.adv()
+            if p.curTok.kind == TokKind.LParen {
+                p.adv()
+                while p.curTok.kind != TokKind.RParen && p.curTok.kind != TokKind.EOF {
+                    wNames.push(p.expectIdentName().val)
+                    if p.curTok.kind == TokKind.Comma { p.adv() } else { break }
+                }
+                p.expect(TokKind.RParen)
+                if len(wNames) > 0 { vname = wNames[0] }
+            } else {
+                vname = p.expectIdentName().val
+            }
+        }
+        wnId = p.addNode(NodeKind.WithStmt, vname, "", 0, re, p.parseBlock(1), -1, t)
+        if len(wNames) > 0 { p.nodes[wnId].slist = wNames }
+        return wnId
     }
     if t.kind == TokKind.KwWhile {
         p.adv()

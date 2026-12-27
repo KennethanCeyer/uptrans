@@ -8,7 +8,7 @@ import TokKind from token
 import NodeKind, Node from ast
 import Diag from diag
 import UsTok from upx_tok
-import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv from upx_ast
+import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv, usFlagSide from upx_ast
 import UsParser from upx_parser
 import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName from emit_common
 
@@ -146,6 +146,7 @@ class JavaEmitter {
     usedTryProp: bool
     usedFormatHelper: bool
     usedConvHelper: bool
+    inSideFunc: bool
     tmpSeq: int
 
     func init(p: UsParser, srcText: str, srcFile: str, packageName: str, className: str, androidMode: bool) {
@@ -175,6 +176,7 @@ class JavaEmitter {
         this.usedTryProp = false
         this.usedFormatHelper = false
         this.usedConvHelper = false
+        this.inSideFunc = false
         this.tmpSeq = 0
     }
 
@@ -701,9 +703,12 @@ class JavaEmitter {
         tp = emitFormatJavaTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
         if tp != "" && !isCtor { this.w(tp + " ") }
 
+        isSide = (n.i1 & usFlagSide()) != 0
         rt = javaMapType(n.s2)
         if rt == "" { rt = "void" }
-        if isAsync && !isCtor {
+        if isSide && !isCtor {
+            if !rt.startsWith("java.util.Iterator<") { rt = "java.util.Iterator<" + javaBoxType(rt) + ">" }
+        } else if isAsync && !isCtor {
             this.usedConcurrency = true
             if !rt.startsWith("CompletableFuture<") { rt = "CompletableFuture<" + javaBoxType(rt) + ">" }
         }
@@ -730,7 +735,29 @@ class JavaEmitter {
             this.declareVar(pn.s1, pty)
         }
         this.w(") ")
-        this.emitFuncBodyBlock(n, isCtor, isAsync)
+        if isSide && !isCtor {
+            prevSideJ = this.inSideFunc
+            this.inSideFunc = true
+            elemBox = javaBoxType(javaMapType(n.s2))
+            if elemBox == "Void" || elemBox == "" { elemBox = "Object" }
+            this.wLn("{")
+            this.indent += 1
+            this.wIndent(); this.wLn("java.util.ArrayList<" + elemBox + "> __upSideYields = new java.util.ArrayList<>();")
+            if n.a >= 0 {
+                bnS = this.p.nodes[n.a]
+                if bnS.kind == NodeKind.Block {
+                    for si in range(len(bnS.kids)) { this.emitStmt(bnS.kids[si]) }
+                } else {
+                    this.emitStmt(n.a)
+                }
+            }
+            this.wIndent(); this.wLn("return __upSideYields.iterator();")
+            this.indent -= 1
+            this.wIndent(); this.wLn("}")
+            this.inSideFunc = prevSideJ
+        } else {
+            this.emitFuncBodyBlock(n, isCtor, isAsync)
+        }
         this.popScope()
     }
 
@@ -874,11 +901,21 @@ class JavaEmitter {
         }
         if k == NodeKind.FieldAssign {
             if n.i1 == UsTok.PowAssign || n.i1 == TokKind.PowAssign {
-                this.emitExpr(n.a); this.w("." + n.s1 + " = Math.pow("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                ftP = this.inferExprType(n.b)
+                if ftP == "double" || ftP == "float" {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = Math.pow("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                } else {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = (int) Math.pow("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                }
                 return
             }
             if n.i1 == UsTok.FloorDivAssign || n.i1 == TokKind.FloorDivAssign {
-                this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floorDiv("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                ftF = this.inferExprType(n.b)
+                if ftF == "double" || ftF == "float" {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floor("); this.emitExpr(n.a); this.w("." + n.s1 + " / "); this.emitExpr(n.b); this.wLn(");")
+                } else {
+                    this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floorDiv("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
+                }
                 return
             }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(";")
@@ -1322,7 +1359,14 @@ class JavaEmitter {
             return
         }
         if m == "sort" && len(n.kids) == 1 {
-            this.emitExpr(n.a); this.w(".sort((__a, __b) -> Integer.compare((int) ("); this.emitExpr(n.kids[0]); this.w(").apply(__a, __b), 0))")
+            cmpNd = this.p.nodes[n.kids[0]]
+            if (cmpNd.kind == NodeKind.Lambda || cmpNd.kind == UsNode.ArrowFunc) && len(cmpNd.kids) == 2 && this.p.nodes[cmpNd.a].kind != NodeKind.Block {
+                p0 = this.p.nodes[cmpNd.kids[0]].s1
+                p1 = this.p.nodes[cmpNd.kids[1]].s1
+                this.emitExpr(n.a); this.w(".sort((" + p0 + ", " + p1 + ") -> Integer.compare((int) ("); this.emitExpr(cmpNd.a); this.w("), 0))")
+            } else {
+                this.emitExpr(n.a); this.w(".sort((__a, __b) -> Integer.compare((int) ((java.util.function.BiFunction<Object, Object, Number>) (Object) ("); this.emitExpr(n.kids[0]); this.w(")).apply(__a, __b).intValue(), 0))")
+            }
             if isOpt { this.w(") : null)") }
             return
         }
@@ -1402,6 +1446,10 @@ class JavaEmitter {
             } else {
                 this.w("((int) Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))")
             }
+            return
+        }
+        if op == TokKind.At {
+            this.w("java.util.stream.IntStream.range(0, Math.min(("); this.emitExpr(n.a); this.w(").size(), ("); this.emitExpr(n.b); this.w(").size())).mapToDouble(__i -> ((Number) ("); this.emitExpr(n.a); this.w(").get(__i)).doubleValue() * ((Number) ("); this.emitExpr(n.b); this.w(").get(__i)).doubleValue()).sum()")
             return
         }
         if op == TokKind.FloorDiv {
@@ -1493,7 +1541,9 @@ class JavaEmitter {
         if k == NodeKind.Index || k == UsNode.OptIndex {
             tTy = this.inferExprType(n.a)
             if k == UsNode.OptIndex { this.w("(("); this.emitExpr(n.a); this.w(") != null ? (") }
-            if tTy.startsWith("ArrayList<") || tTy.startsWith("List<") || tTy.startsWith("LinkedHashMap<") || tTy.startsWith("Map<") {
+            if tTy == "String" {
+                this.w("String.valueOf(("); this.emitExpr(n.a); this.w(").charAt((int) ("); this.emitExpr(n.b); this.w(")))")
+            } else if tTy.startsWith("ArrayList<") || tTy.startsWith("List<") || tTy.startsWith("LinkedHashMap<") || tTy.startsWith("Map<") {
                 this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w(")")
             } else {
                 this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]")
@@ -1602,13 +1652,25 @@ class JavaEmitter {
             if n.i1 == 1 { this.w(".distinct()") }
             this.w(".collect(java.util.stream.Collectors.toList())"); return
         }
+        if k == NodeKind.SideCall {
+            this.emitExpr(n.a); return
+        }
         if k == NodeKind.UpFlow {
             this.usedConcurrency = true
             this.w("CompletableFuture.supplyAsync(() -> "); this.emitExpr(n.a); this.w(")"); return
         }
         if k == NodeKind.DownFlow || k == UsNode.AwaitExpr {
+            if k == NodeKind.DownFlow && this.inSideFunc {
+                this.w("__upSideYields.add("); this.emitExpr(n.a); this.w(")"); return
+            }
+            if k == NodeKind.DownFlow && this.inferExprType(n.a).startsWith("java.util.Iterator<") {
+                this.w("(("); this.emitExpr(n.a); this.w(").hasNext() ? ("); this.emitExpr(n.a); this.w(").next() : null)"); return
+            }
             this.usedConcurrency = true
             this.w("("); this.emitExpr(n.a); this.w(").join()"); return
+        }
+        if k == UsNode.RegexLit {
+            this.w("java.util.regex.Pattern.compile(" + emitEscapeQuotedStr(n.s1) + ")"); return
         }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
         if k == UsNode.AssignExpr {

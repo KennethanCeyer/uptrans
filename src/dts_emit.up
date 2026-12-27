@@ -116,6 +116,7 @@ func dtsMapType(raw: str) -> str {
             if ma.contains(" | ") { return "Array<" + ma + ">" }
             return ma + "[]"
         }
+        if head == "Frozen" { return "Readonly<" + ma + ">" }
         if head == "Side" { return "Generator<" + ma + ">" }
         if head == "Weak" { return "WeakRef<" + ma + ">" }
         if head == "UpFlow" || head == "Promise" { return "Promise<" + ma + ">" }
@@ -205,14 +206,16 @@ class DtsEmitter {
         for i in range(len(n.kids)) {
             if i > 0 { this.sb.append(", ") }
             pn = this.p.nodes[n.kids[i]]
-            isOpt = (pn.i1 & usFlagOptional()) != 0 || pn.b >= 0 || pn.s2.endsWith("?")
+            isNullOnly = pn.s2.endsWith("?") && pn.b < 0 && (pn.i1 & usFlagOptional()) == 0
+            isOpt = (pn.i1 & usFlagOptional()) != 0 || pn.b >= 0
             rawTy = pn.s2
-            if isOpt && rawTy.endsWith("?") {
+            if (isOpt || isNullOnly) && rawTy.endsWith("?") {
                 rawTy = rawTy.readN(0, len(rawTy) - 1).toStr()
             }
             pty = "unknown"
             if rawTy != "" { pty = dtsMapType(rawTy) }
             else if pn.b >= 0 { pty = this.inferLitType(pn.b) }
+            if isNullOnly { pty = pty + " | null" }
             isRest = pn.i1 == 1 || pn.s1.startsWith("...")
             pname = pn.s1
             if pname.startsWith("...") { pname = pname.readN(3, len(pname) - 3).toStr() }
@@ -239,7 +242,25 @@ class DtsEmitter {
     }
 
     func emitFuncSig(n: Node, prefix: str, isMethod: bool) -> nil {
-        if (n.i1 & usFlagRecv()) != 0 { return }
+        if (n.i1 & usFlagRecv()) != 0 {
+            if n.b >= 0 && n.b < len(this.p.nodes) {
+                rn = this.p.nodes[n.b]
+                rty = dtsMapType(rn.s1)
+                rname = rn.s2
+                if rname == "" { rname = n.s1 }
+                this.emitDoc(n.line, "")
+                this.sb.append(prefix + "function " + rname + "(it: " + rty)
+                for ri in range(len(n.kids)) {
+                    this.sb.append(", ")
+                    rpn = this.p.nodes[n.kids[ri]]
+                    rpty = rpn.s2 != "" ? dtsMapType(rpn.s2) : "unknown"
+                    this.sb.append(rpn.s1 + ": " + rpty)
+                }
+                retR = n.s2 != "" ? dtsMapType(n.s2) : "void"
+                this.sb.append("): " + retR + ";\n")
+            }
+            return
+        }
         indent = ""
         if isMethod { indent = "  " }
         this.emitDoc(n.line, indent)

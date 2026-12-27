@@ -69,7 +69,7 @@ function formatSourceMapPreview(rawMap, safeJsName, safeInName) {
 async function main() {
   const bin = resolveUptransBin();
   fs.rmSync(ssrDir, { recursive: true, force: true });
-  execFileSync(bin, ["emit-js", "src", "-o", ".ssr", "--no-check"], {
+  execFileSync(bin, ["emit-js", "src", "-o", ".ssr"], {
     cwd: rootDir,
     stdio: "inherit",
   });

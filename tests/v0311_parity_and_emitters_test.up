@@ -1,0 +1,200 @@
+# uptrans v0.3.11 parity tests across JS, Java, Swift, .d.ts, and frontend parsing:
+# - JS: side func -> function* with yield, up/down -> async/await, 64-bit >>>, int ** neg,
+#   2D matrix @, named function fold(init, fn), FieldAssign/IndexAssign int /=, FlowGroup.waitAll
+# - Java: a @ b dot product, s[i] charAt, FieldAssign **=/ //=, inline lambda sort, side func/call, RegexLit
+# - Swift: auto-async for down, side func/call, s[i] String.Index, int(str)/bool(int), rotateLeft/Right, exact //=
+# - .d.ts: Frozen<T> -> Readonly<T>, T? -> T | null, receiver functions emitted
+# - Frontend: `with r as (a, b)` destructuring
+
+import process
+import file
+import os
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransEmitDts from dts_emit
+import UsParser from upx_parser
+
+test "uptrans v0.3.11 JS: lazy side generator yields, async up/down, 64-bit >>>, int ** neg, 2D @, fold(init, fn)" {
+    src = """
+side func nats(start: int) -> int {
+    i = start
+    while true {
+        down i
+        i += 1
+    }
+}
+
+func work(x: int) -> int {
+    return x * 3
+}
+
+func runFlow() -> int {
+    f = up work(14)
+    v = down f
+    return v + 1
+}
+
+func add2(acc: int, x: int) -> int {
+    return acc + x
+}
+
+class Box {
+    v: int
+    func init(v: int) { this.v = v }
+}
+
+func main() {
+    g = side nats(10)
+    a = down g
+    b = down g
+    xs = [1, 2, 3, 4]
+    s = xs.fold(0, add2)
+    pNeg = 2 ** -1
+    sh = (-1) >>> 1
+    m = [[1, 2], [3, 4]] @ [[5, 6], [7, 8]]
+    bx = Box(7)
+    bx.v /= 2
+    arr = [9]
+    arr[0] /= 2
+    print(a, b, s, pNeg, sh, m[0][0], m[1][1], bx.v, arr[0])
+}
+"""
+    pJs = UsParser(src, "v0311_js.up")
+    pJs.parseProgram()
+    assertEq(len(pJs.errs), 0)
+    em = usEmitJs(pJs, src, "v0311_js.up", "v0311_js.js")
+    assertTrue(em.js.contains("function* nats("))
+    assertTrue(em.js.contains("(yield i)"))
+    assertTrue(em.js.contains("async function runFlow("))
+    assertTrue(em.js.contains("await __upxDown(f)"))
+    assertTrue(em.js.contains("__upxPowInt("))
+    assertTrue(em.js.contains("__upxUshr("))
+    assertTrue(em.js.contains("__upxMatMul("))
+    assertTrue(em.js.contains("xs.reduce(add2, 0)"))
+    assertTrue(em.js.contains("Math.trunc("))
+
+    # Execute generated JS with Node.js to prove runtime semantics end-to-end!
+    nodeBin = os.lookPath("node")
+    if nodeBin != "" {
+        tmpJs = "/tmp/uptrans_v0311_js_test.mjs"
+        runJs = em.js + "\nmain();\nrunFlow().then((r) => console.log('FLOW:' + r));\n"
+        file.writeAll(tmpJs, runJs)
+        res = process.run([nodeBin, tmpJs])
+        file.remove(tmpJs)
+        assertEq(res.code(), 0)
+        assertTrue(res.stdout().contains("10 11 10 0 9223372036854776000 19 50 3 4"))
+        assertTrue(res.stdout().contains("FLOW:43"))
+    }
+}
+
+test "uptrans v0.3.11 Java: @ dot product, String[i] charAt, FieldAssign **=/ //=, inline sort, side func, RegexLit" {
+    src = """
+class Stats {
+    n: int = 10
+    d: float = 9.5
+    func step() {
+        this.n **= 2
+        this.n //= 3
+        this.d //= 2.0
+    }
+}
+
+side func seq(n: int) -> int {
+    for i in range(0, n) {
+        down i
+    }
+}
+
+func demo(s: str, a: List<int>, b: List<int>) -> str {
+    dot = a @ b
+    ch = s[1]
+    a.sort((x, y) => x - y)
+    g = side seq(3)
+    _ = dot
+    _ = g
+    return ch
+}
+"""
+    jr = uptransEmitJava(src, "v0311_java.up", "com.example", "V0311Java", false)
+    assertTrue(jr.ok)
+    assertTrue(jr.java.contains("mapToDouble("))
+    assertTrue(jr.java.contains("String.valueOf((s).charAt((int) (1)))"))
+    assertTrue(jr.java.contains("(int) Math.pow("))
+    assertTrue(jr.java.contains("Math.floor("))
+    assertTrue(jr.java.contains("Math.floorDiv("))
+    assertTrue(jr.java.contains("java.util.Iterator<Integer> seq("))
+    assertTrue(jr.java.contains("__upSideYields.add(i)"))
+    assertTrue(jr.java.contains("a.sort((x, y) -> Integer.compare((int) ((x - y)), 0))"))
+}
+
+test "uptrans v0.3.11 Swift: auto-async down, side func, String[i], int(str)/bool(int), rotateLeft/Right, exact //=" {
+    src = """
+side func nums() -> int {
+    down 1
+    down 2
+}
+
+func asyncUser() -> int {
+    f = up (40 + 2)
+    return down f
+}
+
+func ops(s: str, x: int) -> int {
+    c = s[0]
+    n = int(s)
+    b = bool(x)
+    rl = x.rotateLeft(3)
+    rr = x.rotateRight(2)
+    y = 7
+    y //= 2
+    _ = c
+    _ = b
+    return n + rl + rr + y
+}
+"""
+    sr = uptransEmitSwift(src, "v0311_swift.up", "V0311Swift")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("func asyncUser() async -> Int"))
+    assertTrue(sr.swift.contains("IndexingIterator<[Int]>"))
+    assertTrue(sr.swift.contains("__upSideYields.append(1)"))
+    assertTrue(sr.swift.contains("s.index(__s.startIndex, offsetBy: 0)"))
+    assertTrue(sr.swift.contains("(Int(s) ?? 0)"))
+    assertTrue(sr.swift.contains("((x) != 0)"))
+    assertTrue(sr.swift.contains("UInt64(bitPattern: Int64(x))"))
+    assertTrue(sr.swift.contains("let __q = __a / __b"))
+}
+
+test "uptrans v0.3.11 .d.ts: Frozen<T> -> Readonly<T>, T? -> T | null, receiver functions emitted" {
+    src = """
+export func takeOpt(x: int?, y: int = 5, cfg: Frozen<List<str>>) -> Frozen<Map<str, int>> {
+    return Map<str, int>()
+}
+
+export func str.shout() -> str {
+    return it
+}
+"""
+    pD = UsParser(src, "v0311_dts.up")
+    pD.parseProgram()
+    assertEq(len(pD.errs), 0)
+    dr = uptransEmitDts(pD, src)
+    assertTrue(dr.contains("x: number | null"))
+    assertTrue(dr.contains("y?: number"))
+    assertTrue(dr.contains("cfg: Readonly<string[]>"))
+    assertTrue(dr.contains("Readonly<Map<string, number>>"))
+    assertTrue(dr.contains("function shout(it: string): string;"))
+}
+
+test "uptrans v0.3.11 parser: with r as (a, b) destructuring" {
+    src = """
+func demo(r: unknown) {
+    with r as (a, b) {
+        print(a, b)
+    }
+}
+"""
+    p = UsParser(src, "with_destr.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+}

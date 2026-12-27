@@ -63,6 +63,8 @@ class JsEmitter {
     usedUpJson: bool
     usedTryProp: bool
     inBitMask32: bool
+    inSideFunc: bool
+    inAsyncFunc: bool
     discardLoopId: int
     stdModNames: List<str>
     stdModAliases: List<str>
@@ -104,6 +106,8 @@ class JsEmitter {
         this.usedUpJson = false
         this.usedTryProp = false
         this.inBitMask32 = false
+        this.inSideFunc = false
+        this.inAsyncFunc = false
         this.discardLoopId = 0
         this.stdModNames = List<str>()
         this.stdModAliases = List<str>()
@@ -595,6 +599,10 @@ class JsEmitter {
                 objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
                 this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w("; " + objV + "." + n.s1 + " = Math.floor((" + objV + "." + n.s1 + ") / ("); this.emitExpr(n.b); this.wLn(")); })();"); return
             }
+            if this.isUpFile && n.i1 == TokKind.DivAssign && this.inferExprType(n.b) == "int" {
+                objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
+                this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w("; " + objV + "." + n.s1 + " = Math.trunc((" + objV + "." + n.s1 + ") / ("); this.emitExpr(n.b); this.wLn(")); })();"); return
+            }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + jsAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(";"); return
         }
         if k == NodeKind.IndexAssign {
@@ -602,6 +610,11 @@ class JsEmitter {
                 objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
                 idxV = "__k" + str(this.discardLoopId); this.discardLoopId += 1
                 this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w(", " + idxV + " = "); this.emitExpr(n.b); this.w("; " + objV + "[" + idxV + "] = Math.floor((" + objV + "[" + idxV + "]) / ("); this.emitExpr(n.c); this.wLn(")); })();"); return
+            }
+            if this.isUpFile && n.i1 == TokKind.DivAssign && this.inferExprType(n.c) == "int" {
+                objV = "__o" + str(this.discardLoopId); this.discardLoopId += 1
+                idxV = "__k" + str(this.discardLoopId); this.discardLoopId += 1
+                this.w("(() => { const " + objV + " = "); this.emitExpr(n.a); this.w(", " + idxV + " = "); this.emitExpr(n.b); this.w("; " + objV + "[" + idxV + "] = Math.trunc((" + objV + "[" + idxV + "]) / ("); this.emitExpr(n.c); this.wLn(")); })();"); return
             }
             this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("] " + jsAssignOpStr(n.i1) + " "); this.emitExpr(n.c); this.wLn(";"); return
         }
@@ -986,18 +999,43 @@ class JsEmitter {
         this.popScope()
     }
 
+    func bodyHasKindDepth(nid: int, wantK: int, depth: int) -> bool {
+        if nid < 0 || nid >= len(this.p.nodes) || depth > 256 { return false }
+        nd = this.p.nodes[nid]
+        k = nd.kind
+        if k == wantK { return true }
+        if k == UsNode.UsFuncDecl || k == NodeKind.FuncDecl || k == UsNode.FuncExpr || k == UsNode.ArrowFunc || k == UsNode.ClassMethod || k == NodeKind.Lambda || k == UsNode.UsClassDecl || k == NodeKind.ClassDecl { return false }
+        if k != UsNode.JsxElem && nd.a >= 0 && nd.a != nid && this.bodyHasKindDepth(nd.a, wantK, depth + 1) { return true }
+        if nd.b >= 0 && nd.b != nid && this.bodyHasKindDepth(nd.b, wantK, depth + 1) { return true }
+        if k != NodeKind.VarAssign && nd.c >= 0 && nd.c != nid && this.bodyHasKindDepth(nd.c, wantK, depth + 1) { return true }
+        for i in range(len(nd.kids)) {
+            kid = nd.kids[i]
+            if kid >= 0 && kid != nid && this.bodyHasKindDepth(kid, wantK, depth + 1) { return true }
+        }
+        return false
+    }
+
+    func bodyNeedsAsync(nid: int) -> bool {
+        return this.bodyHasKindDepth(nid, NodeKind.DownFlow, 0) && this.bodyHasKindDepth(nid, NodeKind.UpFlow, 0)
+    }
+
     func emitFuncDeclInner(n: Node, isMethod: bool) -> nil {
         this.pushScope()
         isRecv = (n.i1 & usFlagRecv()) != 0
         isSide = (n.i1 & usFlagSide()) != 0
+        isAsync = (n.i1 & usFlagAsync()) != 0 || (!isSide && n.a >= 0 && this.bodyNeedsAsync(n.a))
+        prevSide = this.inSideFunc
+        prevAsync = this.inAsyncFunc
+        this.inSideFunc = isSide
+        this.inAsyncFunc = isAsync
         if !isMethod {
-            if (n.i1 & usFlagAsync()) != 0 { this.w("async ") }
+            if isAsync { this.w("async ") }
             this.w("function")
             if (n.i1 & usFlagGen()) != 0 || isSide { this.w("*") }
             if n.s1 != "" { this.w(" " + n.s1) }
         } else {
             if (n.i1 & usFlagStatic()) != 0 { this.w("static ") }
-            if (n.i1 & usFlagAsync()) != 0 { this.w("async ") }
+            if isAsync { this.w("async ") }
             if (n.i1 & usFlagGen()) != 0 || isSide { this.w("*") }
             if (n.i1 & usFlagGet()) != 0 { this.w("get ") }
             if (n.i1 & usFlagSet()) != 0 { this.w("set ") }
@@ -1046,6 +1084,8 @@ class JsEmitter {
                 this.indent -= 1; this.wIndent(); this.w("}")
             } else { this.emitBlockBody(this.p.nodes[n.a]) }
         } else { this.w("{}") }
+        this.inSideFunc = prevSide
+        this.inAsyncFunc = prevAsync
         this.popScope()
     }
 
@@ -1204,8 +1244,17 @@ class JsEmitter {
             this.w("__upxEq("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
         if n.i1 == TokKind.At {
-            this.w("((__a, __b) => { let __s = 0; const __n = Math.min(__a.length, __b.length); for (let __i = 0; __i < __n; __i++) __s += __a[__i] * __b[__i]; return __s; })(")
+            this.usedUpCore = true
+            this.w("__upxMatMul(")
             this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
+        }
+        if this.isUpFile && n.s1 == "**" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
+            this.usedUpCore = true
+            this.w("__upxPowInt("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
+        }
+        if this.isUpFile && (n.s1 == ">>>" || n.i1 == TokKind.Ushr || n.i1 == UsTok.UShr) {
+            this.usedUpCore = true
+            this.w("__upxUshr("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
         if this.isUpFile && n.s1 == "*" && (this.inferExprType(n.a) == "str" || this.inferExprType(n.a) == "List" || this.inferExprType(n.a).startsWith("List<") || this.inferExprType(n.b) == "str" || this.inferExprType(n.b) == "List" || this.inferExprType(n.b).startsWith("List<")) {
             this.w("((__a, __b) => { if (typeof __a === \"string\") return __a.repeat(Math.max(0, Math.trunc(__b))); if (typeof __b === \"string\") return __b.repeat(Math.max(0, Math.trunc(__a))); if (Array.isArray(__a) && typeof __b === \"number\") return __a.map((__x) => __x * __b); if (typeof __a === \"number\" && Array.isArray(__b)) return __b.map((__x) => __a * __x); return __a * __b; })(")
@@ -1358,7 +1407,7 @@ class JsEmitter {
         else if mn == "fold" { mn = "reduce" }
         this.emitExpr(n.a)
         if n.i1 == 1 { this.w("?." + mn + "(") } else { this.w("." + mn + "(") }
-        if mn == "reduce" && len(n.kids) == 2 && this.p.nodes[n.kids[1]].kind == UsNode.ArrowFunc && this.p.nodes[n.kids[0]].kind != UsNode.ArrowFunc {
+        if mn == "reduce" && len(n.kids) == 2 && ((this.isUpFile && this.p.nodes[n.kids[0]].kind != UsNode.ArrowFunc && this.p.nodes[n.kids[0]].kind != UsNode.FuncExpr) || (this.p.nodes[n.kids[1]].kind == UsNode.ArrowFunc && this.p.nodes[n.kids[0]].kind != UsNode.ArrowFunc)) {
             this.emitExpr(n.kids[1]); this.w(", "); this.emitExpr(n.kids[0])
         } else if mn == "sort" && this.isUpFile && len(n.kids) == 0 {
             this.w("__upxCmp")
@@ -1559,7 +1608,15 @@ class JsEmitter {
             } else { this.w("__upxUp(() => ("); this.emitExpr(n.a); this.w("))") }
             return true
         }
-        if k == NodeKind.DownFlow { this.w("__upxDown("); this.emitExpr(n.a); this.w(")"); return true }
+        if k == NodeKind.DownFlow {
+            if this.inSideFunc {
+                this.w("(yield "); this.emitExpr(n.a); this.w(")"); return true
+            }
+            if this.inAsyncFunc {
+                this.w("(await __upxDown("); this.emitExpr(n.a); this.w("))"); return true
+            }
+            this.w("__upxDown("); this.emitExpr(n.a); this.w(")"); return true
+        }
         if k == NodeKind.SideCall { this.emitExpr(n.a); return true }
         if k == NodeKind.ListLit || k == NodeKind.TupleLit {
             this.w("["); for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }; this.w("]"); return true
