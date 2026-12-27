@@ -4,8 +4,6 @@ import file
 import os
 import process
 import UiElement, uiRoot, uiEscapeHtml from ui_dsl
-import UsInterp from interp
-import sandboxTrusted from sandbox
 import BundleOptions from bundle_graph
 import bundleWeb from bundler
 import interopStripJsExt, interopResolveImport, interopLoadTypes from js_interop
@@ -30,7 +28,7 @@ test "pure .up Receiver UI DSL renders escaped HTML tree without JSX" {
     assert(html.contains("<footer>v1</footer></section>"))
 }
 
-test "isomorphic .up runs identically on up (LLVM), upx (interp), and upx web bundle (Node/V8)" {
+test "isomorphic .up runs identically on up (LLVM) and uptrans web bundle (Node/V8)" {
     td1 = file.tempDir().replace("\\", "/")
     if td1.endsWith("/") && len(td1) > 1 { td1 = td1.slice(0, len(td1) - 1) }
     dir = td1 + "/upx_iso_parity"
@@ -68,14 +66,7 @@ func main() {
     upOut = process.capture(upBin + " run \"" + isoPath + "\"").trim()
     assert(upOut == "166")
 
-    # 2. Native `upx` interpreter
-    vm = UsInterp(isoSrc, isoPath, sandboxTrusted())
-    vm.runProgram()
-    assert(!vm.hasError)
-    assert(len(vm.outputs) == 1)
-    assert(vm.outputs[0] == upOut)
-
-    # 3. `upx web bundle` -> Node/V8 JS execution
+    # 2. `uptrans web bundle` -> Node/V8 JS execution
     opts = BundleOptions(isoPath, dir + "/bundle.js")
     opts.strictTypes = true
     res = bundleWeb(opts)

@@ -93,12 +93,11 @@ if [ "$installed" -eq 0 ]; then
         exit 1
     fi
     echo "No prebuilt binary for $(detect_asset); building uptrans from source..."
-    git clone --depth 1 --branch "${UP_REF:-v0.5.0}" "https://github.com/KennethanCeyer/up.git" "$TMP_DIR/up"
-    git clone --depth 1 "https://github.com/KennethanCeyer/upx.git" "$TMP_DIR/upx"
+    git clone --depth 1 --branch "${UP_REF:-v0.5.9}" "https://github.com/KennethanCeyer/up.git" "$TMP_DIR/up"
     git clone --depth 1 "https://github.com/$REPO.git" "$TMP_DIR/uptrans"
     (
         cd "$TMP_DIR/uptrans"
-        UP_PATH="src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:$TMP_DIR/upx/src:$TMP_DIR/up/src" \
+        UP_PATH="src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:$TMP_DIR/up/src" \
             up build -O3 -o "$INSTALL_DIR/uptrans" src/main.up
     )
     chmod +x "$INSTALL_DIR/uptrans"

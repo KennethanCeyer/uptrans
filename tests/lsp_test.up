@@ -3,8 +3,8 @@ import process
 import os
 import BuiltinDocLocation, builtinResolveHoverAndDef, builtinQualifierAt, builtinLookupEntry, builtinResolveDocRoot, builtinFindDocLine from builtin_docs
 import usLspResolveSymbol, usLspFormatDiags, usLspHandleMessage from uptrans_lsp
-import UsInterp from interp
-import sandboxTrusted from sandbox
+import usParseSource from upx_parser
+import usEmitJs from js_emit
 
 test "shared builtin_docs resolves hover signatures and Ctrl+Click reference doc lines for up and upx" {
     cwd = os.cwd().replace("\\", "/")
@@ -89,7 +89,7 @@ test "uptrans LSP handles initialize, diagnostics, hover, Ctrl+Click definition 
     assertTrue(closeResp.contains("\"diagnostics\":[]"))
 }
 
-test "isomorphic .up file executes identically in upx interpreter with // floor div and func main()" {
+test "isomorphic .up file transpiles and runs identically in Node with // floor div and func main()" {
     isoSrc = """# Pure isomorphic .up program
 func int.cube() -> int => it * it * it
 
@@ -99,11 +99,15 @@ func main() {
     print(a, b)
 }
 """
-    vm = UsInterp(isoSrc, "iso.up", sandboxTrusted())
-    vm.runProgram()
-    assertFalse(vm.hasError)
-    assertEq(len(vm.outputs), 1)
-    assertEq(vm.outputs[0], "3 27")
+    pIso = usParseSource(isoSrc, "iso.up")
+    assertEq(len(pIso.errs), 0)
+    jr = usEmitJs(pIso, isoSrc, "iso.up", "iso.mjs")
+    tdIso = file.tempDir().replace("\\", "/")
+    if tdIso.endsWith("/") && len(tdIso) > 1 { tdIso = tdIso.slice(0, len(tdIso) - 1) }
+    jsFile = tdIso + "/uptrans_lsp_iso.mjs"
+    file.writeAll(jsFile, jr.js)
+    out = process.capture("node \"" + jsFile + "\"").trim()
+    assertEq(out, "3 27")
 }
 
 test "upx LSP resolves JSX intrinsic elements (<div>), imported .upx components, and cached .d.ts declarations" {

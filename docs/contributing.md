@@ -1,10 +1,10 @@
 # Contributing to `uptrans`
 
-Thank you for contributing to `uptrans`. This guide explains how the codebase is structured, how it shares the compiler frontend with `up` and `upx`, and how to build, test, lint, and add new target emitters or SDK adapters.
+Thank you for contributing to `uptrans`. This guide explains how the codebase is structured, how it shares the core `up` compiler types/diagnostics with `up`, and how to build, test, lint, and add new target emitters or SDK adapters.
 
 ## Repository Layout
 
-`uptrans` is written in pure `up` and reuses the shared lexer, AST, diagnostics, and parser modules from the parent `up` and sibling `upx` repositories:
+`uptrans` is written in pure `up`, owns its `.upx`/ES2022/TS/JSX frontend in `src/`, and reuses shared token, AST, diagnostics, loader, and LSP modules from the parent `up` repository:
 
 ```text
 uptrans/
@@ -37,26 +37,26 @@ uptrans/
 
 ## Development Setup
 
-1. Ensure standalone `up` (`v0.3.0`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/`, `upx/`, and `uptrans/`.
+1. Ensure standalone `up` (`v0.5.9`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/` and `uptrans/`.
 2. Build `uptrans` locally (`-O3`):
 
 ```bash
 cd uptrans
-UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
   up build -O3 -o ~/.local/bin/uptrans src/main.up
 ```
 
 3. Run all tests and coverage (`>=95%` gate + automatic 0-byte leak checks):
 
 ```bash
-UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
   up test --coverage --min-coverage 95 --no-cache tests/
 ```
 
 4. Lint `.up` sources and tests:
 
 ```bash
-UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
   up lint src/ plugins/ tests/
 ```
 

@@ -1,0 +1,399 @@
+# Comprehensive static typechecker coverage suite for `src/upx_types.up`.
+
+import usParseSource, usParseSourceWithOpts from upx_parser
+import TypeRegistry, usLoadDTypeSource from upx_d_type
+import UsTypeChecker, usCheckProgram, usCheckProgramWeb, usNormalizeType, usIsNumericType, usStripOpt, usListElemType, usTypeContainsAny from upx_types
+
+test "types cov: helpers, aliases, container arity, lowercase rejection, assignability, and casting" {
+    assertEq(usListElemType("Span<int>"), "int")
+    assertEq(usListElemType("Set<str>"), "str")
+    assertEq(usNormalizeType("number"), "number")
+
+    # Lowercase container types and generic arity errors
+    badTypesSrc = """
+func badTypes(
+    a: array[int|2],
+    b: map<str, int>,
+    c: set<int>,
+    d: List<int, str>,
+    e: Set<int, str>,
+    f: UpFlow<int, str>,
+    g: Side<int, str>,
+    h: Set<any>
+) {
+    _ = a; _ = b; _ = c; _ = d; _ = e; _ = f; _ = g; _ = h
+}
+"""
+    pBadT = usParseSource(badTypesSrc, "bad_types.up")
+    dBadT = usCheckProgram(pBadT, TypeRegistry())
+    assertTrue(len(dBadT) >= 7)
+
+    # Assignability, alias chains, generic params, optionals, unions, object, Set/UpFlow/Side/Weak/Box, interfaces, casts
+    assignSrc = """
+type A1 = int
+type A2 = A1
+type LitStrU = "a" | "b"
+type LitIntU = 1 | 2
+
+interface Greeter {
+    greet(): str
+}
+class Base {
+    x: int = 1
+    priv secret: int = 7
+    prot hidden: int = 8
+    func baseM() -> int => this.x
+}
+class Sub : Base implements Greeter {
+    func greet() -> str => "hi"
+    func readProt() -> int => this.hidden
+}
+class Other {
+    y: int = 2
+}
+
+func checkAssign<T>(
+    tVal: T,
+    optI: int?,
+    unk: unknown,
+    prom: Promise<int>,
+    s1: Set<int>,
+    uf: UpFlow<int>,
+    sd: Side<int>,
+    wk: Weak<Base>,
+    bx: Box<int>,
+    sub: Sub,
+    xs: List<int>,
+    subs: List<Sub>,
+    al: A2,
+    lsu: LitStrU,
+    liu: LitIntU
+) {
+    # Optional assignability
+    o1: int? = optI
+    o2: int | nil = optI
+    o3: int = optI
+
+    # Union with unknown and literal unions
+    u1: int | unknown = 1
+    u2: unknown | int = 1
+    iFromU1: int = u1
+    iFromU2: int = u2
+    sFromLit: str = lsu
+    iFromLit: int = liu
+    iFromAlias: int = al
+
+    # Tuple from list, Promise, Set, UpFlow, Side, Weak, generic Box, interface
+    tup: (int, int) = [1, 2]
+    pr2: Promise<int> = prom
+    st2: Set<int> = s1
+    uf2: UpFlow<int> = uf
+    sd2: Side<int> = sd
+    wk2: Weak<Base> = wk
+    bx2: Box<int> = bx
+    bxBad: Box<str> = bx
+    gr: Greeter = sub
+    tOut: T = tVal
+
+    # Object assignability
+    oObj: object = sub
+    oBad: int = oObj
+    oToCls: Other = oObj
+
+    # Casting: nil, Json, List/Array/Span, aliases
+    n1 = nil as int?
+    n2 = nil as (int | nil)
+    n3 = nil as int
+    doc = json.parse("{}")
+    jBad = doc as Other
+    c1 = xs as Array[int|2]
+    c2 = xs as Span<int>
+    c3 = subs as Span<Base>
+    c4 = xs as List<str>
+    c5 = al as A1
+
+    # Visibility violations from outside class
+    _ = sub.secret
+    _ = sub.hidden
+    _ = sub.baseM()
+
+    # Flow rebinding in same scope & frozen scope cleanup
+    f = up sub.baseM()
+    f = up sub.readProt()
+    _ = down f
+    if true {
+        z = 1
+        freeze z
+        w = 2
+        freeze w
+        _ = z + w
+    }
+    _ = o1; _ = o2; _ = o3; _ = iFromU1; _ = iFromU2; _ = sFromLit; _ = iFromLit; _ = iFromAlias
+    _ = tup; _ = pr2; _ = st2; _ = uf2; _ = sd2; _ = wk2; _ = bx2; _ = bxBad; _ = gr; _ = tOut
+    _ = oBad; _ = oToCls; _ = n1; _ = n2; _ = n3; _ = jBad; _ = c1; _ = c2; _ = c3; _ = c4; _ = c5; _ = unk
+}
+"""
+    pAs = usParseSource(assignSrc, "assign_cov.up")
+    assertEq(len(pAs.errs), 0)
+    tcAs = UsTypeChecker(pAs, TypeRegistry())
+    tcAs.checkProgram()
+    assertEq(tcAs.resolveAlias("A1"), "int")
+    assertEq(tcAs.resolveAlias("str"), "str")
+    assertTrue(tcAs.isAssignable("int", "unknown | int"))
+    assertTrue(tcAs.isAssignable("int", "int | unknown"))
+    assertFalse(tcAs.isAssignable("Box<int>", "Box<int, str>"))
+    assertTrue(len(tcAs.diags) >= 5)
+}
+
+test "types cov: narrowing, OR literals, typeof, mutations, const/frozen, operators, match, and upquery" {
+    narSrc = """
+class Dog {
+    name: str = "d"
+    func bark() -> str => this.name
+}
+
+func testNarrow(a: str?, b: str?, x: unknown, y: Dog | int, optN: int?, optF: float?, optB: bool?) -> int {
+    # && narrowing
+    if a != nil && b != nil {
+        _ = len(a) + len(b)
+    }
+    # !(x is T) else narrowing
+    if !(y is Dog) {
+        _ = 1
+    } else {
+        _ = y.bark()
+    }
+    # OR literal narrowing (both var == lit and lit == var, optional & unknown, 3-way OR)
+    if a == "x" || a == "y" || a == "z" {
+        _ = len(a)
+    }
+    if "x" == b || "y" == b {
+        _ = len(b)
+    }
+    if x == "a" || x == "b" { _ = len(x) }
+    if x == 1 || x == 2 { _ = x + 1 }
+    if x == 1.5 || x == 2.5 { _ = x + 0.5 }
+    if x == true || x == false { _ = x }
+    if "a" == x || "b" == x { _ = len(x) }
+    if 1 == x || 2 == x { _ = x + 1 }
+    if 1.5 == x || 2.5 == x { _ = x + 0.5 }
+    if true == x || false == x { _ = x }
+
+    # Single typeof & literal equality narrowing & x == nil else narrowing
+    if typeof x == "string" { _ = len(x) }
+    if typeof x == "number" { _ = x + 1.0 }
+    if typeof x == "boolean" { _ = x }
+    if x == "hi" { _ = len(x) }
+    if x == 42 { _ = x + 1 }
+    if x == 3.14 { _ = x + 1.0 }
+    if x == true { _ = x }
+    if "hi" == x { _ = len(x) }
+    if 42 == x { _ = x + 1 }
+    if 3.14 == x { _ = x + 1.0 }
+    if true == x { _ = x }
+    if 1 == optN { _ = optN + 1 }
+    if 1.5 == optF { _ = optF + 1.0 }
+    if true == optB { _ = optB }
+    if a == nil {
+        _ = 0
+    } else {
+        _ = len(a)
+    }
+
+    # Map iteration (key-only and k, v) with nested generic value type
+    mp = Map<str, List<int>>()
+    for k in mp { _ = len(k) }
+    for k, v in mp { _ = len(k) + len(v) }
+    v1 = mp["a"]
+    v2 = mp?.["a"]
+    _ = v1; _ = v2
+
+    # Match stmt with typed binding & match expr with binding/guard/block
+    match y {
+        d: Dog => _ = d.bark()
+        n => _ = n
+    }
+    mv = match optN {
+        v: int => v
+        k if k != nil => 1
+        _ => {
+            tmp = 2
+            _ = tmp
+        }
+    }
+    _ = mv
+
+    # UpQuery join, left join, cross join, group by into
+    xs = [1, 2, 3]
+    ys = [2, 3, 4]
+    q1 = from u in xs join v in ys on u == v left join w in ys on u == w from z in ys group u by u into g select u
+    _ = q1
+
+    # Operators: // on int/float/number, / on int/float, && non-bool, range, pipe, SeqExpr, AssignExpr, as record
+    numA: number = 10
+    _ = numA // 2
+    _ = 5.0 // 2.0
+    _ = 5 // 2
+    _ = 5 / 2
+    _ = "a" && "b"
+    _ = 1..5
+    _ = 10 as record
+    rec = (a = "ok", a = nil)
+    _ = rec
+    return 0
+}
+
+func testErrors(d: Dog, xs: List<int>, u: int | str) {
+    # Discard compound assign, const reassign, frozen field/index/method mutation, field/index mismatch
+    _ += 1
+    const c = 1
+    c = 2
+    (c = 3)
+    let m: int = 1
+    (m = "bad")
+    freeze d
+    d.name = "x"
+    d.name = 123
+    freeze xs
+    xs[0] = 5
+    xs[0] = "bad"
+    xs.push(1)
+
+    # Ordered comparison errors with union/class/str-vs-int
+    _ = "a" < 1
+    _ = 1 < "a"
+    _ = d < 1
+    _ = 1 < d
+    _ = u < d
+
+    # Call arity overflow, discard call, undefined call
+    _ = testErrors(d, xs, u, 99)
+    _ = _()
+    _ = noSuchFunc123()
+}
+"""
+    pNar = usParseSource(narSrc, "nar_cov.up")
+    assertEq(len(pNar.errs), 0)
+    dNar = usCheckProgram(pNar, TypeRegistry())
+    assertTrue(len(dNar) >= 10)
+}
+
+test "types cov: builtins, stdlib modules (errors/xlsx/log/time/env/sys/fmt/sync/thread), Set/Span/List/Error, web ctx" {
+    stdSrc = """
+import errors
+import xlsx
+import log
+import time
+import env
+import sys
+import fmt
+import sync
+import thread
+
+func checkMoreStdlib(sp: Span<int>, st: Set<int>, xs: List<int>, ctx: CanvasRenderingContext2D) -> int {
+    # Builtins: abs, sign, min, max, clamp, dbg, freeze, listFill
+    ai: int = abs(-5) + sign(-3)
+    af: float = abs(-1.5) + sign(-2.5)
+    ms: str = min("a", "b") + max("a", "b")
+    mf: float = min(1.5, 2.5) + max(1.5, 2.5) + clamp(1.5, 0.0, 2.0)
+    mi: int = min(1, 2) + max(1, 2) + clamp(1, 0, 2)
+    d1: int = dbg(42)
+    fz = freeze([1, 2])
+    lf: List<str> = listFill(3, "x")
+
+    # errors, xlsx, log, time, env, sys, fmt, sync, thread
+    e1: Error = errors.new("boom")
+    e2: Error = errors.ok()
+    e3: Error = errors.wrap(e1, "ctx")
+    ec: int = e3.code()
+    em: str = e3.message()
+    eb: bool = e3.isOk() || e3.isErr()
+    e4: Error = e3.wrap("more")
+
+    xb: Bytes = xlsx.write(json.object())
+    xj: Json = xlsx.parse(xb)
+    ll: int = log.level()
+    log.info("hi")
+    time.sleepMs(1)
+    tn: int = time.nowMs()
+
+    eg: str = env.get("PATH")
+    eb2: bool = env.set("A", "B") && env.has("A") && env.unset("A")
+    sp2: str = sys.platform() + sys.arch() + sys.cwd()
+    sa: List<str> = sys.args()
+    si: int = sys.pid() + sys.cpuCount() + sys.rssBytes()
+    sys.exit(0)
+
+    fs: str = fmt.join(["a"], ",") + fmt.repeat("a", 2) + fmt.padLeft("1", 2) + fmt.padRight("1", 2)
+
+    mx: int = sync.mutex()
+    sync.mutexLock(mx)
+    sync.mutexUnlock(mx)
+    sync.mutexFree(mx)
+    at: int = sync.atomicNew(1)
+    al: int = sync.atomicLoad(at)
+    sync.atomicStore(at, 2)
+    aa: int = sync.atomicAdd(at, 1)
+    ac: bool = sync.atomicCas(at, 3, 4)
+    sync.atomicFree(at)
+
+    thread.sleepMs(1)
+    th: int = thread.spawn(1)
+    tj: int = thread.join(th)
+
+    # StrBuf.len, Set<T>, Span<T>, List methods, slice, toFloat, startsWith/endsWith/isEmpty/contains/has
+    sb = StrBuf()
+    sbl: int = sb.len()
+
+    setH: bool = st.has(1) && st.contains(1) && st.delete(1) && st.remove(1) && st.isEmpty()
+    setL: int = st.len() + st.size()
+    setV: List<int> = st.values()
+    st.add(2)
+    st.clear()
+
+    spL: int = sp.len()
+    spE: bool = sp.isEmpty()
+    spLst: List<int> = sp.toList()
+    spSl: Span<int> = sp.slice(0, 1)
+    spG: int = sp.get(0)
+
+    rm: int = xs.remove(0)
+    xs.insert(0, 9)
+    sl1: List<int> = xs.slice(0, 1)
+    sl2: str = "abc".slice(0, 1)
+    sl3 = (123).slice(0, 1)
+    tf1: float = (5).toFloat()
+    tf2: str = (5.5).toFloat(2)
+    bCalls: bool = "abc".startsWith("a") && "abc".endsWith("c") && "abc".isEmpty() && "abc".contains("b")
+
+    # Set literal & new expression callee
+    sLit = {1, 2, 3}
+    sLit2 = { (1 + 2), 4 }
+    _ = sLit; _ = sLit2
+    _ = ctx.fillStyle
+    _ = af; _ = ms; _ = mf; _ = mi; _ = d1; _ = fz; _ = lf; _ = e2; _ = em; _ = eb; _ = e4
+    _ = xj; _ = ll; _ = tn; _ = eg; _ = eb2; _ = sp2; _ = sa; _ = si; _ = fs; _ = al; _ = aa; _ = ac; _ = tj
+    _ = sbl; _ = setH; _ = setL; _ = setV; _ = spL; _ = spE; _ = spLst; _ = spSl; _ = spG; _ = rm
+    _ = sl1; _ = sl2; _ = sl3; _ = tf1; _ = tf2; _ = bCalls
+    return ai + ec
+}
+"""
+    pStd = usParseSource(stdSrc, "std_cov.up")
+    assertEq(len(pStd.errs), 0)
+    dStd = usCheckProgramWeb(pStd, TypeRegistry())
+    if len(dStd) > 0 { throw "dStd: " + dStd[0].code + ": " + dStd[0].msg }
+    assertEq(len(dStd), 0)
+
+    # sync arity errors
+    syncBad = [
+        "import sync\nfunc f() { _ = sync.mutex(1) }\n",
+        "import sync\nfunc f() { _ = sync.atomicLoad() }\n",
+        "import sync\nfunc f() { _ = sync.atomicStore(1) }\n",
+        "import sync\nfunc f() { _ = sync.atomicCas(1, 2) }\n"
+    ]
+    for si in range(len(syncBad)) {
+        ps = usParseSource(syncBad[si], "sync_bad_" + str(si) + ".up")
+        ds = usCheckProgram(ps, TypeRegistry())
+        assertTrue(len(ds) > 0)
+    }
+}

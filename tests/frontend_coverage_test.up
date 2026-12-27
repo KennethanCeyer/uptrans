@@ -1,0 +1,1131 @@
+# Comprehensive frontend coverage suite for uptrans (`upx_tok`, `upx_ast`, `upx_lexer`,
+# `upx_parser*`, `upx_d_type`, `upx_types`).
+
+import file
+import TokKind from token
+import NodeKind from ast
+import UsTok, usKeywordKind, usIsIdentLike, usIsAssignOp, usTokName from upx_tok
+import UsNode, usIsExprNode, usIsStmtNode, usIsDeclNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFlagPrivate, usFlagReadonly, usFlagOptional, usFlagExport, usFlagSide, usFlagRecv from upx_ast
+import UsScanner, usIsIdentStart, usIsIdentPart from upx_lexer
+import UsParser, usParseSource, usParseSourceWithOpts, usDecodeJsxEntities from upx_parser
+import TypeRegistry, usLoadDTypeSource, usLoadDTypeFile from upx_d_type
+import UsTypeChecker, usCheckProgram, usCheckProgramWeb, usNormalizeType, usIsNumericType, usStripOpt, usListElemType, usTypeContainsAny from upx_types
+
+func assertHasDiag(src: str, fname: str, code: str, jsx: bool) {
+    if !hasDiagCode(src, fname, code, jsx) {
+        p = usParseSourceWithOpts(src, fname, jsx)
+        got = ""
+        for i in range(len(p.diags)) { got = got + p.diags[i].code + ":" + p.diags[i].msg + "; " }
+        throw "expected " + code + " for " + fname + ", got: " + got
+    }
+}
+
+func hasDiagCode(src: str, fname: str, code: str, jsx: bool) -> bool {
+    p = usParseSourceWithOpts(src, fname, jsx)
+    for i in range(len(p.diags)) {
+        if p.diags[i].code == code { return true }
+    }
+    return false
+}
+
+test "frontend cov: us_tok all keywords, operators, names and us_ast flags" {
+    kws = ["export", "default", "let", "var", "async", "await", "yield", "new", "delete", "typeof", "instanceof", "void", "of", "switch", "case", "do", "static", "public", "private", "protected", "readonly", "implements", "declare", "namespace", "satisfies", "keyof", "infer", "override", "super", "null", "undefined", "debugger", "function", "get", "set"]
+    for i in range(len(kws)) {
+        k = usKeywordKind(kws[i])
+        assertTrue(k >= UsTok.KwExport)
+        assertTrue(usIsIdentLike(k))
+        assertEq(usTokName(k), "US_KEYWORD")
+    }
+    assertEq(usTokName(UsTok.TmplFull), "TEMPLATE")
+    assertEq(usTokName(UsTok.TmplHead), "TEMPLATE")
+    assertEq(usTokName(UsTok.TmplMid), "TEMPLATE")
+    assertEq(usTokName(UsTok.TmplTail), "TEMPLATE")
+    assertEq(usTokName(UsTok.JsxText), "JSX_TEXT")
+    assertEq(usTokName(UsTok.StrictEq), "US_SYM")
+    assertEq(usTokName(TokKind.Plus), "SYM")
+    assertTrue(usIsAssignOp(TokKind.AddAssign))
+    assertTrue(usIsAssignOp(TokKind.AndAssign))
+    assertTrue(usIsAssignOp(TokKind.ShlAssign))
+    assertTrue(usIsAssignOp(TokKind.ShrAssign))
+    assertTrue(usIsAssignOp(UsTok.UShrAssign))
+    assertTrue(usIsAssignOp(UsTok.PowAssign))
+    assertTrue(usIsAssignOp(UsTok.FloorDivAssign))
+    assertTrue(usIsAssignOp(UsTok.AndLogAssign))
+    assertTrue(usIsAssignOp(UsTok.OrLogAssign))
+
+    assertTrue(usIsExprNode(UsNode.Ternary))
+    assertFalse(usIsExprNode(UsNode.VarDecl))
+    assertTrue(usIsStmtNode(UsNode.SwitchStmt))
+    assertFalse(usIsStmtNode(UsNode.Ternary))
+    assertTrue(usIsDeclNode(UsNode.ClassField))
+    assertFalse(usIsDeclNode(UsNode.Ternary))
+    flags = usFlagStatic() | usFlagAsync() | usFlagGen() | usFlagGet() | usFlagSet() | usFlagPrivate() | usFlagReadonly() | usFlagOptional() | usFlagExport() | usFlagSide() | usFlagRecv()
+    assertTrue(flags > 0)
+}
+
+test "frontend cov: lexer escapes, utf8, numbers, operators, char/byte literals, and error diagnostics" {
+    s1 = "\"\\r\\0\\\\\\'\\\"\\`\\$\\x41\\u00e9\\uac00\\u{1f600}\\z\" .5 1e-2 1e+2 \"\"\"multi\\nline\"\"\""
+    sc1 = UsScanner(s1, "esc.us")
+    t1 = sc1.nextTok()
+    assertEq(t1.kind, TokKind.Str)
+    t2 = sc1.nextTok()
+    assertEq(t2.kind, TokKind.Float)
+    t3 = sc1.nextTok()
+    assertEq(t3.kind, TokKind.Float)
+    t4 = sc1.nextTok()
+    assertEq(t4.kind, TokKind.Float)
+    t5 = sc1.nextTok()
+    assertEq(t5.kind, TokKind.Str)
+    assertEq(len(sc1.diags), 0)
+
+    ops = ">>>= === !== ... >>> <<= >>= **= ??= &&= ||= ~/= == != <= >= && || => -> ++ -- += -= *= /= %= &= |= ^= ** ~/ << >> |> <| ?? ?. .. ..= ( ) { } [ ] , . : ; + - * / % = ! < > & | ^ ? ~ @"
+    sc2 = UsScanner(ops, "ops.us")
+    cnt = 0
+    while sc2.nextTok().kind != TokKind.EOF { cnt += 1 }
+    assertTrue(cnt > 50)
+    scUpOp = UsScanner("a //= 2\n", "upop.up")
+    while scUpOp.nextTok().kind != TokKind.EOF { pass }
+    assertEq(len(scUpOp.diags), 0)
+
+    # usIsIdentStart/Part, BOM, CR, line-continuation CRLF, template CRLF, {{ }}, triple backticks with inner `
+    assertTrue(usIsIdentStart(36))
+    assertTrue(usIsIdentPart(36))
+    sbBom = StrBuf()
+    sbBom.appendByte(byte(239)); sbBom.appendByte(byte(187)); sbBom.appendByte(byte(191))
+    sbBom.append("x = 1\r\ns = \"a\\\r\nb\"\r\nt = `hi\r\n{{x}}`\r\ntt = ```a`b```\r\n")
+    pBom = usParseSource(sbBom.str(), "bom.up")
+    assertEq(len(pBom.diags), 0)
+
+    # Triple-quoted string unknown escape in .up mode, deprecated f"...", invalid \x escape
+    pTri = usParseSource("s = \"\"\"a\\zb\"\"\"\n", "tri_esc.up")
+    assertEq(len(pTri.diags), 0)
+    assertTrue(hasDiagCode("s = f\"hi\"\n", "fstr.up", "E_DEPRECATED_FSTRING", false))
+    assertTrue(hasDiagCode("s = \"\\xZZ\"\n", "bad_hex_esc.up", "E_INVALID_ESCAPE", false))
+
+    # Numeric literal errors (hex/bin/oct empty, invalid digit, trailing _, decimal _ in frac/exp, bad exp, trailing alnum/_, float/int overflow)
+    numErrSrc = """
+a = 0x
+b = 0x1g
+c = 0x1_
+d = 0b
+e = 0b12
+f = 0b1_
+g = 0o
+h = 0o18
+i = 0o1_
+j = 1_0.2_3e1_2
+k = 1e
+l = 1e+
+m = 123abc
+n = 1.5abc
+o = 123_
+p = 1.5_
+q = 1e999
+r = 999999999999999999999
+s = 18446744073709551616
+"""
+    scNum = UsScanner(numErrSrc, "num_errs.up")
+    while scNum.nextTok().kind != TokKind.EOF { pass }
+    assertTrue(len(scNum.diags) >= 15)
+
+    # Char/byte literal hex escapes, surrogate, and invalid UTF-8 byte sequences
+    pHexCh = usParseSource("a = b'\\x41' + b'\\xAB' + c'\\x6a'\n", "hex_ch.up")
+    assertEq(len(pHexCh.diags), 0)
+    assertTrue(hasDiagCode("a = c'\\uD800'\n", "ch_sur.up", "E_INVALID_ESCAPE", false))
+    sbUtf = StrBuf()
+    sbUtf.append("a = c'")
+    sbUtf.appendByte(byte(240)); sbUtf.appendByte(byte(128)); sbUtf.appendByte(byte(128)); sbUtf.appendByte(byte(128))
+    sbUtf.append("'\nb = c'")
+    sbUtf.appendByte(byte(224)); sbUtf.appendByte(byte(128)); sbUtf.appendByte(byte(128))
+    sbUtf.append("'\nc = c'")
+    sbUtf.appendByte(byte(128))
+    sbUtf.append("'\n")
+    scUtf = UsScanner(sbUtf.str(), "bad_utf_ch.up")
+    while scUtf.nextTok().kind != TokKind.EOF { pass }
+    assertTrue(len(scUtf.diags) >= 3)
+
+    # Error diagnostics: comments, strings, templates, regex, unexpected chars, numeric overflows
+    scErr1 = UsScanner("/* unterminated", "e1.us")
+    scErr1.nextTok()
+    assertTrue(len(scErr1.diags) > 0)
+    scErr2 = UsScanner("\"\"\"unterminated", "e2.us")
+    scErr2.nextTok()
+    assertTrue(len(scErr2.diags) > 0)
+    scErr3 = UsScanner("\"unterm\n", "e3.us")
+    scErr3.nextTok()
+    assertTrue(len(scErr3.diags) > 0)
+    scErr4 = UsScanner("`unterm", "e4.us")
+    scErr4.nextTok()
+    assertTrue(len(scErr4.diags) > 0)
+    scErr5 = UsScanner("/unterm\n", "e5.us")
+    scErr5.scanRegexFrom(0, 1, 1)
+    assertTrue(len(scErr5.diags) > 0)
+    scErr6 = UsScanner("\\", "e6.us")
+    scErr6.nextTok()
+    assertTrue(len(scErr6.diags) > 0)
+    scRx = UsScanner("/a[\\/b]c/gm", "rx.us")
+    rxt = scRx.scanRegexFrom(0, 1, 1)
+    assertEq(rxt.val, "/a[\\/b]c/gm")
+    stSave = scRx.saveState()
+    scRx.restoreState(stSave)
+
+    # Exponent underscore error & integer base overflows
+    scExp = UsScanner("x = 1e_5\ny = 1\n", "bad_exp.up")
+    while scExp.nextTok().kind != TokKind.EOF { pass }
+    assertTrue(len(scExp.diags) > 0)
+    scHex = UsScanner("x = 0x10000000000000000\n", "hex_ovf.up")
+    while scHex.nextTok().kind != TokKind.EOF { pass }
+    assertTrue(len(scHex.diags) > 0)
+    scBinOct = UsScanner("x = 0b10000000000000000000000000000000000000000000000000000000000000000\ny = 0o2000000000000000000000\n", "bin_oct_ovf.up")
+    while scBinOct.nextTok().kind != TokKind.EOF { pass }
+    assertTrue(len(scBinOct.diags) >= 2)
+
+    # Char/byte literals & UTF-8 codepoints (1/2/3/4-byte) + error paths
+    pOk = usParseSource("a = b'\\e' + c'é' + c'한' + c'😀'\n", "lex_utf8.up")
+    assertEq(len(pOk.diags), 0)
+    assertTrue(len(usParseSource("a = b'\\q'\n", "lex_bad_esc1.up").diags) > 0)
+    assertTrue(len(usParseSource("a = c'\\u{xyz}'\n", "lex_bad_esc2.up").diags) > 0)
+    assertTrue(len(usParseSource("a = b''\n", "lex_e1.up").diags) > 0)
+    assertTrue(len(usParseSource("a = b'ab'\n", "lex_e2.up").diags) > 0)
+    assertTrue(len(usParseSource("a = b'한'\n", "lex_e3.up").diags) > 0)
+    assertTrue(len(usParseSource("a = b'", "lex_e4.up").diags) > 0)
+    assertTrue(len(usParseSource("a = b'a", "lex_e5.up").diags) > 0)
+
+    # Invalid unicode escapes in strings
+    badEsc = [
+        "s = \"\\u{110000}\"\n",
+        "s = \"\\u{D800}\"\n",
+        "s = \"\\u{}\"\n",
+        "s = \"\\uZZZZ\"\n",
+        "s = \"\\uD800\"\n",
+        "s = \"\\u12\"\n"
+    ]
+    for ei in range(len(badEsc)) {
+        assertTrue(hasDiagCode(badEsc[ei], "bad_esc_" + str(ei) + ".up", "E_INVALID_ESCAPE", false))
+    }
+
+    # Triple-backtick raw templates & interpolation
+    pRaw = usParseSource("s = ```outer {`inner`} end```\nr = ```a\\nb{1 + 1}```\n", "raw_tmpl.up")
+    assertEq(len(pRaw.diags), 0)
+}
+
+test "frontend cov: parser full language matrix, types, decls, stmts, exprs, JSX" {
+    fullSrc = """
+import DefaultPkg from 'pkg-a'
+import DefaultPkg2, { a as aAlias, type TypeOnly } from 'pkg-b'
+import DefaultPkg3, * as nsB from 'pkg-c'
+import * as allC from 'pkg-d'
+import type { PureType } from 'pkg-e'
+import './app.css'
+import helperMod as hmod
+import x1, x2 as x2a from sub.mod
+
+export type Cond<T> = T extends str ? int : bool
+export type Inter = { readonly id: str; [k: str]: unknown; (x: int): str; m?(a: int): bool } & { extra: [int, str] }
+export type MapT<T> = { [K in keyof T]?: T[K] }
+export type PrimT = typeof DefaultPkg | keyof Inter | readonly int[] | Array[int|4] | (int, str) | ((a: int, ...r: str[]) => bool) | import('./x').Y<int> | -1 | true | false | nil | "lit" | () | []
+export interface BaseI<T = int> extends Record<str, T> {
+    readonly code: int
+    [idx: str]: unknown
+    "quoted-key"?: str
+    run<U>(v: U): T
+}
+
+@meta(k = "v", -5, -1.5, true, false, nil, a.b)
+export enum Status {
+    Neg = -1,
+    Ok = 0,
+    Done = "done"
+}
+
+export abstract class Animal<T> extends BaseObj implements BaseI<T> {
+    static count: int = 0
+    private readonly id?: str = "a"
+    constructor(public name: str, ...tags: str[]) {
+        super(name)
+        this.name = name
+    }
+    static async *genItems(n: int = 2) {
+        yield n
+        yield* [1, 2]
+    }
+    get label(): str { return this.name }
+    set label(v: str) { this.name = v }
+    func speak() -> str => this.name
+    side func steps() -> int { down 1 }
+}
+
+export default func mainEntry<T>(
+    { a, b: b2 = 1, ...rest }: { a: int; b?: int },
+    [h, , ...tail]: List<int>
+) -> int where T: Numeric {
+    debugger
+    pass
+    no NetErr, true
+    drop h
+    scope {
+        let p = 1, q: int = 2
+        p += 1; p -= 1; p *= 2; p /= 1; p %= 3; p &= 7; p |= 1; p ^= 2; p <<= 1; p >>= 1; p >>>= 1; p **= 2; p ??= 5; p &&= 6; p ||= 7
+        p++
+        --p
+        out { print(p) }
+        out print(q)
+    }
+    a1, a2 = 1, 2
+    t: int = (1, 2)[0]
+    arr = [1, ...[2, 3]]
+    obj = {
+        a,
+        "str-k": 1,
+        42: 2,
+        [a]: 3,
+        ...rest,
+        async *iter() { yield 1 },
+        get val() { return 1 },
+        set val(v) {},
+        ["cm"]() { return 2 }
+    }
+    fn1 = async (x: int): x is int => true
+    fn2 = <U,>(u: U) => ({ u })
+    fn3 = func(z: int) -> int { return z + 1 }
+    fn4 = x => x * 2
+    clsExpr = class { x: int = 1 }
+    v1 = a > 0 ? a : 0
+    v2 = a |> fn4
+    v3 = obj?.a ?? 0
+    v4 = arr?.[0]
+    v5 = fn4?.(2)
+    v6 = (fn4)(3)
+    v7 = typeof v1 == "int" && obj instanceof Object && "a" in obj
+    v8 = +1 + -1 + ~1 + !false
+    v9 = void 0
+    v10 = delete obj.a
+    v11 = (1, 2)
+    v12 = (a as int) satisfies int
+    v13 = v3!
+    v14 = 10 ~/ 3
+    v15 = new Animal<int>("dog", "t1")
+    v16 = import.meta
+    v17 = await import('./lazy')
+    v18 = tag`hello ${a} world ${b2}`
+    v19 = `plain ${a}`
+    v20 = List<int>()
+    v21 = Map<str, int>()
+    v22 = freeze([1, 2])
+    v23 = side v15.steps()
+    v24 = down v23
+    v25 = up fn3(5)
+
+    outer: for (let i = 0; i < 3; i++) {
+        if i == 1 => continue outer
+        else if i == 2 => break outer
+        else => pass
+    }
+    for (const item of arr) { print(item) }
+    for await (const ch of arr) { print(ch) }
+    for (const k in obj) { print(k) }
+    for idx, val in arr { print(idx, val) }
+    for r in range(1, 3) { print(r) }
+    do { a1 += 1 } while (a1 < 2)
+    while (a1 < 3) { a1 += 1 }
+
+    switch (a1) {
+        case 1:
+            print("one")
+            break
+        default:
+            print("other")
+    }
+
+    match a1 {
+        1, 2 => print("small")
+        n if n > 2 => print(n)
+        _ => print("rest")
+    }
+
+    with obj as res {
+        print(res)
+    }
+
+    try {
+        assert a1 > 0, "positive"
+        throw "err"
+    } catch (e: unknown) {
+        print(e)
+    } finally {
+        print("fin")
+    }
+
+    ui = <>
+        <App.Header key="k1" title="Hi" disabled data-x={1} {...obj}>
+            Hello
+            world
+            {a1}
+            <br />
+        </App.Header>
+    </>
+    return a1
+}
+
+export * from './re1'
+export * as nsRe from './re2'
+export { a1, a2 as a2Exp, type Cond } from './re3'
+export const CONST_VAL: int = 10
+export let LET_VAL = 20
+"""
+    p = usParseSourceWithOpts(fullSrc, "full.up", true)
+    assertEq(len(p.errs), 0)
+    reg = TypeRegistry()
+    tc = UsTypeChecker(p, reg)
+    tc.checkProgram()
+    assertTrue(len(p.nodes) > 50)
+
+    # Additional parser forms: declare global/module/const, arrow test, generic method call, tuple return, @c.extern
+    pSrc = """
+declare global {
+    const GLOBAL_VER: int
+}
+declare module "env" {
+    export function hostLog(s: str): nil
+}
+declare const DCONST: int
+func retTup(a: int, b: int) -> (int, int) {
+    if (a > 0 || b > 0) && a != b {
+        return a, b
+    }
+    return b, a
+}
+func callGen(obj: Box) -> int {
+    return obj.cast<int>(1)
+}
+test "arrow test" => x = 1
+"""
+    p2 = usParseSource(pSrc, "parser_cov.up")
+    assertEq(len(p2.tests), 1)
+
+    pBadCext = usParseSource("@deprecated\n@c.extern(lib = \"libc\") {\n  @inline\n  @c.extern(sym = \"x\")\n  priv func f1() -> int\n  badTok\n}\ninterface I2 { func b() -> int { return 1 } }\n", "cext_edge.up")
+    assertTrue(len(pBadCext.nodes) > 0)
+
+    # Tuple index edge, optional generic call, double optional, enum overflow
+    assertTrue(len(usParseSource("t = (1, 2)\nx = t.1e5", "bad_tup.up").diags) > 0)
+    assertEq(len(usParseSource("func f(x: str?) { _ = x?.to<Bytes>() }", "opt_gen.up").diags), 0)
+    assertTrue(len(usParseSource("func f(x: int??) {}", "opt2.up").diags) > 0)
+    assertTrue(len(usParseSource("enum E { A = 9223372036854775808 }", "enum1.up").diags) > 0)
+    assertTrue(len(usParseSource("enum E { A = 9223372036854775807, B }", "enum2.up").diags) > 0)
+
+    # us_types helper edge cases
+    assertEq(usNormalizeType("string"), "str")
+    assertEq(usNormalizeType("number"), "number")
+    assertEq(usNormalizeType("boolean"), "bool")
+    assertEq(usNormalizeType("void"), "nil")
+    assertTrue(usIsNumericType("int"))
+    assertFalse(usIsNumericType("str"))
+    assertEq(usStripOpt("int?"), "int")
+    assertEq(usListElemType("Array<str>"), "str")
+    assertEq(usListElemType("Array[int|4]"), "int")
+    assertEq(usListElemType("int"), "unknown")
+    assertTrue(usTypeContainsAny("List<any>"))
+    assertFalse(usTypeContainsAny("List<int>"))
+}
+
+test "frontend cov: adversarial syntax guards, nesting limits, @embed, malformed recovery" {
+    # 40-deep parenthesized type
+    sbP = StrBuf()
+    sbP.append("func f(x: ")
+    for i in range(40) { sbP.append("(") }
+    sbP.append("int")
+    for i in range(40) { sbP.append(")") }
+    sbP.append(") -> int { return x }\n")
+    assertEq(len(usParseSource(sbP.str(), "paren_type_40.up").errs), 0)
+    assertEq(len(usParseSource("func apply(f: ((int) -> int)) -> int { return f(1) }\n", "fn_sig.up").errs), 0)
+
+    # Malformed JSX streams
+    badJsx = [
+        "const x = <a<b>",
+        "const x = <div><span></div>",
+        "const x = <><a<b<c>",
+        "const x = <Foo a={1 + } b=\"unterm>",
+        "const x = <a b={<div><span>}></a>",
+        "const x = </closingOnly>",
+        "const x = <123></123>",
+        "const x = <a.b.c-d x={}/>"
+    ]
+    for i in range(len(badJsx)) {
+        pj = usParseSourceWithOpts(badJsx[i], "bad_jsx_" + str(i) + ".upx", true)
+        assertTrue(len(pj.nodes) >= 0)
+    }
+    assertTrue(hasDiagCode("const x = <div></span>\n", "bad_close.upx", "E_PARSE", true))
+
+    # @embed safety checks
+    assertTrue(hasDiagCode("s = @embed(\"/dev/zero\")\n", "emb_dev.up", "E_EMBED_NOT_FOUND", false))
+    assertTrue(hasDiagCode("s = @embed(\"//dev/zero\")\n", "emb_dev2.up", "E_EMBED_NOT_FOUND", false))
+    assertTrue(hasDiagCode("s = @embed(\"/tmp/../dev/zero\")\n", "emb_dev3.up", "E_EMBED_NOT_FOUND", false))
+    assertTrue(hasDiagCode("s = @embed(\"/proc/self/environ\")\n", "emb_proc.up", "E_EMBED_NOT_FOUND", false))
+    assertTrue(hasDiagCode("s = @embed(\".\")\n", "emb_dir.up", "E_EMBED_NOT_FOUND", false))
+    assertTrue(hasDiagCode("b = @embedBytes(\"/dev/null\")\n", "emb_devb.up", "E_EMBED_NOT_FOUND", false))
+
+    # Deep nesting guards (unary, pow, if, elif, arr pat, obj pat, JSX, declare)
+    sbU = StrBuf(); sbU.append("x = "); for i in range(350) { sbU.append("!") }; sbU.append("true\n")
+    assertTrue(hasDiagCode(sbU.str(), "deep_unary.up", "E_NESTING_LIMIT", false))
+    sbPow = StrBuf(); sbPow.append("x = 2"); for i in range(350) { sbPow.append(" ** 2") }; sbPow.append("\n")
+    assertTrue(hasDiagCode(sbPow.str(), "deep_pow.up", "E_NESTING_LIMIT", false))
+    sbIf = StrBuf(); for i in range(350) { sbIf.append("if (true) ") }; sbIf.append("1\n")
+    assertTrue(hasDiagCode(sbIf.str(), "deep_if.up", "E_NESTING_LIMIT", false))
+    sbElif = StrBuf(); sbElif.append("if false { 1 }"); for i in range(350) { sbElif.append(" else if false { 1 }") }; sbElif.append("\n")
+    assertTrue(hasDiagCode(sbElif.str(), "deep_elif.up", "E_NESTING_LIMIT", false))
+    sbArr = StrBuf(); sbArr.append("let "); for i in range(350) { sbArr.append("[") }; sbArr.append("x"); for i in range(350) { sbArr.append("]") }; sbArr.append(" = 1\n")
+    assertTrue(hasDiagCode(sbArr.str(), "deep_arr.up", "E_NESTING_LIMIT", false))
+    sbObj = StrBuf(); sbObj.append("let "); for i in range(350) { sbObj.append("{a:") }; sbObj.append("x"); for i in range(350) { sbObj.append("}") }; sbObj.append(" = 1\n")
+    assertTrue(hasDiagCode(sbObj.str(), "deep_obj.up", "E_NESTING_LIMIT", false))
+    sbJsx = StrBuf(); sbJsx.append("const x = "); for i in range(350) { sbJsx.append("<a>") }; sbJsx.append("ok"); for i in range(350) { sbJsx.append("</a>") }; sbJsx.append("\n")
+    assertTrue(hasDiagCode(sbJsx.str(), "deep_jsx.upx", "E_NESTING_LIMIT", true))
+    sbDecl = StrBuf(); for i in range(350) { sbDecl.append("declare ") }; sbDecl.append("const x = 1\n")
+    assertTrue(hasDiagCode(sbDecl.str(), "deep_decl.up", "E_NESTING_LIMIT", false))
+
+    # Malformed grammar recovery
+    malformed = [
+        "func 123() { }",
+        "class : { }",
+        "interface I { + - * }",
+        "match 1 { => 2, ) }",
+        "switch (x) { case : case 1: default: }",
+        "try { } catch () { } finally",
+        "for (let i = 0; ; ) { break",
+        "from x in where orderby select",
+        "const { a: [b, , { c = }] } = 1",
+        "import { , as , * } from",
+        "type T = (a: , b:) =>",
+        "x = 1 + * / 2",
+        "s = \"unterminated\n",
+        "s = `unterminated ${1 + `nested",
+        "/* unterminated block comment",
+        "func f(a: int = , b: ) {}"
+    ]
+    for i in range(len(malformed)) {
+        pm = usParseSourceWithOpts(malformed[i], "mal_" + str(i) + ".upx", true)
+        assertTrue(len(pm.errs) > 0 || len(pm.diags) > 0)
+    }
+}
+
+test "frontend cov: typechecker stdlib, inheritance, unions, narrowing, d_type, web DOM, and arity diagnostics" {
+    reg = TypeRegistry()
+    assertEq(usLoadDTypeFile(reg, "/nonexistent/path/missing.up.d.type", "x"), 0)
+    assertTrue(reg.hasSymbol("__global__", "console"))
+    assertFalse(reg.hasSymbol("missingMod", "nope"))
+    assertEq(reg.getSymbol("__global__", "console").name, "console")
+    usLoadDTypeSource(reg, """
+module "m_ext" {
+    func extFn(a: int) -> str
+    const EXT_NUM: int
+    interface ExtObj { id: str; calc(x: int): float }
+}
+declare interface Box<T> extends BaseBox {
+    value: T
+    map<U>(fn: (x: T) => U): Box<U>
+}
+declare function id<T>(x: T): T
+declare class Store<K, V> {
+    get(k: K): V
+}
+""", "m_ext.up.d.type", "m_ext")
+    assertTrue(reg.lookupModuleSymbol("m_ext", "id") >= 0)
+
+    # Inheritance, unions, optionals, aliases, imports, receivers, and errors
+    edgeSrc = """
+import DefSym from 'm_ext'
+import * as extNs from 'm_ext'
+import { extFn, EXT_NUM, type ExtObj } from 'm_ext'
+
+type NumOrStr = int | str
+type Theme = "light" | "dark"
+type AliasInt = int
+type Triple = Box<Box<Box<int>>>
+type DefGen<T = Box<int>> = T
+type ObjSig = { "k": int; bareProp; fn(a: int): a is int }
+type QType = typeof a.b
+type GenFn = <T>(x: T) => T
+type FixedA = Array[int|4]
+
+class Base {
+    v: int = 1
+    func getV() -> int => this.v
+}
+class Child : Base {
+    c: int = 2
+}
+class GrandChild : Child {
+    g: int = 3
+}
+enum Kind { A = 1, B = 2 }
+
+func int.addN(k: int) -> int => it + k
+func [int].sumAll() -> int => 0
+
+export const EX1 = 1, EX2 = 2
+
+func testGood(b: Base, u: NumOrStr, th: Theme, opt: int?, ai: AliasInt, p: Promise<int>, b1: Box<int>) -> int {
+    let ch: Base = new Child()
+    let gc: Base = new GrandChild()
+    let o1: int? = nil
+    let o2: int? = 5
+    let t1: Theme = "light"
+    let t2: NumOrStr = "ok"
+    let s1: str = extFn(EXT_NUM)
+    let f1: int = Math.floor(1.5)
+    let w: int = window.innerWidth
+    let k: Kind = Kind.A
+    let ch0: str = s1[0]
+    let xs: List<int> = [1, 2]
+    let lEmpty: List<int> = []
+    let x0: int = xs[0]
+    let xOpt: int? = xs?.[0]
+    let m1 = b.getV()
+    let r1 = (5).addN(3)
+    let cond = true ? 1 : nil
+    let cond2 = false ? nil : 2
+    let cond3 = true ? 1 : "s"
+    let q = from x in xs where x > 0 orderby x asc skip 0 take 1 select x
+    let aw = await p
+    let awNon = await 42
+    let p2: Promise<int> = p
+    let b2: Box<int> = b1
+    let st: { k: int } = { k: 1 }
+    xs[0] = 9
+    for item in xs { _ = item }
+    for (i = 0; i < 1; i++) { }
+    try { _ = n1 } catch { _ = 0 }
+    return m1 + r1 + f1 + w + x0 + len(q) + aw
+}
+
+class BadField {
+    n: int = "wrong"
+}
+func badRet() -> int {
+    return "not_int"
+}
+func badCases() -> nil {
+    let x: int = 1
+    x = "nope"
+    let badSat = "hi" satisfies int
+    let rBad = (5).addN("bad")
+    let cAsOther: str = new GrandChild()
+    let badUnion: int | bool = "bad"
+    badTyped: int = "wrong"
+}
+async func* bareYield() {
+    yield
+}
+"""
+    pEdge = usParseSource(edgeSrc, "types_edge.up")
+    assertEq(len(pEdge.errs), 0)
+    dEdge = usCheckProgram(pEdge, reg)
+    assertTrue(len(dEdge) >= 5)
+
+    # Full stdlib typecheck
+    tcSrc = """
+import bytes
+import crypto
+import date
+import random
+import math
+import json
+import strings
+import path
+import file
+import os
+import io
+import process
+import http
+import net
+import chan
+import regex
+import encoding
+import compress
+import toml
+import yaml
+import csv
+
+class PipeBox {
+    func inc(x: int) -> int => x + 1
+}
+
+func checkAllStdlib() -> int {
+    b: Bytes = bytes.alloc(8)
+    _ = b.set(0, 65).fill(1).copyFrom(0, b, 0, 1).slice(0, 4).concat(b).xor(b)
+    _ = b.writeU16Le(0, 1).writeF32Le(0, 1.0).setF32(0, 1.0).setU32(0, 1).setI32(0, -1)
+    s1: str = b.toStr() + b.toHex() + bytes.toStr(b) + bytes.toHex(b)
+    eq1: bool = b.equals(b)
+    f1: float = b.readF32Le(0) + b.readF32Be(0) + b.readF64Le(0) + b.readF64Be(0) + b.getF32(0)
+    i1: int = b.len() + b.get(0) + bytes.fnv1a64(b)
+
+    bb: ByteBuf = bytes.buf(16)
+    _ = bb.push(1).pushStr("a").pushBytes(b)
+    i2: int = bb.len() + bb.cap() + bb.get(0)
+    b2: Bytes = bb.toBytes()
+    s2: str = bb.toStr()
+
+    d: Date = date.of(2024, 1, 1, 0, 0, 0)
+    d2: Date = d.addDays(1).addSeconds(5)
+    s3: str = d2.iso() + d2.formatDate() + d2.formatTime()
+    i3: int = d2.year() + d2.diffSeconds(d)
+
+    random.seed(1)
+    rb: Bytes = random.bytes(4)
+    rf: float = random.float() + random.rangeFloat(0.0, 1.0)
+    rbl: bool = random.bool()
+    ri: int = random.u64() + random.int(0, 5)
+
+    si: int = strings.utf8ByteLen(65) + strings.charWidth(65) + strings.levenshtein("a", "b") + strings.fnv1a64("a")
+    ss: str = strings.padLeft("1", 2, "0") + strings.padRight("1", 2, "0") + strings.fromCodePoint(65)
+    pb: bool = path.isAbs("/")
+    ps: str = path.join("a", "b")
+
+    cb1: bool = crypto.constEqBytes(b, b) && crypto.aeadVerifyBytes(b, b, b, b)
+    cs1: str = crypto.sha256HexBytes(b) + crypto.sha256("a")
+    cby: Bytes = crypto.sha256Bytes(b)
+    cby2: Bytes = crypto.pbkdf2Sha256(b, b, 1, 16)
+    cby3: Bytes = crypto.randomBytes(8)
+
+    eb: Bytes = encoding.base64DecodeBytes("QQ==")
+    ei: int = encoding.utf8Len("hi")
+    ebl: bool = encoding.utf8Valid("hi")
+    es: str = encoding.base64EncodeBytes(b)
+
+    ci: int = compress.crc32("a") + compress.adler32("a") + compress.xxhash64("a")
+    cl: List<str> = compress.zipList(b)
+    cby4: Bytes = compress.gzipCompressBytes(b)
+
+    fs1: str = file.tempDir() + file.readAll("a") + file.readLink("a")
+    fb1: Bytes = file.readBytes("a")
+    fl1: List<str> = file.listDir(".")
+    fi1: int = file.size("a") + file.append("a", "b")
+    fbl: bool = file.exists("a")
+
+    oi1: int = os.pid() + os.ppid() + os.cpuCount() + os.rssBytes()
+    obl: bool = os.hasEnv("PATH") && os.setEnv("A", "B") && os.unsetEnv("A")
+    oa: List<str> = os.args()
+    os1: str = os.platform() + os.arch() + os.homeDir() + os.lookPath("sh")
+
+    ios: str = io.readLine() + io.readAll()
+    iob: Bytes = io.readAllBytes()
+    iob2: Bytes = io.readExact(1)
+    iobl: bool = io.stdinReady(0)
+    ioi: int = io.writeBytes(b)
+    io.flush()
+
+    ns1: str = net.resolve("127.0.0.1")
+    nb1: Bytes = net.readBytesFd(0, 1)
+    ni1: int = net.closeFd(-1)
+
+    mbl: bool = math.isNaN(1.0) || math.isInf(1.0) || math.isFinite(1.0)
+    mi1: int = math.floatToBits(1.0) + math.f32ToBits(1.0)
+    mf1: float = math.bitsToFloat(0) + math.pi()
+
+    tj: Json = toml.parse("a = 1")
+    yj: Json = yaml.parse("a: 1")
+    cj: Json = csv.parse("a,b\\n1,2")
+    ts1: str = toml.stringify(tj) + yaml.stringify(yj) + csv.stringify(cj) + csv.stringifyTsv(cj) + json.quote("x")
+    jb: bool = tj.isValid() && tj.has("a") && tj.asBool() && tj.isNull()
+    js: str = tj.kind() + tj.asStr() + tj.stringify()
+    ji: int = tj.len() + tj.asInt()
+    jf: float = tj.asFloat()
+    jk: List<str> = tj.keys()
+    _ = tj.get("a").setStr("k", "v")
+
+    re: Regex = regex.compile("a+")
+    reb: bool = re.isValid() && re.isMatch("aa") && regex.isMatch("a", "a")
+    rei: int = re.findIndex("aa") + re.count("aa")
+    res: str = re.find("aa") + regex.find("a", "a")
+
+    sp: StrSpan = "hello".readN(0, 3)
+    spi: int = sp.len() + sp.byteAt(0) + sp.indexOf("e")
+    spb: bool = sp.startsWith("h") && sp.endsWith("l") && sp.contains("e")
+    sps: str = sp.toStr() + sp.trim()
+    tb: Bytes = "hi".toBytes()
+
+    pr: ProcessResult = process.run(["true"])
+    pri: int = pr.code()
+    prb: bool = pr.ok() && pr.timedOut()
+    prs: str = pr.stdout() + pr.stderr()
+    cp: ChildProcess = process.spawn(["cat"])
+    cpi: int = cp.pid() + cp.write("a") + cp.writeBytes(b) + cp.wait()
+    cpb: bool = cp.alive() && cp.kill()
+    cps: str = cp.read(4) + cp.readStderr(4) + cp.readLine()
+    cp.closeStdin()
+    _ = process.exec("true")
+    _ = process.capture("true")
+
+    hr: HttpResponse = http.request("GET", "http://127.0.0.1:1/")
+    hr2: HttpResponse = http.getUrl("http://127.0.0.1:1/")
+    hr3: HttpResponse = http.postUrl("http://127.0.0.1:1/", "x")
+    _ = http.putUrl("http://127.0.0.1:1/", "a")
+    _ = http.patchUrl("http://127.0.0.1:1/", "a")
+    _ = http.deleteUrl("http://127.0.0.1:1/")
+    _ = http.downloadFile("http://127.0.0.1:1/", "/tmp/x")
+    hri: int = hr.status()
+    hrb: bool = hr.ok()
+    hrby: Bytes = hr.bodyBytes()
+    hrs: str = hr.body() + hr.header("x") + hr.headersRaw()
+
+    ch: Chan = chan.new(2)
+    _ = ch.send(1).close()
+    _ = chan.send(ch, 2)
+    chi: int = ch.recv() + chan.recv(ch)
+    chb: bool = ch.isClosed() && chan.isClosed(ch)
+
+    tk: CancelToken = CancelToken()
+    _ = tk.afterMs(10).trigger()
+    tkb: bool = tk.isCancelled()
+
+    fg: FlowGroup = FlowGroup()
+    _ = fg.chan(2)
+    _ = fg.token()
+    _ = fg.cancel()
+    fgi: int = fg.count() + fg.doneCount() + fg.waitAny()
+    fgl: List<unknown> = fg.waitAll()
+
+    p0 = Ptr.null()
+    p1 = Ptr.fromAddr(0)
+    _ = p0
+    _ = p1
+    println("hi")
+    _ = randInt(1, 10)
+    _ = randFloat()
+
+    pbx = PipeBox()
+    pv1 = 5 |> pbx.inc
+    pv2 = pbx.inc <| pv1
+    pv3 = ((v: int) => v + 1) <| pv2
+    return i1 + i2 + i3 + ri + si + ci + fi1 + oi1 + ioi + ni1 + mi1 + ji + rei + spi + pri + cpi + hri + chi + fgi + pv3
+}
+"""
+    pTc = usParseSource(tcSrc, "v05_tc_all.up")
+    assertEq(len(pTc.diags), 0)
+    assertEq(len(usCheckProgram(pTc, TypeRegistry())), 0)
+
+    # Web DOM mode typecheck
+    webSrc = """
+func handle(ev: Event, el: HTMLElement, inp: HTMLInputElement, res: Response, url: URL) -> str {
+    ev.preventDefault()
+    _ = ev.detail
+    _ = el.offsetHeight + el.scrollTop
+    el.addEventListener("click", (e: MouseEvent) => { _ = e.clientX }, { passive: true })
+    window.addEventListener("resize", () => {}, { passive: true })
+    window.scrollTo(0, 0)
+    _ = Math.min(1, 2, 3) + Math.max(4, 5, 6) + Math.pow(2, 3)
+    _ = navigator.standalone
+    _ = res.status + (res.ok ? 1 : 0)
+    _ = url.searchParams.get("q")
+    return inp.value
+}
+"""
+    pWeb = usParseSource(webSrc, "dom_check.up")
+    assertEq(len(pWeb.diags), 0)
+    assertEq(len(usCheckProgramWeb(pWeb, TypeRegistry())), 0)
+
+    # Narrowing, Ptr/Set/Tuple/TryProp/Array.push, interface assignability, and stdlib E_ARITY
+    narSrc = """
+func narrowExtra(a: str?, b: int | str) -> int {
+    if nil != a { return len(a) }
+    if nil == a {
+        if b is str { return len(b) }
+        if b is int { return b }
+        return 0
+    } else {
+        return len(a)
+    }
+}
+func checkTruthyOpt(s: str?) -> int {
+    if s { return len(s) }
+    return 0
+}
+func okV054(x: int?) -> int? {
+    s = {1, 2, 3}
+    a, b = (42, "ok")
+    _ = s
+    _ = a
+    _ = b
+    return x?
+}
+"""
+    pNar = usParseSource(narSrc, "nar.up")
+    assertEq(len(pNar.diags), 0)
+    assertEq(len(usCheckProgram(pNar, TypeRegistry())), 0)
+
+    # Error checks: tryprop in non-opt return, Array.push, E_ARITY across stdlib
+    dTry = usCheckProgram(usParseSource("func f(x: int?) -> int { return x? }", "bad_try.up"), TypeRegistry())
+    assertTrue(len(dTry) > 0)
+    dArr = usCheckProgram(usParseSource("func f(a: Array[int|3]) { a.push(1) }", "bad_arr.up"), TypeRegistry())
+    assertTrue(len(dArr) > 0)
+
+    arityBad = [
+        "import file\nfunc main() { _ = file.copy(\"only_one\") }\n",
+        "import file\nfunc main() { _ = file.writePtr(\"a\", Ptr.null()) }\n",
+        "import file\nfunc main() { _ = file.exists() }\n",
+        "import file\nfunc main() { _ = file.tempDir(\"x\") }\n",
+        "import bytes\nfunc main() { _ = bytes.alloc() }\n",
+        "import bytes\nfunc main() { _ = bytes.concat(bytes.alloc(1)) }\n",
+        "import bytes\nfunc main() { _ = bytes.slice(bytes.alloc(1), 0) }\n",
+        "func main() { _ = Ptr.null(1) }\n",
+        "func main() { _ = Ptr.fromAddr() }\n",
+        "import process\nfunc main() { _ = process.kill(1) }\n",
+        "import process\nfunc main() { _ = process.isAlive() }\n",
+        "import compress\nfunc main() { _ = compress.crc32Custom(bytes.alloc(1), 1) }\n",
+        "import compress\nfunc main() { _ = compress.inflateBounded(bytes.alloc(1)) }\n",
+        "import compress\nfunc main() { _ = compress.crc32() }\n",
+        "import http\nfunc main() { _ = http.downloadFile(\"http://127.0.0.1/\") }\n",
+        "import http\nfunc main() { _ = http.getUrl() }\n",
+        "import http\nfunc main() { _ = http.postUrl() }\n",
+        "import os\nfunc main() { _ = os.umask() }\n",
+        "import os\nfunc main() { _ = os.pid(1) }\n"
+    ]
+    for ai in range(len(arityBad)) {
+        pBad = usParseSource(arityBad[ai], "v057_arity_" + str(ai) + ".up")
+        assertEq(len(pBad.diags), 0)
+        tcBad = UsTypeChecker(pBad, TypeRegistry())
+        tcBad.checkProgram()
+        hasArity = false
+        for di in range(len(tcBad.diags)) {
+            if tcBad.diags[di].code == "E_ARITY" { hasArity = true }
+        }
+        assertTrue(hasArity)
+    }
+
+    # Deep 20-level class hierarchy + interface assignability + nested any rejections
+    sbStaticH = StrBuf()
+    sbStaticH.append("class S0 { v: int; func init(v: int) { this.v = v }; func get() -> int { return this.v } }\n")
+    for lv in range(1, 21) {
+        sbStaticH.append("class S" + str(lv) + " : S" + str(lv - 1) + " { func init(v: int) { this.v = v } }\n")
+    }
+    sbStaticH.append("func useDeep(x: S20) -> int { y = x as S0; return y.get() + x.v }\n")
+    pDeep = usParseSource(sbStaticH.str(), "deep_st.up")
+    assertEq(len(pDeep.errs), 0)
+    assertEq(len(usCheckProgram(pDeep, TypeRegistry())), 0)
+
+    badStatic = [
+        "let x: any = 1\n",
+        "let x: any? = nil\n",
+        "func g(f: (any) -> int) -> int { return 0 }\n",
+        "let a: Array[any|4] = [1, 2, 3, 4]\n",
+        "let b: List<any?> = []\n"
+    ]
+    for bi in range(len(badStatic)) {
+        ps = usParseSource(badStatic[bi], "bad_st_" + str(bi) + ".up")
+        assertTrue(len(usCheckProgram(ps, TypeRegistry())) > 0)
+    }
+}
+
+test "frontend cov: deep parser branches (entities, generics split, types, decls, stmts, exprs, templates, upquery, d_type)" {
+    # 1. upx_d_type: fresh global lookup & interface modifiers / call-sig / index-sig
+    regFresh = TypeRegistry()
+    assertTrue(regFresh.hasSymbol("__global__", "window"))
+    cntD = usLoadDTypeSource(regFresh, """
+interface RichD {
+    readonly a: int
+    static b: str
+    public c: bool
+    func f(): int
+    new (x: int): RichD
+    (x: int): str
+    <T>(v: T): T
+    [k: str]: int
+}
+""", "rich.up.d.type", "rich")
+    assertTrue(cntD >= 1)
+
+    # 2. upx_parser: HTML entities + generic '>' split on >=, >>=, >>>= + parsePipeExpr + parseIfExpr
+    assertEq(usDecodeJsxEntities("&euro;&pound;&yen;&check;"), "€£¥✓")
+    pSplit = usParseSource("let a: Box<int>=1\nlet b: Box<Box<int>>=1\nlet c: Box<Box<Box<int>>>=1\n", "split_gt.up")
+    assertTrue(len(pSplit.nodes) > 0)
+    pDirect = UsParser("1 + 2", "direct.up")
+    assertTrue(pDirect.parsePipeExpr() >= 0)
+
+    # 3. upx_parser_types: conditional with non-opt ext, expr-position types (int[], T[K], T?, A & B, | A), infer, literals, Box<int>.Inner, bad Array size, deep conditional/paren nesting
+    tSrc = """
+type CondExact<T> = T extends (str) ? int : bool
+type Unpack<T> = T extends Box<infer R> ? R : int
+type NumLitT = 1
+type QualGen = Box<int>.Inner
+type BadArrSz = Array[int|foo]
+func exprTypes(x: unknown) {
+    _ = x as int[]
+    _ = x as Box[str]
+    _ = x as int?
+    _ = x as Foo & Bar
+    _ = x as | Foo | Bar
+    _ = x as & Foo
+    _ = x as record
+}
+"""
+    pTypes = usParseSource(tSrc, "types_deep.up")
+    assertTrue(len(pTypes.nodes) > 0)
+    assertTrue(len(usParseSource("type BadNeg = -", "bad_neg.up").diags) > 0)
+    sbCond = StrBuf(); sbCond.append("type D<T> = ")
+    for i in range(265) { sbCond.append("T extends (int) ? ") }
+    sbCond.append("int")
+    for i in range(265) { sbCond.append(" : int") }
+    assertHasDiag(sbCond.str(), "deep_cond.up", "E_NESTING_LIMIT", false)
+    sbPT = StrBuf(); sbPT.append("type P = ")
+    for i in range(265) { sbPT.append("(") }
+    sbPT.append("int")
+    for i in range(265) { sbPT.append(")") }
+    assertHasDiag(sbPT.str(), "deep_pt.up", "E_NESTING_LIMIT", false)
+
+    # 4. upx_parser_decl & upx_parser_stmt: vis mods, from..import, export type {}, interface multi-extends/type/arrow, class multi-impl/where/type/computed/str, side func, pred return, nil arrow, destructuring defaults, stmts
+    declStmtSrc = """
+from modA import { x1, x2 }
+from modB import * as nsB
+import a1, a2 as a2x from modC
+pub func pubFn(...rest: int) -> nil => print(rest)
+priv class PrivCls : BaseA, Iface1, Iface2 where T: A + B, U: C {
+    type Elem = int
+    [compKey](): int { return 1 }
+    "strMethod"(): int { return 2 }
+}
+prot const PROT_K = 1
+class ImplCls implements I1, I2 {}
+export type { CondExact }
+export vTop = 1
+interface MultiI extends I1, I2 {
+    type Item = int
+    func m() -> int => 1
+}
+enum MinE {
+    Min = -9223372036854775808
+}
+side func topSide() -> int { down 1 }
+func isStrPred(x: unknown): x is str { return true }
+test "block test" {
+    a = 1
+}
+func stmtMatrix(xs: List<int>, obj: unknown, c: bool) -> (int, int) {
+    get = 1
+    p = 1, q = 2
+    type LocalT = int
+    func localFn() -> int { return 1 }
+    @inline
+    v = localFn()
+    let { da = 1 } = obj
+    let [db = 2] = xs
+    if c ? true : false {
+        _ = da + db + v
+    }
+    switch v {
+        case 1: break
+        default: break
+    }
+    for (let it: int of xs) { _ = it }
+    for (let kk in obj) { _ = kk }
+    for ri in 0..10 + 1 { _ = ri }
+    { @inline }
+    return p, q
+}
+"""
+    pDS = usParseSource(declStmtSrc, "decl_stmt.up")
+    if len(pDS.funcs) < 4 { throw "pDS.funcs=" + str(len(pDS.funcs)) + " errs=" + str(len(pDS.errs)) }
+    if len(pDS.tests) < 1 { throw "pDS.tests=" + str(len(pDS.tests)) }
+
+    # Error branches in decl/stmt
+    assertHasDiag("\"a\" \"b\"\n", "adj_top.up", "E_ADJACENT_LITERAL", false)
+    assertHasDiag("func f() { \"a\" \"b\" }\n", "adj_blk.up", "E_ADJACENT_LITERAL", false)
+    assertHasDiag("func f() { try { x = 1 } }\n", "try_no_catch.up", "E_PARSE", false)
+    assertTrue(len(usParseSource("func f() { switch x { bad } }\n", "sw_bad.up").nodes) > 0)
+    pForNoIn = usParseSource("func f() { for i, v from xs {} }\n", "for_no_in.up")
+    assertTrue(len(pForNoIn.diags) > 0)
+    sbBlk = StrBuf(); sbBlk.append("func f() { ")
+    for i in range(265) { sbBlk.append("{ ") }
+    sbBlk.append("x = 1")
+    for i in range(265) { sbBlk.append(" }") }
+    sbBlk.append(" }\n")
+    assertHasDiag(sbBlk.str(), "deep_blk.up", "E_NESTING_LIMIT", false)
+
+    # 5. upx_parser_expr: pipes, -I64_MIN / I64_MIN overflow, new chains, spread args, trailing lambdas in conds & generics, if-exprs, multiline JSX ternary, template filters/debug/align, JSX errors, container arity, freeze prefix, upquery errors, @embed edges, object/set literals
+    exprSrc = """
+func exprMatrix(xs: List<int>, ys: List<int>, s: str, o: unknown, cond: bool) {
+    # Pipes with Call, lambda, reverse pipe with Call & Ident
+    p1 = 1 |> add(2)
+    p2 = 1 |> (x => x + 1)
+    p3 = add(1) <| 2
+    p4 = add <| 2
+    p5 = -9223372036854775808
+    p6 = new o.Cls[0](...xs)
+
+    # Trailing lambdas: empty arrow, multi-stmt, cond header, generic calls & methods & static generic type
+    t1 = xs.map { => 1 }
+    t2 = xs.map { a = 1; a + 2 }
+    if xs.any { it > 0 } { _ = 1 }
+    if xs.filter(1) { it > 0 } { _ = 1 }
+    t3 = f<int>() { it }
+    t4 = o.m<int>() { it }
+    t5 = (getFn())<int>() { it }
+    t6 = Box<int>.create()
+    t7 = (getFn())() { it }
+
+    # If-expressions (nested else-if)
+    ie = if cond { 1 } else if !cond { 2 } else { 3 }
+
+    # Template debug `=`, all pipe filters, format alignment + post-format pipe filters
+    tpl1 = `{s=} {s | len} {s | replace("a", "b")} {s | padLeft(5)} {s | padLeft(5, "0")} {s | padRight(5)} {s | padRight(5, ".")} {s | truncate(3)} {s | quote} {s | upper} {s | lower} {s | trim} {s | default("x")}`
+    tpl2 = `{s:0>5} {s:0>5 | upper} {s:0>5 | padRight(8, ".")} {s:0<4} {s:0^4} {s:0=4}`
+
+    # Prefix freeze & UpQuery cross join
+    fz = freeze xs
+    uq = from x in xs from y in ys select x + y
+
+    # Object / Set literal forms
+    o1 = { m(): int { return 1 }, (1 + 1): 2 }
+    s1 = { (1 + 1), (2 + 2) }
+    s2 = { "a", "b" }
+    s3 = { 1.5, 2.5 }
+    s4 = { p1, p2 }
+    _ = p1; _ = p2; _ = p3; _ = p4; _ = p5; _ = p6; _ = t1; _ = t2; _ = t3; _ = t4; _ = t5; _ = t6; _ = t7; _ = ie
+    _ = tpl1; _ = tpl2; _ = fz; _ = uq; _ = o1; _ = s1; _ = s2; _ = s3; _ = s4
+}
+"""
+    pEx = usParseSource(exprSrc, "expr_cov.up")
+    assertEq(len(pEx.errs), 0)
+
+    # Multiline JSX ternary & JSX attr element & fragment mismatch & unclosed JSX expr
+    jsxTern = """
+const ui = cond ?
+    <div>
+        <span />
+    </div>
+    : <p a=<B/> >no</p>
+const ui2 = cond ? (cond ? 1 : 2) : 3
+"""
+    pJt = usParseSourceWithOpts(jsxTern, "jsx_tern.upx", true)
+    assertEq(len(pJt.errs), 0)
+    assertHasDiag("const x = <></div>\n", "frag_mis.upx", "E_PARSE", true)
+    assertHasDiag("const x = <div>{1</div>\n", "jsx_uncl.upx", "E_PARSE", true)
+
+    # Container arity, I64_MIN positive overflow, UpQuery parse errors, @embed errors
+    assertHasDiag("x = Map<int>()\n", "map_ar.up", "E_TYPE_ARITY", false)
+    assertHasDiag("x = List<int, str>()\n", "lst_ar.up", "E_TYPE_ARITY", false)
+    assertHasDiag("x = 9223372036854775808\n", "i64_ovf.up", "E_INT_OVERFLOW", false)
+    assertHasDiag("x = from a in xs join b in ys select a\n", "uq_j.up", "E_PARSE", false)
+    assertHasDiag("x = from a in xs left join b in ys select a\n", "uq_lj.up", "E_PARSE", false)
+    assertHasDiag("x = from a in xs group a select a\n", "uq_g.up", "E_PARSE", false)
+    assertHasDiag("x = from a in xs where a > 0\n", "uq_s.up", "E_PARSE", false)
+    assertHasDiag("x = @embed(123)\n", "emb_int.up", "E_PARSE", false)
+    assertHasDiag("x = @embed(\"../CON\")\n", "emb_rel.up", "E_EMBED_NOT_FOUND", false)
+    assertHasDiag("x = @embed(\"CON\")\n", "emb_con.up", "E_EMBED_NOT_FOUND", false)
+    assertHasDiag("x = @bogus(1)\n", "emb_bog.up", "E_PARSE", false)
+
+    # Deep nesting guards for pipe, await, down, if-expr
+    sbPipe = StrBuf(); sbPipe.append("x = 1")
+    for i in range(265) { sbPipe.append(" <| 1") }
+    assertHasDiag(sbPipe.str(), "deep_pipe.up", "E_NESTING_LIMIT", false)
+    sbAw = StrBuf(); sbAw.append("x = ")
+    for i in range(265) { sbAw.append("await ") }
+    sbAw.append("p\n")
+    assertHasDiag(sbAw.str(), "deep_aw.up", "E_NESTING_LIMIT", false)
+    sbDn = StrBuf(); sbDn.append("x = ")
+    for i in range(265) { sbDn.append("down ") }
+    sbDn.append("f\n")
+    assertHasDiag(sbDn.str(), "deep_dn.up", "E_NESTING_LIMIT", false)
+    sbIe = StrBuf(); sbIe.append("x = if a { 1 }")
+    for i in range(265) { sbIe.append(" else if a { 1 }") }
+    sbIe.append(" else { 0 }\n")
+    assertHasDiag(sbIe.str(), "deep_ie.up", "E_NESTING_LIMIT", false)
+}

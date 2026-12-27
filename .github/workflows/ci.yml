@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.9"
+  UP_VERSION: "0.5.10"
 
 jobs:
   build-and-test:
@@ -37,12 +37,6 @@ jobs:
           ref: main
           path: up
 
-      - name: Checkout upx frontend into up/upx
-        uses: actions/checkout@v7
-        with:
-          repository: KennethanCeyer/upx
-          path: up/upx
-
       - name: Checkout uptrans into up/uptrans
         uses: actions/checkout@v7
         with:
@@ -53,7 +47,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install standalone up v0.5.9 (Unix)
+      - name: Install standalone up v0.5.10 (Unix)
         if: runner.os != 'Windows'
         working-directory: up
         shell: bash
@@ -63,7 +57,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.9 (Windows)
+      - name: Install standalone up v0.5.10 (Windows)
         if: runner.os == 'Windows'
         working-directory: up
         shell: pwsh
@@ -82,7 +76,7 @@ jobs:
         working-directory: up/uptrans
         shell: bash
         run: |
-          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
             up lint src/ plugins/ tests/
 
       - name: Lint uptrans source and tests (Windows)
@@ -91,7 +85,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
+          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../src"
           & up.exe lint src/ plugins/ tests/
           if ($LASTEXITCODE -ne 0) { throw "up lint failed on Windows (exit $LASTEXITCODE)" }
 
@@ -100,7 +94,7 @@ jobs:
         working-directory: up/uptrans
         shell: bash
         run: |
-          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
             up build -O3 --no-cache -o "$HOME/.local/bin/uptrans" src/main.up
           uptrans version
 
@@ -110,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
+          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../src"
           $UptransOut = Join-Path $env:LOCALAPPDATA "up\bin\uptrans.exe"
           & up.exe build -O3 --no-cache -o $UptransOut src/main.up
           if ($LASTEXITCODE -ne 0) { throw "Failed to build uptrans.exe (exit $LASTEXITCODE)" }
@@ -121,7 +115,7 @@ jobs:
         working-directory: up/uptrans
         shell: bash
         run: |
-          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../src \
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
             up test --coverage --min-coverage 95 --no-cache tests/
 
       - name: Run full uptrans test suite with >=95% coverage gate (Windows)
@@ -130,6 +124,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../upx/src;../src"
+          $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../src"
           & up.exe test --coverage --min-coverage 95 --no-cache tests/
           if ($LASTEXITCODE -ne 0) { throw "uptrans test suite failed on Windows (exit $LASTEXITCODE)" }

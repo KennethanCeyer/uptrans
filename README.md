@@ -43,14 +43,13 @@ wget -qO- https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.
 curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | UPTRANS_VERSION=v0.3.2 sh
 ```
 
-Build manually from source with standalone [`up` v0.5.2](https://uplang.dev):
+Build manually from source with standalone [`up` v0.5.9](https://uplang.dev):
 
 ```bash
-git clone --depth 1 --branch v0.5.2 https://github.com/KennethanCeyer/up.git
-git clone --depth 1 https://github.com/KennethanCeyer/upx.git
+git clone --depth 1 --branch v0.5.9 https://github.com/KennethanCeyer/up.git
 git clone --depth 1 https://github.com/KennethanCeyer/uptrans.git
 cd uptrans
-UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../upx/src:../up/src \
+UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../up/src \
   up build -O3 -o ~/.local/bin/uptrans src/main.up
 ```
 
