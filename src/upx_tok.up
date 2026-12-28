@@ -8,25 +8,17 @@ import TokKind, Tok, tokKeywordKind, tokKindName from token
 enum UsTok {
     StrictEq = 200
     StrictNe
-    UShr
-    UShrAssign
-    PowAssign
-    FloorDivAssign
-    Nullish
     NullishAssign
-    OptChain
     AndLogAssign
     OrLogAssign
     Inc
     Dec
-    RangeDot
     Regex
     TmplFull
     TmplHead
     TmplMid
     TmplTail
     JsxText
-    JsxCloseTag
 
     KwExport = 250
     KwDefault
@@ -131,7 +123,6 @@ func usIsAssignOp(k: int) -> bool {
     if k >= TokKind.AddAssign && k <= TokKind.ModAssign { return true }
     if k >= TokKind.AndAssign && k <= TokKind.XorAssign { return true }
     if k == TokKind.ShlAssign || k == TokKind.ShrAssign || k == TokKind.UshrAssign || k == TokKind.FloorDivAssign || k == TokKind.PowAssign { return true }
-    if k == UsTok.UShrAssign || k == UsTok.PowAssign || k == UsTok.FloorDivAssign { return true }
     if k == UsTok.NullishAssign || k == UsTok.AndLogAssign || k == UsTok.OrLogAssign { return true }
     return false
 }

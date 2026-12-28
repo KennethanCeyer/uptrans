@@ -7,13 +7,14 @@ import os
 import process
 import crypto
 import loaderDirOf from loader
+import UsNode from upx_ast
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgramWeb from upx_types
 import usEmitJsWithOpts from js_emit
 import SourceMapBuilder, SmSegment, SmLineCursor, SmVlqStream, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, smAppendJsonEscape, jsUpdateLexState from sourcemap
 import jsxEscapeStr from jsx_plugin
-import interopNormalizePath, interopStripJsExt from js_interop
+import interopLoadTypes, interopNormalizePath, interopStripJsExt from js_interop
 import assetProcessCss, assetBaseName, assetDedupeCssRules, assetMinifyCss from asset_pipeline
 import BundleOptions, BundleResult, ModuleGraph, bgParseAny from bundle_graph
 import TreeShakeResult, SplitPlan, SplitChunk, ModHoistMeta, bundleTreeShakeGraph, bundlePlanChunks, bundleMinifyJsLine, boIsJsReserved, boBase54Name, bundleCollectUsedIdentsFast, bundleMangleScopeHoistFast, boTryFuncToArrow, bundleAnalyzeModForHoist, bundleCheckScopeHoistCollectLines from bundle_opt
@@ -143,6 +144,12 @@ func bundleCompileChunkMemEx(payload: str, outBase: str, rootSlash: str, project
         p = bgParseAny(src, mp)
         if len(p.errs) > 0 { return "ERR\n" + p.errs[0] }
         if strictTypes {
+            for si in range(len(p.stmts)) {
+                imp = p.nodes[p.stmts[si]]
+                if imp.kind == UsNode.UsImportDecl && imp.s1 != "" {
+                    interopLoadTypes(reg, mp, imp.s1, projectRoot)
+                }
+            }
             td = usCheckProgramWeb(p, reg)
             if len(td) > 0 { return "ERR\n" + td[0].code + ": " + td[0].msg }
         }

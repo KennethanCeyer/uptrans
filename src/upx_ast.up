@@ -31,7 +31,6 @@ enum UsNode {
     JsxAttr
     JsxTextNode
     JsxExprNode
-    PipeExpr
     RangeExpr
     FuncExpr
     AssignExpr

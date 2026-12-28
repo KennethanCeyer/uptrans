@@ -109,7 +109,7 @@ func usParseIdentStmt(p: UsParser, t: Tok) -> int {
         fe = p.addNode(NodeKind.FreezeExpr, "", "", 0, ev, -1, -1, t)
         return p.addNode(NodeKind.ExprStmt, "", "", 0, fe, -1, -1, t)
     }
-    if b0 == 111 && t.val == "out" && (pk == TokKind.LBrace || (usIsIdentLike(pk) && p.peekTok().line == t.line)) {
+    if b0 == 111 && t.val == "out" && (pk == TokKind.LBrace || ((usIsIdentLike(pk) || pk == TokKind.LParen) && p.peekTok().line == t.line)) {
         p.adv()
         if p.curTok.kind == TokKind.LBrace {
             return p.addNode(NodeKind.OutStmt, "", "", 1, p.parseBlock(0), -1, -1, t)
@@ -324,7 +324,7 @@ func usParseStmtInner(p: UsParser, t: Tok) -> int {
     if t.kind == TokKind.KwConst || t.kind == UsTok.KwLet || t.kind == UsTok.KwVar { return p.parseVarDecl(false) }
     if t.kind == TokKind.KwMatch {
         nxk = p.peekKind()
-        if nxk != TokKind.RParen && nxk != TokKind.RBracket && nxk != TokKind.RBrace && nxk != TokKind.Comma && nxk != TokKind.Semicolon && nxk != TokKind.Dot && nxk != UsTok.OptChain && nxk != TokKind.LBracket && nxk != TokKind.LParen && !usIsAssignOp(nxk) && nxk != TokKind.And && nxk != TokKind.Or && nxk != UsTok.Nullish && nxk != TokKind.Eq && nxk != TokKind.Ne && nxk != UsTok.StrictEq && nxk != UsTok.StrictNe && nxk != TokKind.Question && nxk != TokKind.Colon && nxk != TokKind.EOF {
+        if nxk != TokKind.RParen && nxk != TokKind.RBracket && nxk != TokKind.RBrace && nxk != TokKind.Comma && nxk != TokKind.Semicolon && nxk != TokKind.Dot && nxk != TokKind.QuestionDot && nxk != TokKind.LBracket && nxk != TokKind.LParen && !usIsAssignOp(nxk) && nxk != TokKind.And && nxk != TokKind.Or && nxk != TokKind.QuestionQuestion && nxk != TokKind.Eq && nxk != TokKind.Ne && nxk != UsTok.StrictEq && nxk != UsTok.StrictNe && nxk != TokKind.Question && nxk != TokKind.Colon && nxk != TokKind.EOF {
             return p.parseMatchStmt()
         }
     }
@@ -479,7 +479,7 @@ func usParseIfStmt(p: UsParser) -> int {
             # If `(` was grouping an expression like `if (a || b) && c` or `if (v % 3) == 0`,
             # continue directly from `c0` without backtracking or re-parsing `c0`!
             nk = p.curTok.kind
-            if p.binOpPrec(nk) > 0 || nk == TokKind.Dot || nk == UsTok.OptChain || nk == TokKind.Question {
+            if p.binOpPrec(nk) > 0 || nk == TokKind.Dot || nk == TokKind.QuestionDot || nk == TokKind.Question {
                 prevCondI0 = p.inCondHeader
                 p.inCondHeader = true
                 p0 = p.parsePostfixLoop(c0)

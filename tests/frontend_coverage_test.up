@@ -47,9 +47,9 @@ test "frontend cov: us_tok all keywords, operators, names and us_ast flags" {
     assertTrue(usIsAssignOp(TokKind.AndAssign))
     assertTrue(usIsAssignOp(TokKind.ShlAssign))
     assertTrue(usIsAssignOp(TokKind.ShrAssign))
-    assertTrue(usIsAssignOp(UsTok.UShrAssign))
-    assertTrue(usIsAssignOp(UsTok.PowAssign))
-    assertTrue(usIsAssignOp(UsTok.FloorDivAssign))
+    assertTrue(usIsAssignOp(TokKind.UshrAssign))
+    assertTrue(usIsAssignOp(TokKind.PowAssign))
+    assertTrue(usIsAssignOp(TokKind.FloorDivAssign))
     assertTrue(usIsAssignOp(UsTok.AndLogAssign))
     assertTrue(usIsAssignOp(UsTok.OrLogAssign))
 

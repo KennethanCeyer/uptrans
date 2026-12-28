@@ -199,7 +199,7 @@ func emitAssignOpStr(op: int) -> str {
     if op == TokKind.XorAssign { return "^=" }
     if op == TokKind.ShlAssign { return "<<=" }
     if op == TokKind.ShrAssign { return ">>=" }
-    if op == UsTok.UShrAssign || op == TokKind.UshrAssign { return ">>>=" }
+    if op == TokKind.UshrAssign { return ">>>=" }
     return "="
 }
 
@@ -218,13 +218,13 @@ func emitBinOpStr(op: int) -> str {
     if op == TokKind.Ge { return ">=" }
     if op == TokKind.And { return "&&" }
     if op == TokKind.Or { return "||" }
-    if op == UsTok.Nullish { return "??" }
+    if op == TokKind.QuestionQuestion { return "??" }
     if op == TokKind.Amp { return "&" }
     if op == TokKind.Pipe { return "|" }
     if op == TokKind.Caret { return "^" }
     if op == TokKind.Shl { return "<<" }
     if op == TokKind.Shr { return ">>" }
-    if op == UsTok.UShr || op == TokKind.Ushr { return ">>>" }
+    if op == TokKind.Ushr { return ">>>" }
     return "+"
 }
 

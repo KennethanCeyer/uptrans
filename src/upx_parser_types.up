@@ -157,7 +157,7 @@ func usParsePostfixType(p: UsParser) -> str {
             base = base + "?"
             continue
         }
-        if p.sc.isUpMode && p.curTok.kind == UsTok.Nullish {
+        if p.sc.isUpMode && p.curTok.kind == TokKind.QuestionQuestion {
             qt = p.adv()
             p.addErr("E_PARSE", "nested optional type '" + base + "??' is not supported", "use a single optional wrapper `T?` instead of `T??`", qt)
             if !base.endsWith("?") { base = base + "?" }
@@ -174,7 +174,7 @@ func usParseTypeArgList(p: UsParser) -> str {
     sb = StrBuf()
     sb.append("<")
     idx = 0
-    while p.curTok.kind != TokKind.Gt && p.curTok.kind != TokKind.Shr && p.curTok.kind != UsTok.UShr && p.curTok.kind != TokKind.Ushr && p.curTok.kind != TokKind.Ge && p.curTok.kind != TokKind.ShrAssign && p.curTok.kind != UsTok.UShrAssign && p.curTok.kind != TokKind.UshrAssign && p.curTok.kind != TokKind.EOF {
+    while p.curTok.kind != TokKind.Gt && p.curTok.kind != TokKind.Shr && p.curTok.kind != TokKind.Ushr && p.curTok.kind != TokKind.Ge && p.curTok.kind != TokKind.ShrAssign && p.curTok.kind != TokKind.UshrAssign && p.curTok.kind != TokKind.EOF {
         taB = p.curTok.startByte
         if idx > 0 { sb.append(", ") }
         sb.append(p.parseTypeExpr())
@@ -192,7 +192,7 @@ func usParseTypeParamDecls(p: UsParser) -> List<str> {
     res = List<str>()
     if p.curTok.kind != TokKind.Lt { return res }
     p.adv()
-    while p.curTok.kind != TokKind.Gt && p.curTok.kind != TokKind.Shr && p.curTok.kind != UsTok.UShr && p.curTok.kind != TokKind.Ushr && p.curTok.kind != TokKind.Ge && p.curTok.kind != TokKind.ShrAssign && p.curTok.kind != UsTok.UShrAssign && p.curTok.kind != TokKind.UshrAssign && p.curTok.kind != TokKind.EOF {
+    while p.curTok.kind != TokKind.Gt && p.curTok.kind != TokKind.Shr && p.curTok.kind != TokKind.Ushr && p.curTok.kind != TokKind.Ge && p.curTok.kind != TokKind.ShrAssign && p.curTok.kind != TokKind.UshrAssign && p.curTok.kind != TokKind.EOF {
         tp = p.expectIdentName().val
         if p.curTok.kind == TokKind.KwExtends || p.curTok.kind == TokKind.Colon {
             p.adv()

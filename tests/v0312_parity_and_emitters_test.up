@@ -1,0 +1,154 @@
+# Comprehensive uptrans v0.3.12 parity tests across frontend, typechecker, JS/Java/Swift/.d.ts emitters, and web_runtime
+
+import file
+import os
+import process
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgramWeb from upx_types
+import usEmitJs from js_emit
+import uptransEmitDts from dts_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+
+test "v0.3.12 JS emitter selective stdlib imports, in operator, interface class no super, slice index, and multi-stmt match" {
+    src = """
+import { sha256 } from crypto
+import bytes
+interface Named { name: str }
+class Item extends Named {
+    name: str
+    score: float
+}
+func main() {
+    it = Item("up", 9.0)
+    it.score /= 2
+    xs = [10, 20, 30, 40]
+    sl = xs[1..3]
+    has20 = 20 in xs
+    hasCh = "p" in it.name
+    m = match it.name {
+        "up" => {
+            tag = "ok:" + str(it.score)
+            tag
+        }
+        _ => "no"
+    }
+    b = bytes.alloc(8)
+    b.writeU64Le(0, 9007199254740991)
+    u = b.readU64Le(0)
+    print(m, len(sl), sl[0], sl[1], has20, hasCh, u == 9007199254740991, len(sha256("abc")))
+}
+"""
+    p = UsParser(src, "parity_v0312.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "parity_v0312.up", "parity_v0312.js")
+    assertTrue(!em.js.contains("super();"))
+    assertTrue(em.js.contains("__upxIn("))
+    assertTrue(em.js.contains("const sha256 = __upxStd_crypto.sha256;"))
+    assertTrue(em.js.contains(".slice(1, 3)"))
+    assertTrue(!em.js.contains("Math.trunc((__o0.score)"))
+
+    # Real Node.js execution check if node is available
+    if os.lookPath("node") != "" {
+        tmp = file.tempDir() + "/uptrans_v0312_parity.mjs"
+        _ = file.writeAll(tmp, em.js)
+        r = process.run(["node", tmp], "", "", 10000)
+        _ = file.remove(tmp)
+        assertEq(r.code(), 0)
+        assertEq(r.stdout().trim(), "ok:4.5 2 20 30 true true true 64")
+    }
+}
+
+test "v0.3.12 typechecker early-exit narrowing, return validation, Map IndexAssign, and WithStmt destructuring" {
+    okSrc = """
+func greet(name: str?) -> int {
+    if name == nil { return 0 }
+    return len(name)
+}
+func asyncOk() -> Promise<int> {
+    return 42
+}
+"""
+    p1 = UsParser(okSrc, "narrow_ok.up")
+    p1.parseProgram()
+    assertEq(len(p1.errs), 0)
+    d1 = usCheckProgramWeb(p1, TypeRegistry())
+    assertEq(len(d1), 0)
+
+    badSrc = """
+func voidFn() -> nil {
+    return 123
+}
+func mapBad() -> nil {
+    m: Map<str, int> = Map<str, int>()
+    m["a"] = "oops"
+}
+"""
+    p2 = UsParser(badSrc, "bad_ret_map.up")
+    p2.parseProgram()
+    assertEq(len(p2.errs), 0)
+    d2 = usCheckProgramWeb(p2, TypeRegistry())
+    assertTrue(len(d2) >= 2)
+}
+
+test "v0.3.12 dts emitter barrel re-exports, import type, priv hiding, and optional fn types" {
+    src = """
+import { Foo } from "./foo"
+export * from "./bar"
+export { Foo as BarFoo } from "./foo"
+export func takeCb(cb: ((int) -> str)?) -> int { return 0 }
+"""
+    p = UsParser(src, "dts_v0312.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    dts = uptransEmitDts(p, src)
+    assertTrue(dts.contains("import type { Foo } from \"./foo\";"))
+    assertTrue(dts.contains("export * from \"./bar\";"))
+    assertTrue(dts.contains("export { Foo as BarFoo } from \"./foo\";"))
+    assertTrue(dts.contains("((arg0: number) => string) | null"))
+
+    srcPriv = """
+priv func hidden() -> int { return 1 }
+func visible() -> int { return 2 }
+"""
+    pPriv = UsParser(srcPriv, "dts_priv.up")
+    pPriv.parseProgram()
+    assertEq(len(pPriv.errs), 0)
+    dtsPriv = uptransEmitDts(pPriv, srcPriv)
+    assertTrue(!dtsPriv.contains("hidden"))
+    assertTrue(dtsPriv.contains("visible"))
+}
+
+test "v0.3.12 Java and Swift emitters SwitchStmt, ForCStyle, LabeledStmt, UpQuery order, and Swift WithStmt defer close" {
+    src = """
+func run(xs: List<int>, r: Res) -> List<int> {
+    with r as h {
+        out (h)
+    }
+    switch (len(xs)) {
+        case 0:
+            break
+        default:
+            break
+    }
+    outer: for (let i = 0; i < 3; i = i + 1) {
+        if i == 2 { break outer }
+    }
+    return from x in xs where x > 0 skip 1 take 2 select distinct x
+}
+"""
+    j = uptransEmitJava(src, "parity_j.up", "demo", "ParityJ", false)
+    assertTrue(j.ok)
+    assertTrue(j.java.contains("switch ("))
+    assertTrue(j.java.contains("outer:"))
+    assertTrue(j.java.contains(".distinct().skip(1).limit(2)"))
+
+    s = uptransEmitSwift(src, "parity_s.up", "ParityS")
+    assertTrue(s.ok)
+    assertTrue(s.swift.contains("defer { h.close() }"))
+    assertTrue(s.swift.contains("switch "))
+    assertTrue(s.swift.contains("outer:"))
+    assertTrue(s.swift.contains(".dropFirst(1).prefix(2)"))
+}

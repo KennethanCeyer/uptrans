@@ -4,7 +4,7 @@
 
 import Node, NodeKind from ast
 import UsNode from upx_ast
-import UsParser, usParseSourceWithOpts from upx_parser
+import UsParser, usParseSourceWithOpts, usDecodeJsxEntities from upx_parser
 
 func jsxIsJsxFile(path: str) -> bool {
     return path.endsWith(".usx") || path.endsWith(".upx") || path.endsWith(".tsx") || path.endsWith(".jsx")
@@ -21,154 +21,9 @@ func jsxUsesJsx(p: UsParser) -> bool {
     return false
 }
 
-func jsxAppendUtf8(sb: StrBuf, cp: int) -> nil {
-    if cp <= 0 || cp > 1114111 { return }
-    if cp <= 127 {
-        sb.appendByte(byte(cp))
-    } else if cp <= 2047 {
-        sb.appendByte(byte(192 | (cp >> 6)))
-        sb.appendByte(byte(128 | (cp & 63)))
-    } else if cp <= 65535 {
-        sb.appendByte(byte(224 | (cp >> 12)))
-        sb.appendByte(byte(128 | ((cp >> 6) & 63)))
-        sb.appendByte(byte(128 | (cp & 63)))
-    } else {
-        sb.appendByte(byte(240 | (cp >> 18)))
-        sb.appendByte(byte(128 | ((cp >> 12) & 63)))
-        sb.appendByte(byte(128 | ((cp >> 6) & 63)))
-        sb.appendByte(byte(128 | (cp & 63)))
-    }
-}
-
-func jsxParseNumericEntity(ent: str) -> int {
-    n = len(ent)
-    if n < 2 || ent.byteAt(0) != 35 { return -1 }
-    if ent.byteAt(1) == 120 || ent.byteAt(1) == 88 {
-        if n < 3 { return -1 }
-        val = 0
-        for k in range(2, n) {
-            b = ent.byteAt(k)
-            d = -1
-            if b >= 48 && b <= 57 { d = b - 48 }
-            else if b >= 97 && b <= 102 { d = b - 87 }
-            else if b >= 65 && b <= 70 { d = b - 55 }
-            else { return -1 }
-            val = val * 16 + d
-            if val > 1114111 { return -1 }
-        }
-        return val
-    }
-    val = 0
-    for k in range(1, n) {
-        b = ent.byteAt(k)
-        if b < 48 || b > 57 { return -1 }
-        val = val * 10 + (b - 48)
-        if val > 1114111 { return -1 }
-    }
-    return val
-}
-
-# Decode standard HTML character references in JSX text nodes (matching React/Babel/TSX).
+# Decode standard HTML character references in JSX text nodes (delegates to single canonical decoder).
 func jsxDecodeEntities(s: str) -> str {
-    if !s.contains("&") { return s }
-    n = len(s)
-    sb = StrBuf()
-    i = 0
-    while i < n {
-        if s.byteAt(i) == 38 {
-            semi = -1
-            j = i + 1
-            limit = i + 12
-            if limit > n { limit = n }
-            while j < limit {
-                cb = s.byteAt(j)
-                if cb == 59 {
-                    semi = j
-                    break
-                }
-                if cb == 38 || cb == 32 || cb == 10 || cb == 9 { break }
-                j += 1
-            }
-            if semi > i + 1 {
-                entBuf = StrBuf()
-                for k in range(i + 1, semi) {
-                    entBuf.appendByte(byte(s.byteAt(k)))
-                }
-                ent = entBuf.str()
-                if ent == "amp" { sb.append("&"); i = semi + 1; continue }
-                if ent == "lt" { sb.append("<"); i = semi + 1; continue }
-                if ent == "gt" { sb.append(">"); i = semi + 1; continue }
-                if ent == "quot" { sb.append("\""); i = semi + 1; continue }
-                if ent == "apos" { sb.append("'"); i = semi + 1; continue }
-                if ent == "nbsp" { jsxAppendUtf8(sb, 160); i = semi + 1; continue }
-                if ent == "mdash" { jsxAppendUtf8(sb, 8212); i = semi + 1; continue }
-                if ent == "ndash" { jsxAppendUtf8(sb, 8211); i = semi + 1; continue }
-                if ent == "hellip" { jsxAppendUtf8(sb, 8230); i = semi + 1; continue }
-                if ent == "copy" { jsxAppendUtf8(sb, 169); i = semi + 1; continue }
-                if ent == "times" { jsxAppendUtf8(sb, 215); i = semi + 1; continue }
-                if ent == "middot" { jsxAppendUtf8(sb, 183); i = semi + 1; continue }
-                if ent == "rarr" { jsxAppendUtf8(sb, 8594); i = semi + 1; continue }
-                if ent == "larr" { jsxAppendUtf8(sb, 8592); i = semi + 1; continue }
-                if ent == "uarr" { jsxAppendUtf8(sb, 8593); i = semi + 1; continue }
-                if ent == "darr" { jsxAppendUtf8(sb, 8595); i = semi + 1; continue }
-                if ent == "harr" { jsxAppendUtf8(sb, 8596); i = semi + 1; continue }
-                if ent == "bull" { jsxAppendUtf8(sb, 8226); i = semi + 1; continue }
-                if ent == "deg" { jsxAppendUtf8(sb, 176); i = semi + 1; continue }
-                if ent == "plusmn" { jsxAppendUtf8(sb, 177); i = semi + 1; continue }
-                if ent == "minus" { jsxAppendUtf8(sb, 8722); i = semi + 1; continue }
-                if ent == "le" { jsxAppendUtf8(sb, 8804); i = semi + 1; continue }
-                if ent == "ge" { jsxAppendUtf8(sb, 8805); i = semi + 1; continue }
-                if ent == "ne" { jsxAppendUtf8(sb, 8800); i = semi + 1; continue }
-                if ent == "trade" { jsxAppendUtf8(sb, 8482); i = semi + 1; continue }
-                if ent == "reg" { jsxAppendUtf8(sb, 174); i = semi + 1; continue }
-                if ent == "lsquo" { jsxAppendUtf8(sb, 8216); i = semi + 1; continue }
-                if ent == "rsquo" { jsxAppendUtf8(sb, 8217); i = semi + 1; continue }
-                if ent == "ldquo" { jsxAppendUtf8(sb, 8220); i = semi + 1; continue }
-                if ent == "rdquo" { jsxAppendUtf8(sb, 8221); i = semi + 1; continue }
-                if ent == "laquo" { jsxAppendUtf8(sb, 171); i = semi + 1; continue }
-                if ent == "raquo" { jsxAppendUtf8(sb, 187); i = semi + 1; continue }
-                if ent == "lsaquo" { jsxAppendUtf8(sb, 8249); i = semi + 1; continue }
-                if ent == "rsaquo" { jsxAppendUtf8(sb, 8250); i = semi + 1; continue }
-                if ent == "sect" { jsxAppendUtf8(sb, 167); i = semi + 1; continue }
-                if ent == "para" { jsxAppendUtf8(sb, 182); i = semi + 1; continue }
-                if ent == "euro" { jsxAppendUtf8(sb, 8364); i = semi + 1; continue }
-                if ent == "pound" { jsxAppendUtf8(sb, 163); i = semi + 1; continue }
-                if ent == "yen" { jsxAppendUtf8(sb, 165); i = semi + 1; continue }
-                if ent == "cent" { jsxAppendUtf8(sb, 162); i = semi + 1; continue }
-                if ent == "frac12" { jsxAppendUtf8(sb, 189); i = semi + 1; continue }
-                if ent == "frac14" { jsxAppendUtf8(sb, 188); i = semi + 1; continue }
-                if ent == "frac34" { jsxAppendUtf8(sb, 190); i = semi + 1; continue }
-                if ent == "sup1" { jsxAppendUtf8(sb, 185); i = semi + 1; continue }
-                if ent == "sup2" { jsxAppendUtf8(sb, 178); i = semi + 1; continue }
-                if ent == "sup3" { jsxAppendUtf8(sb, 179); i = semi + 1; continue }
-                if ent == "divide" { jsxAppendUtf8(sb, 247); i = semi + 1; continue }
-                if ent == "infin" { jsxAppendUtf8(sb, 8734); i = semi + 1; continue }
-                if ent == "approx" { jsxAppendUtf8(sb, 8776); i = semi + 1; continue }
-                if ent == "equiv" { jsxAppendUtf8(sb, 8801); i = semi + 1; continue }
-                if ent == "alpha" { jsxAppendUtf8(sb, 945); i = semi + 1; continue }
-                if ent == "beta" { jsxAppendUtf8(sb, 946); i = semi + 1; continue }
-                if ent == "gamma" { jsxAppendUtf8(sb, 947); i = semi + 1; continue }
-                if ent == "delta" { jsxAppendUtf8(sb, 948); i = semi + 1; continue }
-                if ent == "pi" { jsxAppendUtf8(sb, 960); i = semi + 1; continue }
-                if ent == "sigma" { jsxAppendUtf8(sb, 963); i = semi + 1; continue }
-                if ent == "omega" { jsxAppendUtf8(sb, 969); i = semi + 1; continue }
-                if ent == "check" { jsxAppendUtf8(sb, 10003); i = semi + 1; continue }
-                if ent == "cross" { jsxAppendUtf8(sb, 10007); i = semi + 1; continue }
-                if ent == "ensp" { jsxAppendUtf8(sb, 8194); i = semi + 1; continue }
-                if ent == "emsp" { jsxAppendUtf8(sb, 8195); i = semi + 1; continue }
-                if ent == "thinsp" { jsxAppendUtf8(sb, 8201); i = semi + 1; continue }
-                cp = jsxParseNumericEntity(ent)
-                if cp > 0 {
-                    jsxAppendUtf8(sb, cp)
-                    i = semi + 1
-                    continue
-                }
-            }
-        }
-        sb.appendByte(byte(s.byteAt(i)))
-        i += 1
-    }
-    return sb.str()
+    return usDecodeJsxEntities(s)
 }
 
 # Normalize JSX text whitespace without re-decoding HTML entities (already single-pass decoded by upx_parser).

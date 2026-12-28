@@ -41,6 +41,19 @@ func dtsMapType(raw: str) -> str {
         }
         return sb.str()
     }
+    # Optional shorthand `T?` -> `T | null` (including `((A) -> R)?`)
+    if t.endsWith("?") {
+        rawInner = t.readN(0, len(t) - 1).toStr().trim()
+        if rawInner.startsWith("(") && rawInner.endsWith(")") && rawInner.contains("->") {
+            innerFn = dtsMapType(rawInner.readN(1, len(rawInner) - 2).toStr())
+            return "(" + innerFn + ") | null"
+        }
+        if !rawInner.contains("=>") {
+            inner = dtsMapType(rawInner)
+            if inner.contains("=>") { return "(" + inner + ") | null" }
+            return inner + " | null"
+        }
+    }
     # Function types `(A, B) -> R`
     arrIdx = t.indexOf("->")
     if t.startsWith("(") && arrIdx > 0 {
@@ -215,7 +228,10 @@ class DtsEmitter {
             pty = "unknown"
             if rawTy != "" { pty = dtsMapType(rawTy) }
             else if pn.b >= 0 { pty = this.inferLitType(pn.b) }
-            if isNullOnly { pty = pty + " | null" }
+            if isNullOnly {
+                if pty.contains("=>") { pty = "(" + pty + ") | null" }
+                else { pty = pty + " | null" }
+            }
             isRest = pn.i1 == 1 || pn.s1.startsWith("...")
             pname = pn.s1
             if pname.startsWith("...") { pname = pname.readN(3, len(pname) - 3).toStr() }
@@ -334,7 +350,7 @@ class DtsEmitter {
         this.emitDoc(n.line, "")
         tp = dtsMapTypeParams(emitExtractTypeParams(this.srcLines, n.line, n.s1))
         this.sb.append(prefix + "interface " + n.s1 + tp)
-        if n.s2 != "" { this.sb.append(" extends " + n.s2) }
+        if n.s2 != "" { this.sb.append(" extends " + dtsMapType(n.s2)) }
         this.sb.append(" {\n")
         for i in range(len(n.slist)) {
             ft = "unknown"
@@ -389,11 +405,51 @@ class DtsEmitter {
         }
     }
 
+    func emitImportSig(n: Node) -> nil {
+        if n.kind != UsNode.UsImportDecl || n.s1 == "" || n.s2 == "side" { return }
+        spec = emitEscapeJsStr(n.s1)
+        if n.s2.startsWith("*:") {
+            this.sb.append("import type * as " + n.s2.readN(2, len(n.s2) - 2).toStr() + " from " + spec + ";\n")
+            return
+        }
+        if len(n.slist) > 0 {
+            this.sb.append("import type { ")
+            for i in range(len(n.slist)) {
+                if i > 0 { this.sb.append(", ") }
+                nm = n.slist[i]
+                if nm.startsWith("type:") { nm = nm.readN(5, len(nm) - 5).toStr() }
+                loc = n.tlist[i]
+                if nm == loc { this.sb.append(nm) } else { this.sb.append(nm + " as " + loc) }
+            }
+            this.sb.append(" } from " + spec + ";\n")
+        }
+    }
+
     func emitProgram() -> str {
         for i in range(len(this.p.stmts)) {
             n = this.p.nodes[this.p.stmts[i]]
+            if n.kind == UsNode.UsImportDecl {
+                this.emitImportSig(n)
+                continue
+            }
             if n.kind == UsNode.ExportDecl {
-                if n.s1 == "default" && n.a >= 0 {
+                if n.s1 == "all" && n.s2 != "" {
+                    this.sb.append("export * from " + emitEscapeJsStr(n.s2) + ";\n")
+                } else if n.s1 == "all_as" && n.s2 != "" && len(n.slist) > 0 {
+                    this.sb.append("export * as " + n.slist[0] + " from " + emitEscapeJsStr(n.s2) + ";\n")
+                } else if (n.s1 == "named" || n.s1 == "type") && len(n.slist) > 0 {
+                    isT = n.s1 == "type"
+                    this.sb.append(isT ? "export type { " : "export { ")
+                    for ei in range(len(n.slist)) {
+                        if ei > 0 { this.sb.append(", ") }
+                        nm = n.slist[ei]
+                        if nm.startsWith("type:") { nm = nm.readN(5, len(nm) - 5).toStr() }
+                        al = ei < len(n.tlist) ? n.tlist[ei] : nm
+                        if nm == al { this.sb.append(nm) } else { this.sb.append(nm + " as " + al) }
+                    }
+                    if n.s2 != "" { this.sb.append(" } from " + emitEscapeJsStr(n.s2) + ";\n") }
+                    else { this.sb.append(" };\n") }
+                } else if n.s1 == "default" && n.a >= 0 {
                     dn = this.p.nodes[n.a]
                     if dn.kind == UsNode.UsFuncDecl || dn.kind == UsNode.UsClassDecl {
                         this.emitDecl(dn, "export default ", n.line)
@@ -414,6 +470,7 @@ class DtsEmitter {
                     }
                 }
             } else if !this.hasExplicitExport {
+                if (n.i1 & usFlagPrivate()) != 0 { continue }
                 if n.kind == UsNode.InterfaceDecl || n.kind == UsNode.TypeAliasDecl {
                     this.emitDecl(n, "export ", n.line)
                 } else if n.kind == UsNode.UsFuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl || n.kind == UsNode.VarDecl {

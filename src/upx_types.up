@@ -6,7 +6,8 @@
 import TokKind from token
 import NodeKind, Node from ast
 import Diag, diagSuggest, diagDedup from diag
-import upCanonBuiltin from type_helpers
+import upCanonBuiltin, upIsIntType, upIsFloatType, thSplitTopLevel from type_helpers
+import cgLookupStdlibCall from codegen_stdlib
 import UsTok from upx_tok
 import UsNode, usFlagRecv, usFlagAsync, usFlagSide, usFlagPrivate, usFlagProtected from upx_ast
 import UsParser from upx_parser
@@ -26,23 +27,18 @@ func usNormalizeType(t: str) -> str {
     }
 }
 
-## Performs is int type and returns bool.
+## Performs is int type and returns bool (delegates to canonical `type_helpers`).
 func usIsIntType(t: str) -> bool {
     if t == "int" { return true }
     if t == "str" || t == "float" || t == "number" || t == "bool" || t == "nil" || t == "unknown" || t == "" { return false }
-    nt = usNormalizeType(t)
-    match nt {
-        "int", "byte", "int4", "uint4", "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "uint" => return true
-        _ => return false
-    }
+    return upIsIntType(usNormalizeType(t))
 }
 
-## Performs is float type and returns bool.
+## Performs is float type and returns bool (delegates to canonical `type_helpers`).
 func usIsFloatType(t: str) -> bool {
     if t == "float" { return true }
     if t == "int" || t == "number" || t == "str" || t == "bool" || t == "nil" || t == "unknown" || t == "" { return false }
-    nt = usNormalizeType(t)
-    return nt == "float" || nt == "float32" || nt == "float64"
+    return upIsFloatType(usNormalizeType(t))
 }
 
 ## Performs is numeric type and returns bool.
@@ -122,24 +118,9 @@ func usSplitTopUnion(s: str) -> List<str> {
     return out
 }
 
-## Performs split top level and returns List<str>.
+## Performs split top level and returns List<str> (delegates to canonical `type_helpers.thSplitTopLevel`).
 func usSplitTopLevel(s: str) -> List<str> {
-    out = List<str>()
-    depth = 0
-    start = 0
-    for i in range(len(s)) {
-        b = s.byteAt(i)
-        if b == 40 || b == 60 || b == 91 || b == 123 { depth += 1 }
-        else if b == 41 || b == 62 || b == 93 || b == 125 { depth -= 1 }
-        else if b == 44 && depth == 0 {
-            seg = s.readN(start, i - start).toStr().trim()
-            if seg != "" { out.push(seg) }
-            start = i + 1
-        }
-    }
-    last = s.readN(start, len(s) - start).toStr().trim()
-    if last != "" { out.push(last) }
-    return out
+    return thSplitTopLevel(s, ",")
 }
 
 ## Checks whether a type string contains the `any` keyword at a token boundary.
@@ -1045,7 +1026,31 @@ class UsTypeChecker {
                 }
             }
             for i in range(len(n.kids)) {
-                this.checkStmt(n.kids[i])
+                kidId = n.kids[i]
+                this.checkStmt(kidId)
+                # Flow-sensitive early-exit narrowing (`if x == nil { return }` / `if !(x is T) { return }`)
+                kn = this.p.nodes[kidId]
+                if kn.kind == NodeKind.IfStmt && kn.a >= 0 && kn.c < 0 && this.stmtAlwaysExits(kn.b) {
+                    cn = this.p.nodes[kn.a]
+                    if cn.kind == NodeKind.Binary && (cn.i1 == TokKind.Eq || cn.i1 == UsTok.StrictEq) && cn.a >= 0 && cn.b >= 0 {
+                        ln = this.p.nodes[cn.a]; rn = this.p.nodes[cn.b]
+                        if ln.kind == NodeKind.Ident && rn.kind == NodeKind.NilLit {
+                            ct = this.lookupVar(ln.s1)
+                            if ct != "" && ct != "unknown" { this.bindNarrowedVar(ln.s1, usStripOpt(ct)) }
+                        } else if rn.kind == NodeKind.Ident && ln.kind == NodeKind.NilLit {
+                            ct = this.lookupVar(rn.s1)
+                            if ct != "" && ct != "unknown" { this.bindNarrowedVar(rn.s1, usStripOpt(ct)) }
+                        }
+                    } else if cn.kind == NodeKind.Unary && cn.i1 == TokKind.Bang && cn.a >= 0 {
+                        un = this.p.nodes[cn.a]
+                        if un.kind == NodeKind.Ident {
+                            ct = this.lookupVar(un.s1)
+                            if ct.endsWith("?") && usStripOpt(ct) != "bool" { this.bindNarrowedVar(un.s1, usStripOpt(ct)) }
+                        } else if un.kind == NodeKind.IsExpr && un.a >= 0 && this.p.nodes[un.a].kind == NodeKind.Ident {
+                            this.bindNarrowedVar(this.p.nodes[un.a].s1, usNormalizeType(un.s1))
+                        }
+                    }
+                }
             }
             this.popScope()
             return
@@ -1164,6 +1169,14 @@ class UsTypeChecker {
                 if etI != "unknown" && !this.isAssignable(etI, valT) {
                     this.addErr("E_TYPE_MISMATCH", "cannot assign " + valT + " into element of " + objT, "", n)
                 }
+            } else if objT.startsWith("Map<") && objT.endsWith(">") {
+                mp = usSplitTopLevel(objT.slice(4, len(objT) - 1))
+                if len(mp) == 2 {
+                    vtM = usNormalizeType(mp[1])
+                    if vtM != "unknown" && !this.isAssignable(vtM, valT) {
+                        this.addErr("E_TYPE_MISMATCH", "cannot assign " + valT + " into value of " + objT, "", n)
+                    }
+                }
             }
             return
         }
@@ -1186,7 +1199,14 @@ class UsTypeChecker {
             if n.a >= 0 {
                 this.settleExpr(n.a)
                 rt = this.checkExpr(n.a)
-                if this.curFnRet != "" && this.curFnRet != "unknown" && this.curFnRet != "nil" && !this.curFnRet.startsWith("Promise<") && !this.isAssignable(this.curFnRet, rt) {
+                if this.curFnRet == "nil" && rt != "nil" && rt != "unknown" && !this.p.sc.file.endsWith(".js") && !this.p.sc.file.endsWith(".jsx") {
+                    this.addErr("E_RETURN_TYPE", "return type mismatch: expected nil, got " + rt, "", n)
+                } else if this.curFnRet.startsWith("Promise<") && this.curFnRet.endsWith(">") {
+                    innerR = usNormalizeType(this.curFnRet.slice(8, len(this.curFnRet) - 1))
+                    if innerR != "" && innerR != "unknown" && !this.isAssignable(this.curFnRet, rt) && !this.isAssignable(innerR, rt) {
+                        this.addErr("E_RETURN_TYPE", "return type mismatch: expected " + this.curFnRet + ", got " + rt, "", n)
+                    }
+                } else if this.curFnRet != "" && this.curFnRet != "unknown" && this.curFnRet != "nil" && !this.isAssignable(this.curFnRet, rt) {
                     this.addErr("E_RETURN_TYPE", "return type mismatch: expected " + this.curFnRet + ", got " + rt, "", n)
                 }
             }
@@ -1230,7 +1250,22 @@ class UsTypeChecker {
                         if un.kind == NodeKind.IsExpr && un.a >= 0 && this.p.nodes[un.a].kind == NodeKind.Ident {
                             elseVars.push(this.p.nodes[un.a].s1)
                             elseTypes.push(usNormalizeType(un.s1))
+                        } else if un.kind == NodeKind.Ident {
+                            curTB = this.lookupVar(un.s1)
+                            if curTB.endsWith("?") && usStripOpt(curTB) != "bool" {
+                                elseVars.push(un.s1)
+                                elseTypes.push(usStripOpt(curTB))
+                            }
                         }
+                    } else if cn.kind == NodeKind.Binary && cn.i1 == UsTok.KwInstanceof && cn.a >= 0 && cn.b >= 0 {
+                        lnI = this.p.nodes[cn.a]; rnI = this.p.nodes[cn.b]
+                        if lnI.kind == NodeKind.Ident && rnI.kind == NodeKind.Ident {
+                            thenVars.push(lnI.s1)
+                            thenTypes.push(usNormalizeType(rnI.s1))
+                        }
+                    } else if cn.kind == NodeKind.MethodCall && cn.s1 == "isArray" && cn.a >= 0 && this.p.nodes[cn.a].kind == NodeKind.Ident && this.p.nodes[cn.a].s1 == "Array" && len(cn.kids) == 1 && this.p.nodes[cn.kids[0]].kind == NodeKind.Ident {
+                        thenVars.push(this.p.nodes[cn.kids[0]].s1)
+                        thenTypes.push("List<unknown>")
                     } else if cn.kind == NodeKind.Binary && (cn.i1 == TokKind.Ne || cn.i1 == UsTok.StrictNe) && cn.a >= 0 && cn.b >= 0 {
                         ln = this.p.nodes[cn.a]
                         rn = this.p.nodes[cn.b]
@@ -1500,7 +1535,22 @@ class UsTypeChecker {
         if k == NodeKind.WithStmt {
             rt = this.checkExpr(n.a)
             this.pushScope()
-            if n.s1 != "" { this.bindVar(n.s1, rt) }
+            if len(n.slist) > 0 {
+                rtB = usStripOpt(rt)
+                tParts = List<str>()
+                if rtB.startsWith("(") && rtB.endsWith(")") {
+                    tParts = usSplitTopLevel(rtB.slice(1, len(rtB) - 1))
+                }
+                for wi in range(len(n.slist)) {
+                    if n.slist[wi] != "_" {
+                        bt = "unknown"
+                        if wi < len(tParts) { bt = usNormalizeType(tParts[wi]) }
+                        this.bindVar(n.slist[wi], bt)
+                    }
+                }
+            } else if n.s1 != "" {
+                this.bindVar(n.s1, rt)
+            }
             this.checkStmt(n.b)
             this.popScope()
             return
@@ -1518,6 +1568,23 @@ class UsTypeChecker {
             this.checkExpr(n.a)
             return
         }
+    }
+
+    func stmtAlwaysExits(nid: int) -> bool {
+        if nid < 0 || nid >= len(this.p.nodes) { return false }
+        n = this.p.nodes[nid]
+        k = n.kind
+        if k == NodeKind.ReturnStmt || k == NodeKind.ThrowStmt || k == NodeKind.BreakStmt || k == NodeKind.ContinueStmt { return true }
+        if k == NodeKind.Block {
+            for i in range(len(n.kids)) {
+                if this.stmtAlwaysExits(n.kids[i]) { return true }
+            }
+            return false
+        }
+        if k == NodeKind.IfStmt && n.c >= 0 {
+            return this.stmtAlwaysExits(n.b) && this.stmtAlwaysExits(n.c)
+        }
+        return false
     }
 
     ## Enforces `priv` and `prot` class member visibility (matching native up v0.5.1).
@@ -1707,7 +1774,7 @@ class UsTypeChecker {
             rt = this.checkExpr(n.b)
             op = n.i1
             if lt == "int" && rt == "int" {
-                if op == TokKind.Plus || op == TokKind.Minus || op == TokKind.Star || op == TokKind.Percent || op == TokKind.Slash || op == TokKind.FloorDiv || op == TokKind.Amp || op == TokKind.Pipe || op == TokKind.Caret || op == TokKind.Shl || op == TokKind.Shr || op == UsTok.UShr || op == TokKind.Ushr {
+                if op == TokKind.Plus || op == TokKind.Minus || op == TokKind.Star || op == TokKind.Percent || op == TokKind.Slash || op == TokKind.FloorDiv || op == TokKind.Amp || op == TokKind.Pipe || op == TokKind.Caret || op == TokKind.Shl || op == TokKind.Shr || op == TokKind.Ushr {
                     return "int"
                 }
                 if op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe || op == TokKind.Lt || op == TokKind.Gt || op == TokKind.Le || op == TokKind.Ge {
@@ -1757,7 +1824,7 @@ class UsTypeChecker {
                 if lt == "bool" && rt == "bool" { return "bool" }
                 return rt
             }
-            if op == UsTok.Nullish || op == TokKind.QuestionQuestion {
+            if op == TokKind.QuestionQuestion {
                 return usStripOpt(lt)
             }
             if op == TokKind.Plus {
@@ -1905,10 +1972,6 @@ class UsTypeChecker {
             if tt == "nil" { return ft + "?" }
             if ft == "nil" { return tt + "?" }
             return tt + " | " + ft
-        }
-        if k == UsNode.PipeExpr {
-            this.checkExpr(n.a)
-            return this.checkExpr(n.b)
         }
         if k == UsNode.RangeExpr {
             this.checkExpr(n.a)
@@ -2572,42 +2635,46 @@ class UsTypeChecker {
         return "unknown"
     }
 
-    ## Validates required argument counts on standard library module calls and emits E_ARITY on mismatch.
+    ## Validates required argument counts on standard library module calls using canonical `up` `cgLookupStdlibCall` + custom-codegen rules.
     func checkStdlibArity(modIdent: str, canon: str, argc: int, n: Node) -> nil {
+        if (modIdent == "errors" && canon == "new") || (modIdent == "thread" && canon == "spawn") {
+            if argc < 1 || argc > 2 {
+                this.addErr("E_ARITY", "'" + modIdent + "." + canon + "' expects 1..2 argument(s), got " + str(argc), "pass 1..2 argument(s)", n)
+            }
+            return
+        }
+        if modIdent == "fmt" && (canon == "pad_left" || canon == "pad_right") {
+            if argc < 2 || argc > 3 {
+                this.addErr("E_ARITY", "'fmt." + canon + "' expects 2..3 argument(s), got " + str(argc), "pass 2..3 argument(s)", n)
+            }
+            return
+        }
+        spec = cgLookupStdlibCall(modIdent, canon)
+        if len(spec) == 4 {
+            wantA = 0
+            if spec[1] != "" { wantA = len(spec[1].split(",")) }
+            if argc != wantA {
+                this.addErr("E_ARITY", "'" + modIdent + "." + canon + "' expects " + str(wantA) + " argument(s), got " + str(argc), "pass " + str(wantA) + " argument(s)", n)
+            }
+            return
+        }
         minA = -1
         maxA = -1
-        if modIdent == "file" {
-            if canon == "copy" || canon == "copy_dir" || canon == "rename" || canon == "symlink" || canon == "write_all" || canon == "write_bytes" || canon == "write_hex" || canon == "write_byte_list" || canon == "append" || canon == "append_bytes" || canon == "chmod" || canon == "set_mtime" { minA = 2; maxA = 2 }
-            else if canon == "write_ptr" || canon == "read_bytes_range" { minA = 3; maxA = 3 }
-            else if canon == "read_all" || canon == "try_read_all" || canon == "read_bytes" || canon == "read_hex" || canon == "exists" || canon == "remove" || canon == "remove_all" || canon == "mkdir" || canon == "mkdir_all" || canon == "rmdir" || canon == "is_dir" || canon == "is_file" || canon == "is_symlink" || canon == "size" || canon == "file_size" || canon == "mode" || canon == "mtime" || canon == "read_link" || canon == "list_dir" { minA = 1; maxA = 1 }
-            else if canon == "temp_dir" { minA = 0; maxA = 0 }
-        } else if modIdent == "bytes" {
-            if canon == "alloc" || canon == "from_str" || canon == "from_hex" || canon == "from_list" || canon == "to_str" || canon == "to_hex" || canon == "fnv1a32" || canon == "fnv1a64" { minA = 1; maxA = 1 }
-            else if canon == "concat" || canon == "from_ptr" || canon == "fnv1a32_update" { minA = 2; maxA = 2 }
-            else if canon == "slice" { minA = 3; maxA = 3 }
-        } else if modIdent == "Ptr" {
+        if modIdent == "Ptr" {
             if canon == "null" { minA = 0; maxA = 0 }
             else if canon == "from_addr" { minA = 1; maxA = 1 }
-        } else if modIdent == "process" {
-            if canon == "kill" { minA = 2; maxA = 2 }
-            else if canon == "is_alive" || canon == "kill_group" || canon == "exec" || canon == "capture" || canon == "spawn_bg" || canon == "shell_quote" { minA = 1; maxA = 1 }
+        } else if modIdent == "bytes" && canon == "slice" {
+            minA = 3; maxA = 3
+        } else if modIdent == "file" && canon == "write_ptr" {
+            minA = 3; maxA = 3
         } else if modIdent == "compress" {
             if canon == "crc32_custom" { minA = 5; maxA = 5 }
-            else if canon == "crc32_slice" || canon == "adler32_slice" { minA = 3; maxA = 3 }
-            else if canon == "inflate_bounded" || canon == "gzip_decompress_bounded" || canon == "zlib_decompress_bounded" || canon == "zip_extract" || canon == "tar_extract" { minA = 2; maxA = 2 }
-            else if canon == "crc32" || canon == "crc32_bytes" || canon == "crc32_ogg" || canon == "adler32" || canon == "adler32_bytes" || canon == "xxhash64" || canon == "xxhash64_bytes" { minA = 1; maxA = 1 }
+            else if canon == "inflate_bounded" || canon == "gzip_decompress_bounded" || canon == "zlib_decompress_bounded" { minA = 2; maxA = 2 }
+            else if canon == "crc32" || canon == "adler32" { minA = 1; maxA = 1 }
         } else if modIdent == "http" {
             if canon == "download_file" { minA = 2; maxA = 4 }
             else if canon == "get_url" || canon == "delete_url" { minA = 1; maxA = 3 }
             else if canon == "post_url" || canon == "put_url" || canon == "patch_url" { minA = 1; maxA = 4 }
-        } else if modIdent == "sync" {
-            if canon == "mutex" { minA = 0; maxA = 0 }
-            else if canon == "mutex_lock" || canon == "mutex_unlock" || canon == "mutex_free" || canon == "atomic_new" || canon == "atomic_load" || canon == "atomic_free" { minA = 1; maxA = 1 }
-            else if canon == "atomic_store" || canon == "atomic_add" { minA = 2; maxA = 2 }
-            else if canon == "atomic_cas" { minA = 3; maxA = 3 }
-        } else if modIdent == "os" {
-            if canon == "umask" { minA = 1; maxA = 1 }
-            else if canon == "pid" || canon == "ppid" || canon == "cpu_count" || canon == "rss_bytes" || canon == "platform" || canon == "arch" || canon == "cwd" || canon == "home_dir" || canon == "args" { minA = 0; maxA = 0 }
         }
         if minA >= 0 && (argc < minA || (maxA >= 0 && argc > maxA)) {
             expS = minA == maxA ? str(minA) : (str(minA) + ".." + str(maxA))

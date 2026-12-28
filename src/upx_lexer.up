@@ -4,7 +4,7 @@
 
 import TokKind, Tok from token
 import Diag from diag
-import lexIsAlpha, lexIsDigit, lexIsHex, lexIsAlnum, lexStripUnderscores, lexParseBased, lexAppendUtf8, lexFloatOverflowsF64 from lexer
+import lexIsAlpha, lexIsDigit, lexIsHex, lexIsAlnum, lexStripUnderscores, lexParseBased, lexAppendUtf8, lexFloatOverflowsF64, lexBasedOverflowsU64Max, lexIntOverflowsU64Max from lexer
 import UsTok, usKeywordKind from upx_tok
 
 ## Performs is ident start and returns bool.
@@ -17,40 +17,14 @@ func usIsIdentPart(b: int) -> bool {
     return lexIsAlnum(b) || b == 36
 }
 
-## Returns true if a 0x/0b/0o literal string overflows UINT64_MAX.
+## Returns true if a 0x/0b/0o literal string overflows UINT64_MAX (delegates to canonical `lexer`).
 func usBasedOverflowsU64(raw: str, base: int) -> bool {
-    n = len(raw)
-    i = 2
-    while i < n && (raw.byteAt(i) == 48 || raw.byteAt(i) == 95) { i += 1 }
-    digs = 0
-    firstB = 0
-    while i < n {
-        b = raw.byteAt(i)
-        if b != 95 {
-            if digs == 0 { firstB = b }
-            digs += 1
-        }
-        i += 1
-    }
-    if base == 16 { return digs > 16 }
-    if base == 2 { return digs > 64 }
-    if base == 8 {
-        if digs > 22 { return true }
-        if digs == 22 && firstB > 49 { return true }
-    }
-    return false
+    return lexBasedOverflowsU64Max(raw, base)
 }
 
-## Returns true if an unsigned decimal string exceeds UINT64_MAX (18446744073709551615).
+## Returns true if an unsigned decimal string exceeds UINT64_MAX (delegates to canonical `lexer`).
 func usIntOverflowsU64(decStr: str) -> bool {
-    n = len(decStr)
-    i = 0
-    while i < n && decStr.byteAt(i) == 48 { i += 1 }
-    rem = n - i
-    if rem < 20 { return false }
-    if rem > 20 { return true }
-    trimmed = decStr.slice(i, n)
-    return trimmed > "18446744073709551615"
+    return lexIntOverflowsU64Max(decStr)
 }
 
 ## Represents us scanner state and operations.
@@ -966,7 +940,7 @@ class UsScanner {
                 if b1 == 42 {
                     if st + 2 < this.n && this.src.byteAt(st + 2) == 61 {
                         this.pos += 3; this.col += 3
-                        return Tok(UsTok.PowAssign, "**=", sl, sc, st, this.pos, this.file)
+                        return Tok(TokKind.PowAssign, "**=", sl, sc, st, this.pos, this.file)
                     }
                     this.pos += 2; this.col += 2
                     return Tok(TokKind.Pow, "**", sl, sc, st, this.pos, this.file)
@@ -985,7 +959,7 @@ class UsScanner {
                 if this.isUpMode && b1 == 47 {
                     if st + 2 < this.n && this.src.byteAt(st + 2) == 61 {
                         this.pos += 3; this.col += 3
-                        return Tok(UsTok.FloorDivAssign, "//=", sl, sc, st, this.pos, this.file)
+                        return Tok(TokKind.FloorDivAssign, "//=", sl, sc, st, this.pos, this.file)
                     }
                     this.pos += 2; this.col += 2
                     return Tok(TokKind.FloorDiv, "//", sl, sc, st, this.pos, this.file)
@@ -1004,7 +978,7 @@ class UsScanner {
                         return Tok(TokKind.DotDotEq, "..=", sl, sc, st, this.pos, this.file)
                     }
                     this.pos += 2; this.col += 2
-                    return Tok(UsTok.RangeDot, "..", sl, sc, st, this.pos, this.file)
+                    return Tok(TokKind.DotDot, "..", sl, sc, st, this.pos, this.file)
                 }
                 this.pos += 1; this.col += 1
                 return Tok(TokKind.Dot, ".", sl, sc, st, this.pos, this.file)
@@ -1043,10 +1017,10 @@ class UsScanner {
                     if b2 == 62 {
                         if st + 3 < this.n && this.src.byteAt(st + 3) == 61 {
                             this.pos += 4; this.col += 4
-                            return Tok(UsTok.UShrAssign, ">>>=", sl, sc, st, this.pos, this.file)
+                            return Tok(TokKind.UshrAssign, ">>>=", sl, sc, st, this.pos, this.file)
                         }
                         this.pos += 3; this.col += 3
-                        return Tok(UsTok.UShr, ">>>", sl, sc, st, this.pos, this.file)
+                        return Tok(TokKind.Ushr, ">>>", sl, sc, st, this.pos, this.file)
                     }
                     if b2 == 61 { this.pos += 3; this.col += 3; return Tok(TokKind.ShrAssign, ">>=", sl, sc, st, this.pos, this.file) }
                     this.pos += 2; this.col += 2
@@ -1094,14 +1068,14 @@ class UsScanner {
                         return Tok(UsTok.NullishAssign, "??=", sl, sc, st, this.pos, this.file)
                     }
                     this.pos += 2; this.col += 2
-                    return Tok(UsTok.Nullish, "??", sl, sc, st, this.pos, this.file)
+                    return Tok(TokKind.QuestionQuestion, "??", sl, sc, st, this.pos, this.file)
                 }
                 if b1 == 46 {
                     b2 = -1
                     if st + 2 < this.n { b2 = this.src.byteAt(st + 2) }
                     if !lexIsDigit(b2) {
                         this.pos += 2; this.col += 2
-                        return Tok(UsTok.OptChain, "?.", sl, sc, st, this.pos, this.file)
+                        return Tok(TokKind.QuestionDot, "?.", sl, sc, st, this.pos, this.file)
                     }
                 }
                 this.pos += 1; this.col += 1
@@ -1111,7 +1085,7 @@ class UsScanner {
                 if b1 == 47 {
                     if st + 2 < this.n && this.src.byteAt(st + 2) == 61 {
                         this.pos += 3; this.col += 3
-                        return Tok(UsTok.FloorDivAssign, "~/=", sl, sc, st, this.pos, this.file)
+                        return Tok(TokKind.FloorDivAssign, "~/=", sl, sc, st, this.pos, this.file)
                     }
                     this.pos += 2; this.col += 2
                     return Tok(TokKind.FloorDiv, "~/", sl, sc, st, this.pos, this.file)

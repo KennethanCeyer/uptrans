@@ -10,8 +10,38 @@ import UsNode, usFlagStatic, usFlagAsync, usFlagGen, usFlagGet, usFlagSet, usFla
 import UsScanner from upx_lexer
 import usParseTypeExpr, usParseConditionalType, usParseUnionType, usParseInterType, usParsePostfixType, usParseTypeArgList, usParseTypeParamDecls, usParseObjectTypeBody, usParseFnSigType, usParsePrimaryType, usParsePrimaryTypeInner from upx_parser_types
 import usParseProgram, usParseAnnotationVal, usParseAnnotations, usAttachAnnotations, usParseTopLevel, usParseImport, usParseImportNamedList, usParseModuleSpec, usParseExport, usParseExportNamedList, usParseTypeAlias, usParseInterface, usParseEnum, usParseClass, usParseParamList, usParseFuncDecl, usParseDestructPat, usParseVarDecl from upx_parser_decl
+import lexAppendUtf8 from lexer
 import usParseBlock, usParseSubStmt, usParseStmt, usParseTryCatch, usParseMatchStmt, usParseSwitchStmt, usParseIfStmt, usParseForStmt from upx_parser_stmt
 import usParseExpr, usParseAssignExpr, usTryParseArrowFunc, usParseCondExpr, usBinOpPrec, usParseBinPrec, usParseBinPrecFrom, usParsePipeExpr, usParseUnary, usParseNewTarget, usParseCallArgs, usParseTrailingLambda, usParseIfExpr, usParsePostfix, usParsePostfixLoop, usParseTemplateLit, usParseJsxElement, usParseJsxChildren, usParsePrimary, usParseObjectLit from upx_parser_expr
+
+## Parses a numeric HTML character reference (`#123` or `#x1F`) into a Unicode code point, or `-1`.
+func usParseNumericHtmlEntity(ent: str) -> int {
+    n = len(ent)
+    if n < 2 || ent.byteAt(0) != 35 { return -1 }
+    if ent.byteAt(1) == 120 || ent.byteAt(1) == 88 {
+        if n < 3 { return -1 }
+        val = 0
+        for k in range(2, n) {
+            b = ent.byteAt(k)
+            d = -1
+            if b >= 48 && b <= 57 { d = b - 48 }
+            else if b >= 97 && b <= 102 { d = b - 87 }
+            else if b >= 65 && b <= 70 { d = b - 55 }
+            else { return -1 }
+            val = val * 16 + d
+            if val > 1114111 { return -1 }
+        }
+        return val
+    }
+    val = 0
+    for k in range(1, n) {
+        b = ent.byteAt(k)
+        if b < 48 || b > 57 { return -1 }
+        val = val * 10 + (b - 48)
+        if val > 1114111 { return -1 }
+    }
+    return val
+}
 
 # Single-pass JSX HTML entity decoder (matches React/TSX spec without double-decoding).
 ## Performs decode jsx entities and returns str.
@@ -24,53 +54,90 @@ func usDecodeJsxEntities(raw: str) -> str {
         if raw.byteAt(i) == 38 {
             semi = -1
             j = i + 1
-            lim = i + 10
+            lim = i + 12
             if lim > n { lim = n }
             while j < lim {
                 b = raw.byteAt(j)
                 if b == 59 { semi = j; break }
-                if b == 38 || b == 32 || b == 10 { break }
+                if b == 38 || b == 32 || b == 10 || b == 9 { break }
                 j += 1
             }
             if semi > i + 1 {
                 ent = raw.readN(i + 1, semi - i - 1).toStr()
-                rep = ""
-                if ent == "amp" || ent == "#38" || ent == "#x26" { rep = "&" }
-                else if ent == "lt" || ent == "#60" || ent == "#x3c" || ent == "#x3C" { rep = "<" }
-                else if ent == "gt" || ent == "#62" || ent == "#x3e" || ent == "#x3E" { rep = ">" }
-                else if ent == "quot" || ent == "#34" || ent == "#x22" { rep = "\"" }
-                else if ent == "apos" || ent == "#39" || ent == "#x27" { rep = "'" }
-                else if ent == "nbsp" || ent == "#160" || ent == "#xa0" || ent == "#xA0" { rep = "\u00a0" }
-                else if ent == "copy" { rep = "©" }
-                else if ent == "reg" { rep = "®" }
-                else if ent == "trade" { rep = "™" }
-                else if ent == "mdash" { rep = "—" }
-                else if ent == "ndash" { rep = "–" }
-                else if ent == "hellip" { rep = "…" }
-                else if ent == "middot" { rep = "·" }
-                else if ent == "bull" { rep = "•" }
-                else if ent == "rarr" { rep = "→" }
-                else if ent == "larr" { rep = "←" }
-                else if ent == "uarr" { rep = "↑" }
-                else if ent == "darr" { rep = "↓" }
-                else if ent == "times" { rep = "×" }
-                else if ent == "divide" { rep = "÷" }
-                else if ent == "plusmn" { rep = "±" }
-                else if ent == "deg" { rep = "°" }
-                else if ent == "laquo" { rep = "«" }
-                else if ent == "raquo" { rep = "»" }
-                else if ent == "euro" { rep = "€" }
-                else if ent == "pound" { rep = "£" }
-                else if ent == "yen" { rep = "¥" }
-                else if ent == "check" { rep = "✓" }
-                if rep != "" {
-                    sb.append(rep)
+                cp = -1
+                match ent {
+                    "amp" => cp = 38
+                    "lt" => cp = 60
+                    "gt" => cp = 62
+                    "quot" => cp = 34
+                    "apos" => cp = 39
+                    "nbsp" => cp = 160
+                    "mdash" => cp = 8212
+                    "ndash" => cp = 8211
+                    "hellip" => cp = 8230
+                    "copy" => cp = 169
+                    "times" => cp = 215
+                    "middot" => cp = 183
+                    "rarr" => cp = 8594
+                    "larr" => cp = 8592
+                    "uarr" => cp = 8593
+                    "darr" => cp = 8595
+                    "harr" => cp = 8596
+                    "bull" => cp = 8226
+                    "deg" => cp = 176
+                    "plusmn" => cp = 177
+                    "minus" => cp = 8722
+                    "le" => cp = 8804
+                    "ge" => cp = 8805
+                    "ne" => cp = 8800
+                    "trade" => cp = 8482
+                    "reg" => cp = 174
+                    "lsquo" => cp = 8216
+                    "rsquo" => cp = 8217
+                    "ldquo" => cp = 8220
+                    "rdquo" => cp = 8221
+                    "laquo" => cp = 171
+                    "raquo" => cp = 187
+                    "lsaquo" => cp = 8249
+                    "rsaquo" => cp = 8250
+                    "sect" => cp = 167
+                    "para" => cp = 182
+                    "euro" => cp = 8364
+                    "pound" => cp = 163
+                    "yen" => cp = 165
+                    "cent" => cp = 162
+                    "frac12" => cp = 189
+                    "frac14" => cp = 188
+                    "frac34" => cp = 190
+                    "sup1" => cp = 185
+                    "sup2" => cp = 178
+                    "sup3" => cp = 179
+                    "divide" => cp = 247
+                    "infin" => cp = 8734
+                    "approx" => cp = 8776
+                    "equiv" => cp = 8801
+                    "alpha" => cp = 945
+                    "beta" => cp = 946
+                    "gamma" => cp = 947
+                    "delta" => cp = 948
+                    "pi" => cp = 960
+                    "sigma" => cp = 963
+                    "omega" => cp = 969
+                    "check" => cp = 10003
+                    "cross" => cp = 10007
+                    "ensp" => cp = 8194
+                    "emsp" => cp = 8195
+                    "thinsp" => cp = 8201
+                    _ => cp = usParseNumericHtmlEntity(ent)
+                }
+                if cp > 0 {
+                    lexAppendUtf8(sb, cp)
                     i = semi + 1
                     continue
                 }
             }
         }
-        sb.append(raw.readN(i, 1).toStr())
+        sb.appendByte(byte(raw.byteAt(i)))
         i += 1
     }
     return sb.str()
@@ -386,7 +453,7 @@ class UsParser {
             this.curTok = Tok(TokKind.Gt, ">", t.line, t.col + 1, t.startByte + 1, t.endByte, t.file)
             return true
         }
-        if t.kind == UsTok.UShr || t.kind == TokKind.Ushr {
+        if t.kind == TokKind.Ushr {
             this.hasPeek = false
             this.prevTok = Tok(TokKind.Gt, ">", t.line, t.col, t.startByte, t.startByte + 1, t.file)
             this.curTok = Tok(TokKind.Shr, ">>", t.line, t.col + 1, t.startByte + 1, t.endByte, t.file)
@@ -404,7 +471,7 @@ class UsParser {
             this.curTok = Tok(TokKind.Ge, ">=", t.line, t.col + 1, t.startByte + 1, t.endByte, t.file)
             return true
         }
-        if t.kind == UsTok.UShrAssign || t.kind == TokKind.UshrAssign {
+        if t.kind == TokKind.UshrAssign {
             this.hasPeek = false
             this.prevTok = Tok(TokKind.Gt, ">", t.line, t.col, t.startByte, t.startByte + 1, t.file)
             this.curTok = Tok(TokKind.ShrAssign, ">>=", t.line, t.col + 1, t.startByte + 1, t.endByte, t.file)
