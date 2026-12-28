@@ -25,7 +25,7 @@ jobs:
           - label: Linux x86_64
             os: ubuntu-latest
           - label: macOS arm64
-            os: macos-15
+            os: macos-latest
           - label: Windows x86_64
             os: windows-latest
     runs-on: ${{ matrix.os }}

@@ -28,7 +28,7 @@ jobs:
             os: ubuntu-latest
             asset: uptrans-linux-x86_64
           - label: macOS arm64
-            os: macos-15
+            os: macos-latest
             asset: uptrans-darwin-aarch64
           - label: Windows x86_64
             os: windows-latest
