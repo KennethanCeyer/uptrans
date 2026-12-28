@@ -87,6 +87,21 @@ func main() {
         assertTrue(res.stdout().contains("10 11 10 0 9223372036854776000 19 50 3 4"))
         assertTrue(res.stdout().contains("FLOW:43"))
     }
+
+    # Standalone pure-up file with only >>> must still auto-include __upxUshr in emit-js preamble
+    onlyUshr = "func shift1(x: int) -> int { return x >>> 1 }\n"
+    pU = UsParser(onlyUshr, "only_ushr.up")
+    pU.parseProgram()
+    emU = usEmitJs(pU, onlyUshr, "only_ushr.up", "only_ushr.js")
+    assertTrue(emU.js.contains("function __upxUshr("))
+
+    # JS-interop `export func` .up module must preserve native JS 32-bit `>>>` (e.g. CRC32 `c >>> 0`)
+    jsInteropSrc = "export func toU32(c: int) -> int { return (c ^ 0xffffffff) >>> 0 }\n"
+    pI = UsParser(jsInteropSrc, "interop_ushr.up")
+    pI.parseProgram()
+    emI = usEmitJs(pI, jsInteropSrc, "interop_ushr.up", "interop_ushr.js")
+    assertTrue(emI.js.contains(">>> 0"))
+    assertFalse(emI.js.contains("__upxUshr"))
 }
 
 test "uptrans v0.3.11 Java: @ dot product, String[i] charAt, FieldAssign **=/ //=, inline sort, side func, RegexLit" {

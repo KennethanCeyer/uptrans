@@ -307,6 +307,7 @@ class JsEmitter {
             else if nk == UsNode.ObjLit && nd.i1 == 1 && this.isUpFile { this.usedUpCore = true }
             else if nk == NodeKind.Ident && this.isUpFile && nd.s1 == "Ptr" { this.usedUpBytes = true }
             else if nk == NodeKind.Binary && this.isUpFile && (nd.s1 == "==" || nd.s1 == "!=") && this.mayBeStructEq(nd.a) && this.mayBeStructEq(nd.b) { this.usedUpCore = true }
+            else if nk == NodeKind.Binary && (nd.i1 == TokKind.At || (this.isUpFile && !this.hasExplicitExport && (nd.s1 == "**" || nd.s1 == ">>>" || nd.i1 == TokKind.Ushr || nd.i1 == UsTok.UShr))) { this.usedUpCore = true }
             else if nk == NodeKind.EmbedBytes { this.usedUpBytes = true }
             else if (nk == NodeKind.IsExpr || nk == NodeKind.CastExpr) && (nd.s1 == "Bytes" || nd.s1 == "ByteBuf" || nd.s1 == "Ptr") { this.usedUpBytes = true }
             else if nk == UsNode.UsClassDecl && this.isUpFile && !this.hasExplicitExport { this.usedUpCore = true }
@@ -1248,11 +1249,11 @@ class JsEmitter {
             this.w("__upxMatMul(")
             this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
-        if this.isUpFile && n.s1 == "**" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
+        if this.isUpFile && !this.hasExplicitExport && n.s1 == "**" && this.inferExprType(n.a) == "int" && this.inferExprType(n.b) == "int" {
             this.usedUpCore = true
             this.w("__upxPowInt("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
-        if this.isUpFile && (n.s1 == ">>>" || n.i1 == TokKind.Ushr || n.i1 == UsTok.UShr) {
+        if this.isUpFile && !this.hasExplicitExport && (n.s1 == ">>>" || n.i1 == TokKind.Ushr || n.i1 == UsTok.UShr) {
             this.usedUpCore = true
             this.w("__upxUshr("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
