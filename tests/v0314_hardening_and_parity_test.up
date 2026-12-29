@@ -1,0 +1,1900 @@
+# Comprehensive uptrans v0.3.14 hardening, JS/Java/Swift parity, bundler, and LSP tests
+
+import bytes
+import file
+import os
+import path
+import process
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgram, usCheckProgramWeb from upx_types
+import usEmitJs, usEmitJsWithFormat from js_emit
+import uptransEmitDts from dts_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransGenerateIosBridge from ios_bridge
+import uptransGenerateAndroidBridge from android_bridge
+import bundleMinifyJsLine, bundleMangleScopeHoistInto, bundleCollectUsedIdentsFast from bundle_opt
+import BundleOptions from bundle_graph
+import bundleWeb from bundler
+import usLspFormatDiags, usLspHandleMessage from uptrans_lsp
+import assetProcessFile from asset_pipeline
+import jsxParse from jsx_plugin
+
+test "v0.3.14 JS vector arithmetic, exported .up operators, optional methods, reduce, side return, and v0.5.14 stdlib execution in Node" {
+    src = """
+import math
+import path
+import bytes
+import compress
+import os
+import fmt
+
+export func calc(xs: List<float>, ys: List<float>) -> List<float> {
+    a = xs + ys
+    b = 2.0 * a
+    return b
+}
+
+export func bitOps(x: int) -> int {
+    r = x ** 3
+    u = r >>> 1
+    return u
+}
+
+export side func genTwo() -> int {
+    down 10
+    return 20
+}
+
+func add2(a: int, b: int) -> int {
+    return a + b
+}
+
+func runAll() -> str {
+    v = calc([1.0, 2.0], [3.0, 4.0])
+    s1 = str(v[0]) + "," + str(v[1])
+    b1 = bitOps(4)
+    g = genTwo()
+    gSum = (down g) + (down g)
+    optA: int? = nil
+    optB: int? = 42
+    u1 = optA.unwrapOr(7)
+    u2 = optB.expect("present")
+    isS = optB.isSome() && optA.isNil()
+    nums = [1, 2, 3, 4]
+    r1 = nums.reduce(add2, 10)
+    r2 = nums.fold(10, add2)
+    sb = StrBuf()
+    sb.appendInt(99)
+    sb.append(",")
+    sb.appendFloat(1.5)
+    sb.appendLine("!")
+    bb1 = ByteBuf()
+    raw = bytes.fromList([10, 20, 30, 40])
+    bb1.pushBytesRange(raw, 1, 2)
+    bb2 = ByteBuf()
+    bb2.pushU8(20)
+    bb2.pushU8(30)
+    bbEq = bb1 == bb2
+    sp = "  hi_world  ".readN(0, 12).trim()
+    spOk = sp.stripPrefix("hi_").toStr() == "world" && sp.lastIndexOf("o") == 4
+    sSet = Set<int>()
+    sSet.add(1)
+    sSet2 = Set<int>()
+    sSet2.add(2)
+    sSet.addAll(sSet2)
+    setOk = sSet2.isSubset(sSet) && sSet.isSuperset(sSet2)
+    m1 = Map<str, int>()
+    m1["a"] = 1
+    m2 = Map<str, int>()
+    m2["b"] = 2
+    m1.merge(m2)
+    mapOk = m1["a"] == 1 && m1["b"] == 2
+    bfOk = math.abs(math.bitsToBf16(math.bf16ToBits(-1.5)) - (-1.5)) < 0.01
+    pOk = path.stem("/a/b/c.tar.gz") == "c.tar" && path.clean("a/b/../c") == "a/c"
+    hOk = bytes.fnv1a32Slice(raw, 1, 2) == bytes.fnv1a32(bytes.fromList([20, 30]))
+    oggOk = compress.crc32OggUpdate(compress.crc32OggUpdate(0, raw, 0, 2), raw, 2, 2) == compress.crc32OggSlice(raw, 0, 4)
+    fmtOk = fmt.formatInt(255, false, "x") == "ff" && fmt.formatInt(7, false, "-d") == "7"
+    cpuOk = os.cpuTimeUs() >= 0 && len(os.tempDir()) > 0
+    return s1 + "|" + str(b1) + "|" + str(gSum) + "|" + str(u1) + "|" + str(u2) + "|" + str(isS) + "|" + str(r1) + "|" + str(r2) + "|" + str(bbEq) + "|" + str(spOk) + "|" + str(setOk) + "|" + str(mapOk) + "|" + str(bfOk) + "|" + str(pOk) + "|" + str(hOk) + "|" + str(oggOk) + "|" + str(fmtOk) + "|" + str(cpuOk) + "|" + sb.str().trim()
+}
+"""
+    p = UsParser(src, "v0314_node.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "v0314_node.up", "v0314_node.mjs")
+    assertTrue(em.js.contains("__upxVecOp"))
+    assertTrue(em.js.contains("__upxPowInt"))
+    assertTrue(em.js.contains("__upxUshr"))
+    assertTrue(em.js.contains("yield 20; return;"))
+
+    tmpJs = path.join(os.tempDir(), "uptrans_v0314_run_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpJs, em.js + "\nconsole.log(runAll());\n")
+        res = process.run(["node", tmpJs], "", "", 10000)
+        assertEq(res.code(), 0)
+        out = res.stdout().trim()
+        assertEq(out, "8,12|32|30|7|42|true|20|20|true|true|true|true|true|true|true|true|true|true|99,1.5!")
+    } finally {
+        _ = file.remove(tmpJs)
+    }
+}
+
+test "v0.3.14 parser tuple destructuring, const check, type checker matmul & Side<T>, d.ts dedup, bundler mangle/minify" {
+    src = """
+func pair() -> (int, str) { return (1, "a") }
+side func nums() -> int { down 1; down 2 }
+func main() {
+    (a, b) = pair()
+    const (c, d) = pair()
+    for x in nums() {
+        y: int = x + a + c
+        _ = y
+    }
+    mat: List<List<float>> = [[1.0, 2.0]]
+    vec: List<float> = [3.0, 4.0]
+    mv: List<float> = mat @ vec
+    sc: List<float> = 2.0 * vec
+    _ = b + d + str(len(mv)) + str(len(sc))
+}
+"""
+    p = UsParser(src, "v0314_tc.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    diags = usCheckProgram(p, TypeRegistry())
+    assertEq(len(diags), 0)
+
+    # Const MultiAssign rejection
+    pBad = UsParser("func pair() -> (int, int) { return (1, 2) }\nfunc f() { const x = 1; x, y = pair(); _ = x + y }\n", "v0314_bad_const.up")
+    pBad.parseProgram()
+    dBad = usCheckProgram(pBad, TypeRegistry())
+    hasConstErr = false
+    for i in range(len(dBad)) {
+        if dBad[i].code == "E_CONST_REASSIGN" { hasConstErr = true }
+    }
+    assertTrue(hasConstErr)
+
+    # d.ts deduplicates top-level var reassignments
+    pDts = UsParser("count = 1\ncount = 2\n", "v0314_dedup.up")
+    pDts.parseProgram()
+    dts = uptransEmitDts(pDts, "count = 1\ncount = 2\n")
+    firstPos = dts.indexOf("let count:")
+    lastPos = dts.lastIndexOf("let count:")
+    assertTrue(firstPos >= 0 && firstPos == lastPos)
+
+    # Bundler template interpolation mangling + regex/comment-safe minifier
+    rmap = Map<str, str>()
+    rmap["longVarName"] = "a"
+    mSb = StrBuf()
+    _ = bundleMangleScopeHoistInto(mSb, "const msg = `val=${longVarName + 1}`;", rmap)
+    assertEq(mSb.str(), "const msg = `val=${a + 1}`;")
+    min1 = bundleMinifyJsLine("const re = /foo  bar/g; // trailing comment")
+    assertEq(min1, "const re=/foo  bar/g;")
+}
+
+test "v0.3.14 Java, Swift, iOS C-ABI IR, asset pipeline native gzip, and LSP webJsCompat & generic import refs" {
+    src = """
+func f(xs: List<int>, m: Map<str, int>, o: int?) -> int {
+    hasX = 1 in xs
+    hasK = "a" in m
+    v = o.unwrapOr(5)
+    for k, val in m {
+        _ = k
+        v += val
+    }
+    u = 16
+    u >>>= 2
+    if hasX && hasK { return v + u }
+    return o.expect("ok")
+}
+"""
+    jRes = uptransEmitJava(src, "v0314_j.up", "com.test", "V0314Test", false)
+    assertTrue(jRes.ok)
+    assertTrue(jRes.java.contains(".contains("))
+    assertTrue(jRes.java.contains(".containsKey("))
+    assertTrue(jRes.java.contains("entrySet()"))
+    assertTrue(jRes.java.contains("Objects.requireNonNull"))
+
+    sRes = uptransEmitSwift(src, "v0314_s.up", "V0314Mod")
+    assertTrue(sRes.ok)
+    assertTrue(sRes.swift.contains(".contains("))
+    assertTrue(sRes.swift.contains("?? (5)"))
+    assertTrue(sRes.swift.contains("& 63"))
+
+    # iOS bridge C-ABI i32/f32 IR conversion
+    tmpDir = path.join(os.tempDir(), "uptrans_v0314_ios_" + str(os.pid()))
+    tmpUp = path.join(tmpDir, "calc.up")
+    file.mkdirAll(tmpDir)
+    try {
+        file.writeAll(tmpUp, "func add32(a: i32, b: f32) -> f32 { return b }\nfunc id32(a: i32) -> i32 { return a }\n")
+        bRes = uptransGenerateIosBridge(tmpUp, tmpDir + "/out", "CalcIos", false)
+        assertTrue(bRes.ok)
+        ir = file.readAll(bRes.iosIrPath)
+        assertTrue(ir.contains("define float @up_native_add32(i32 %cp0, float %cp1)"))
+        assertTrue(ir.contains("sext i32 %cp0 to i64"))
+        assertTrue(ir.contains("fpext float %cp1 to double"))
+        assertTrue(ir.contains("fptrunc double %ures to float"))
+        assertTrue(ir.contains("define i32 @up_native_id32(i32 %cp0)"))
+        assertTrue(ir.contains("trunc i64 %ures to i32"))
+
+        # Native gzip + bytes asset pipeline (no shellout)
+        binAsset = path.join(tmpDir, "sample.png")
+        file.writeBytes(binAsset, bytes.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]))
+        ar = assetProcessFile(binAsset, tmpDir + "/dist", 0, true)
+        assertTrue(file.exists(ar.emittedPath))
+        assertTrue(file.exists(ar.emittedPath + ".gz"))
+    } finally {
+        _ = file.removeAll(tmpDir)
+    }
+
+    # LSP webJsCompat (no int/float friction) and no false W_UNUSED_IMPORT on generic type args
+    lspSrc = """
+import { MyItem } from './types'
+export func countItems(xs: List<MyItem>) -> float {
+    n: int = len(xs)
+    return n + 1.5
+}
+"""
+    lspUri = "file:///tmp/v0314_lsp.up"
+    dJson = usLspFormatDiags(lspUri, lspSrc)
+    assertFalse(dJson.contains("W_UNUSED_IMPORT"))
+    assertFalse(dJson.contains("E_TYPE_MISMATCH"))
+    initResp = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", Map<str, str>())
+    assertTrue(initResp.contains("0.3.14"))
+}
+
+test "v0.3.14 JS/typechecker parity: StrSpan ==, unparenthesized const tuple, format(nil), StrBuf prec, Set.extend, charWidth, for (k, v), ByteBuf u64" {
+    src = """
+import strings
+import bytes
+
+func pair() -> (int, str) { return (42, "ok") }
+
+func runParity() -> str {
+    const a, b = pair()
+    const (c, d) = pair()
+    sp1 = "alpha".readN(0, 5)
+    sp2 = "xxalphayy".readN(2, 5)
+    spEq = (sp1 == sp2) && (sp1 == "alpha") && ("alpha" == sp1) && (sp1 != "beta")
+    nilFmt = format("{:>4}", nil) == " nil" && format("{}", nil) == "nil"
+    sb = StrBuf()
+    sb.appendFloat(1.23456, 2)
+    sbOk = sb.str() == "1.23"
+    s1 = Set<int>()
+    s1.add(1)
+    s2 = Set<int>()
+    s2.add(2)
+    s1.extend(s2)
+    setOk = s1.has(2) && !s1.isDisjoint(s2)
+    cwOk = strings.charWidth(0x1161) == 0 && strings.charWidth(0x200D) == 0 && strings.charWidth(0xFE0F) == 0 && strings.charWidth(0x231A) == 2 && strings.charWidth(65) == 1
+    m = Map<str, int>()
+    m["x"] = 10
+    m["y"] = 20
+    mSum = 0
+    for (k, v) in m {
+        _ = k
+        mSum += v
+    }
+    bb = ByteBuf()
+    bb.pushU64Le(258)
+    bbOk = bb.len() == 8 && bb[0] == 2 && bb[1] == 1
+    return str(a + c) + "|" + b + d + "|" + str(spEq) + "|" + str(nilFmt) + "|" + str(sbOk) + "|" + str(setOk) + "|" + str(cwOk) + "|" + str(mSum) + "|" + str(bbOk)
+}
+"""
+    p = UsParser(src, "v0314_parity2.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    diags = usCheckProgram(p, TypeRegistry())
+    assertEq(len(diags), 0)
+    em = usEmitJs(p, src, "v0314_parity2.up", "v0314_parity2.mjs")
+    tmpJs = path.join(os.tempDir(), "uptrans_v0314_p2_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpJs, em.js + "\nconsole.log(runParity());\n")
+        res = process.run(["node", tmpJs], "", "", 10000)
+        assertEq(res.code(), 0)
+        assertEq(res.stdout().trim(), "84|okok|true|true|true|true|true|30|true")
+    } finally {
+        _ = file.remove(tmpJs)
+    }
+
+    # Verify tuple element types are preserved on const (a, b) = pair()
+    pBad = UsParser("func pair() -> (int, str) { return (1, \"a\") }\nfunc f() { const (x, y) = pair(); z: int = y; _ = x + z }\n", "v0314_tup_ty.up")
+    pBad.parseProgram()
+    dBad = usCheckProgram(pBad, TypeRegistry())
+    assertTrue(len(dBad) > 0)
+}
+
+test "v0.3.14 bundler opt/emit, Java/Swift compound Map/List & optional helpers, and this.field narrowing coverage" {
+    # 1. bundleMinifyJsLine: block comments, unterminated comment, regex with escaped slash, char class, & keyword-preceded regex
+    mBlock = bundleMinifyJsLine("const a = /* cmt */ 1 + 2; const r = /a\\/[b/c]/gi; /* tail")
+    assertTrue(mBlock.contains("const a=1+2;"))
+    assertTrue(mBlock.contains("/a\\/[b/c]/gi"))
+    mKwRe = bundleMinifyJsLine("function f() { return /foo  bar/g; }")
+    assertTrue(mKwRe.contains("return /foo  bar/g;"))
+
+    # 2. bundleCollectUsedIdentsFast & bundleMangleScopeHoistInto: template with nested braces, escapes, comments with quotes, and 2nd interp
+    excl = Map<str, int>()
+    used1 = listFill(128, 0)
+    usedM = Map<str, int>()
+    tmplCode = "// don't touch\n/* also 'not' a string */\nconst s = `a\\${1} ${{ k: longVarA }} mid ${longVarB} end`;"
+    bundleCollectUsedIdentsFast(tmplCode, excl, used1, usedM, 20)
+    assertTrue(usedM.has("longVarA"))
+    assertTrue(usedM.has("longVarB"))
+    rmap = Map<str, str>()
+    rmap["longVarA"] = "x"
+    rmap["longVarB"] = "y"
+    mSb = StrBuf()
+    _ = bundleMangleScopeHoistInto(mSb, tmplCode, rmap)
+    assertTrue(mSb.str().contains("k: x"))
+    assertTrue(mSb.str().contains("${y}"))
+
+    # 3. bundleWeb: export function*, export async function*, destructured export const {a: x = 1, b} & [p = 1, q]
+    tmpB = path.join(os.tempDir(), "uptrans_v0314_bnd_" + str(os.pid()))
+    file.mkdirAll(tmpB)
+    try {
+        libP = path.join(tmpB, "lib.js")
+        entP = path.join(tmpB, "entry.js")
+        outP = path.join(tmpB, "out.js")
+        file.writeAll(libP, "export function* gen1() { yield 1; }\nexport async function* agen1() { yield 2; }\nexport const { a: x = 1, b } = { a: 10, b: 20 };\nexport const [p = 1, q] = [3, 4];\n")
+        file.writeAll(entP, "import { gen1, agen1, x, b, p, q } from './lib.js';\nconsole.log(x + b + p + q, typeof gen1, typeof agen1);\n")
+        bo = BundleOptions(entP, outP)
+        bo.minify = true
+        bo.treeShake = false
+        br = bundleWeb(bo)
+        assertTrue(br.ok)
+        assertTrue(file.exists(outP))
+    } finally {
+        _ = file.removeAll(tmpB)
+    }
+
+    # 4. Java & Swift emitters: Map/List float/int/str compound ops, optional methods, delete/trim/split/pop, as? int/float
+    jswSrc = """
+func runOps(mf: Map<str, float>, mi: Map<str, int>, ms: Map<str, str>, lf: List<float>, li: List<int>, o: int?, raw: str) -> int {
+    mf["k"] **= 2.0
+    mf["k"] //= 2.0
+    mf["k"] += 1.0
+    mi["k"] **= 2
+    mi["k"] //= 2
+    mi["k"] += 1
+    ms["k"] += "!"
+    lf[0] **= 2.0
+    lf[0] //= 2.0
+    li[0] **= 2
+    li[0] //= 2
+    _ = li.pop()
+    _ = mi.delete("k")
+    t = raw.trim()
+    parts = t.split(",")
+    ci = raw as? int
+    cf = raw as? float
+    if o.isSome() && !o.isNil() {
+        return o.expect("ok") + len(parts) + (ci ?? 0) + int(cf ?? 0.0)
+    }
+    return o.unwrapOr(0)
+}
+"""
+    jr = uptransEmitJava(jswSrc, "v0314_jcov.up", "com.test", "V0314Cov", false)
+    assertTrue(jr.ok)
+    assertTrue(jr.java.contains("Math.floor("))
+    assertTrue(jr.java.contains("Math.floorDiv("))
+    assertTrue(jr.java.contains(".remove("))
+    assertTrue(jr.java.contains("__upPop("))
+    assertTrue(jr.java.contains("__upUnwrapOr("))
+    sr = uptransEmitSwift(jswSrc, "v0314_scov.up", "V0314Cov")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("__upDelete(&"))
+    assertTrue(sr.swift.contains("__upExpect("))
+    assertTrue(sr.swift.contains("removeValue(forKey:"))
+    assertTrue(sr.swift.contains("trimmingCharacters"))
+    assertTrue(sr.swift.contains("components(separatedBy:"))
+    assertTrue(sr.swift.contains("removeLast"))
+
+    # 4b. JS parity: path.dir("/"), path.dir("C:\\foo"), sys.cpuTimeUs(), Map<str, float> **=, Bytes.readStr/U24, ByteBuf.pushByteBuf/toHex/fnv1a32, UTF-8 crypto.b64Enc
+    pExt = UsParser("""
+import path
+import sys
+import bytes
+import crypto
+import strings
+
+func testExt() -> str {
+    p1 = path.dir("/") == "/"
+    p2 = path.dir("C:\\\\foo") == "C:\\\\"
+    p3 = path.dir("C:\\\\") == "C:\\\\"
+    c1 = sys.cpuTimeUs() >= 0
+    mf = Map<str, float>()
+    mf["k"] = 1.5
+    mf["k"] **= 2.0
+    fPow = mf["k"] > 2.24 && mf["k"] < 2.26
+    raw = bytes.fromStr("ab_한글_cd")
+    rs = raw.readStr(3, 6) == "한글"
+    u24 = bytes.alloc(6)
+    _ = u24.writeU24Le(0, 0xABCDEF)
+    _ = u24.writeU24Be(3, 0x123456)
+    uOk = u24.readU24Le(0) == 0xABCDEF && u24.readU24Be(3) == 0x123456
+    bb1 = ByteBuf(); bb1.pushU8(0xDE); bb1.pushU8(0xAD)
+    bb2 = ByteBuf(); bb2.pushU8(0xBE); bb2.pushU8(0xEF)
+    bb1.pushByteBuf(bb2)
+    bbOk = bb1.toHex() == "deadbeef" && bb1.fnv1a32() == bytes.fnv1a32(bb1.toBytes())
+    b64Ok = crypto.b64Dec(crypto.b64Enc("한글")) == "한글"
+    cwOk = strings.charWidth(0x0591) == 0 && strings.charWidth(0x064B) == 0
+    return str(p1) + "|" + str(p2) + "|" + str(p3) + "|" + str(c1) + "|" + str(fPow) + "|" + str(rs) + "|" + str(uOk) + "|" + str(bbOk) + "|" + str(b64Ok) + "|" + str(cwOk)
+}
+""", "v0314_ext.up")
+    pExt.parseProgram()
+    assertEq(len(pExt.errs), 0)
+    dExt = usCheckProgram(pExt, TypeRegistry())
+    assertEq(len(dExt), 0)
+    emExt = usEmitJs(pExt, "", "v0314_ext.up", "v0314_ext.mjs")
+    tmpExt = path.join(os.tempDir(), "uptrans_v0314_ext_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpExt, emExt.js + "\nconsole.log(testExt());\n")
+        resExt = process.run(["node", tmpExt], "", "", 10000)
+        assertEq(resExt.code(), 0)
+        assertEq(resExt.stdout().trim(), "true|true|true|true|true|true|true|true|true|true")
+    } finally {
+        _ = file.remove(tmpExt)
+    }
+
+    # 4c. iOS bridge canonical fixed-width types (int8/uint8/byte/int16/uint16/int32/uint32/int64/uint64/float32/float64/bool/str/nil)
+    tmpIos2 = path.join(os.tempDir(), "uptrans_v0314_ios2_" + str(os.pid()))
+    file.mkdirAll(tmpIos2)
+    try {
+        fIos2 = path.join(tmpIos2, "canon.up")
+        file.writeAll(fIos2, """
+func mix(a: int32, b: uint32, c: byte, d: float32) -> float32 { return d }
+func echoI8(a: int8) -> int8 { return a }
+func echoU8(a: uint8) -> uint8 { return a }
+func echoI16(a: int16) -> int16 { return a }
+func echoU16(a: uint16) -> uint16 { return a }
+func echoI32(a: int32) -> int32 { return a }
+func echoU32(a: uint32) -> uint32 { return a }
+func echoI64(a: int64, b: uint64) -> uint64 { return b }
+func echoF64(a: float64, b: bool) -> str { return "ok" }
+func doNothing(s: str) -> nil { return }
+""")
+        bIos2 = uptransGenerateIosBridge(fIos2, tmpIos2 + "/out", "CanonIos", false)
+        assertTrue(bIos2.ok)
+        ir2 = file.readAll(bIos2.iosIrPath)
+        assertTrue(ir2.contains("define float @up_native_mix(i32 %cp0, i32 %cp1, i8 %cp2, float %cp3)"))
+        assertTrue(ir2.contains("zext i32 %cp1 to i64"))
+        assertTrue(ir2.contains("zext i8 %cp2 to i64"))
+        assertTrue(ir2.contains("sext i8 %cp0 to i64"))
+        assertTrue(ir2.contains("sext i16 %cp0 to i64"))
+        assertTrue(ir2.contains("zext i16 %cp0 to i64"))
+        assertTrue(ir2.contains("trunc i64 %ures to i8"))
+        assertTrue(ir2.contains("trunc i64 %ures to i16"))
+        assertTrue(ir2.contains("trunc i64 %ures to i32"))
+        hdr2 = file.readAll(bIos2.headerPath)
+        assertTrue(hdr2.contains("int8_t"))
+        assertTrue(hdr2.contains("uint16_t"))
+        assertTrue(hdr2.contains("uint64_t"))
+    } finally {
+        _ = file.removeAll(tmpIos2)
+    }
+
+    # 4d. Swift emitter extra coverage: in-op, Set.delete, Map<str,str>/float/int compound ops, as? str, @ dot product
+    swExtra = """
+func swCov(ms: Map<str, str>, mf: Map<str, float>, mi: Map<str, int>, st: Set<int>, xs: List<int>, o: str?) -> bool {
+    ms["a"] += "b"
+    mf["a"] += 1.5
+    mf["a"] **= 2.0
+    mf["a"] //= 2.0
+    mi["a"] += 1
+    mi["a"] **= 2
+    mi["a"] //= 2
+    _ = st.delete(1)
+    _ = xs @ xs
+    cStr = o as? str
+    return ("a" in ms) && (1 in st) && (cStr != nil)
+}
+"""
+    srEx = uptransEmitSwift(swExtra, "v0314_sw_ex.up", "V0314SwEx")
+    assertTrue(srEx.ok)
+    assertTrue(srEx.swift.contains("__upContains("))
+    assertTrue(srEx.swift.contains("__upDelete(&"))
+    assertTrue(srEx.swift.contains("zip("))
+
+    # 5. Typechecker this.field null-narrowing (!= nil, == nil early return, truthy, !f early return)
+    narSrc = """
+class Box {
+    val: str?
+    func init(v: str?) { this.val = v }
+    func size() -> int {
+        if this.val != nil {
+            s: str = this.val
+            return len(s)
+        }
+        return 0
+    }
+    func sizeEarly() -> int {
+        if this.val == nil { return 0 }
+        s: str = this.val
+        return len(s)
+    }
+    func sizeTruthy() -> int {
+        if !this.val { return 0 }
+        s: str = this.val
+        return len(s)
+    }
+}
+"""
+    pN = UsParser(narSrc, "v0314_nar.up")
+    pN.parseProgram()
+    assertEq(len(pN.errs), 0)
+    dN = usCheckProgram(pN, TypeRegistry())
+    assertEq(len(dN), 0)
+}
+
+test "v0.3.14 P0 fixes: Java match/guard/side/Map, Swift var param & side return, JS freeze/asyncio/fnv1aUpdate/path, bundler comments & nested destructuring, DOM inheritance" {
+    # 1. Java typed match expr & guard binding (Java 8 compatible) + side return + Map getOrDefault
+    jSrc = """
+side func jGen() -> int {
+    down 10
+    return 20
+}
+func jMatch(u: Object, m: Map<str, int>) -> Object {
+    m["k"] += 1
+    match u {
+        s: str if len(s) > 2 => { return s }
+        _ => {}
+    }
+    return match u {
+        s: str if len(s) > 1 => s
+        _ => "none"
+    }
+}
+"""
+    jrP0 = uptransEmitJava(jSrc, "v0314_jp0.up", "demo", "V0314JP0", false)
+    assertTrue(jrP0.ok)
+    assertTrue(jrP0.java.contains("__upSideYields.add(20);"))
+    assertTrue(jrP0.java.contains("return __upSideYields.iterator();"))
+    assertTrue(jrP0.java.contains(".getOrDefault("))
+    assertTrue(jrP0.java.contains("java.util.function.Predicate<String>"))
+    assertTrue(jrP0.java.contains("java.util.function.Function<String, Object>"))
+    assertFalse(jrP0.java.contains("instanceof String s"))
+
+    # 2. Swift var parameter shadowing for mutated collections + side return
+    swSrc = """
+side func swGen() -> int {
+    down 1
+    return 2
+}
+func swMut(m: Map<str, int>, st: Set<int>) -> bool {
+    m["a"] += 1
+    return st.delete(1)
+}
+"""
+    srP0 = uptransEmitSwift(swSrc, "v0314_swp0.up", "V0314SwP0")
+    assertTrue(srP0.ok)
+    assertTrue(srP0.swift.contains("__upSideYields.append(2)"))
+    assertTrue(srP0.swift.contains("return __upSideYields.makeIterator()"))
+    assertTrue(srP0.swift.contains("var m = m"))
+    assertTrue(srP0.swift.contains("var st = st"))
+
+    # 3. JS runtime: __upxFreeze on Bytes/ByteBuf/StrBuf, asyncio, fnv1a32Update, path.clean("///a/b")
+    jsSrc = """
+import bytes
+import strings
+import path
+import asyncio
+
+export func runChecks() -> str {
+    b = freeze(bytes.fromStr("ab"))
+    bErr = false
+    try { b.set(0, 99) } catch e { bErr = true }
+    bb = freeze(ByteBuf())
+    bbErr = false
+    try { bb.push(1) } catch e { bbErr = true }
+    sb = freeze(StrBuf())
+    sbErr = false
+    try { sb.append("x") } catch e { sbErr = true }
+    _ = asyncio.writeBytes("/v/a", bytes.fromStr("hi"))
+    rb = asyncio.readBytes("/v/a", 16)
+    h1 = bytes.fnv1a32Update(2166136261, bytes.fromStr("ab"))
+    h2 = strings.fnv1a32Update(2166136261, "ab")
+    return str(bErr) + "|" + str(bbErr) + "|" + str(sbErr) + "|" + rb.toStr() + "|" + str(h1 == h2) + "|" + path.clean("///a/b") + "|" + path.join("a/", "//b")
+}
+"""
+    pJ = UsParser(jsSrc, "v0314_jsp0.up")
+    pJ.parseProgram()
+    emJ = usEmitJs(pJ, jsSrc, "v0314_jsp0.up", "")
+    tmpJs = path.join(file.tempDir(), "up_v0314_p0_" + str(os.pid()) + ".mjs")
+    try {
+        _ = file.writeAll(tmpJs, emJ.js + "\nconsole.log(runChecks());\n")
+        nr = process.run(["node", tmpJs], "", "", 10000)
+        assertEq(nr.code(), 0)
+        assertEq(nr.stdout().trim(), "true|true|true|hi|true|/a/b|a/b")
+    } finally {
+        _ = file.remove(tmpJs)
+    }
+
+    # 4. Bundler unterminated block comment preservation + nested destructuring + multiline comment + DOM TypeRegistry inheritance
+    mUnclosed = bundleMinifyJsLine("const x = 1; /* start")
+    assertTrue(mUnclosed.contains("/* start"))
+
+    tmpB2 = path.join(file.tempDir(), "uptrans_v0314_bnd2_" + str(os.pid()))
+    file.mkdirAll(tmpB2)
+    try {
+        lib2 = path.join(tmpB2, "lib2.js")
+        ent2 = path.join(tmpB2, "entry2.js")
+        out2 = path.join(tmpB2, "out2.js")
+        out2Min = path.join(tmpB2, "out2.min.js")
+        file.writeAll(lib2, "/* multi\n   line // keep\n*/\nfunction fn(x, y) { return x; }\nconst src = { a: {}, c: [1, 2], z: 9 };\nconst arr = [1, [2], 3, 4];\nexport const { a: { b = fn(\"x,y\", 'z\\'w') }, c = [1, 2], ...objRest } = src;\nexport const [arr0 = (1, 2), [arrIn], , ...arrRest] = arr;\nexport let solo;\n")
+        file.writeAll(ent2, "import { b, c, objRest, arr0, arrIn, arrRest, solo } from './lib2.js';\nconsole.log(b, c, objRest, arr0, arrIn, arrRest, solo);\n")
+        bo2 = BundleOptions(ent2, out2)
+        bo2.minify = false
+        bo2.treeShake = false
+        br2 = bundleWeb(bo2)
+        assertTrue(br2.ok)
+        outJs2 = file.readAll(out2)
+        assertTrue(outJs2.contains("__exports.b"))
+        assertTrue(outJs2.contains("__exports.c"))
+        assertTrue(outJs2.contains("__exports.objRest"))
+        assertTrue(outJs2.contains("__exports.arr0"))
+        assertTrue(outJs2.contains("__exports.arrIn"))
+        assertTrue(outJs2.contains("__exports.arrRest"))
+        assertTrue(outJs2.contains("__exports.solo"))
+        bo2Min = BundleOptions(ent2, out2Min)
+        bo2Min.minify = true
+        bo2Min.treeShake = false
+        br2Min = bundleWeb(bo2Min)
+        assertTrue(br2Min.ok)
+    } finally {
+        _ = file.removeAll(tmpB2)
+    }
+
+    # Extra Java & Swift P0 branches: bare side return, Map<str,float>/<str,str>, untyped/typed match arms, Swift param VarAssign & push/pop
+    jswP0Extra = """
+side func bareSide(stop: bool) -> int {
+    down 1
+    if stop { return }
+    return 2
+}
+func mutParams(x: int, xs: List<int>, mf: Map<str, float>, ms: Map<str, str>, u: Object) -> Object {
+    x = x + 1
+    xs.push(x)
+    mf["k"] += 1.5
+    ms["k"] += "!"
+    match u {
+        i: int => { _ = i }
+        _ if x > 0 => { _ = x }
+        _ => {}
+    }
+    return match u {
+        i: int => i
+        _ if x > 0 => x
+        _ => 0
+    }
+}
+"""
+    jrEx = uptransEmitJava(jswP0Extra, "v0314_jp0_ex.up", "demo", "V0314JP0Ex", false)
+    assertTrue(jrEx.ok)
+    assertTrue(jrEx.java.contains("mf.getOrDefault("))
+    assertTrue(jrEx.java.contains("ms.getOrDefault("))
+    assertTrue(jrEx.java.contains("return __upSideYields.iterator();"))
+    srEx2 = uptransEmitSwift(jswP0Extra, "v0314_swp0_ex.up", "V0314SwP0Ex")
+    assertTrue(srEx2.ok)
+    assertTrue(srEx2.swift.contains("var x = x"))
+    assertTrue(srEx2.swift.contains("var xs = xs"))
+    assertTrue(srEx2.swift.contains("return __upSideYields.makeIterator()"))
+
+    regDom = TypeRegistry()
+    assertTrue(regDom.lookupMember("HTMLInputElement", "addEventListener") != "")
+    assertTrue(regDom.lookupMember("HTMLTextAreaElement", "focus") != "")
+    assertTrue(regDom.lookupMember("HTMLCanvasElement", "getBoundingClientRect") != "")
+    assertTrue(regDom.lookupMember("MouseEvent", "target") != "")
+    assertTrue(regDom.lookupMember("KeyboardEvent", "preventDefault") != "")
+    assertTrue(regDom.lookupMember("SVGElement", "contains") != "")
+    assertTrue(regDom.lookupMember("Document", "querySelector") != "")
+
+    # Parity checks: frozen Bytes.writeU32Le & ByteBuf.pushU16Le, StrSpan.indexOfByte, asyncio/Set.union typing, Java & Swift v0.5.14 methods
+    frzParSrc = """
+import bytes
+import asyncio
+func testPar() -> str {
+    sp = "abc:def".readN(0, 7)
+    idx: int = sp.indexOfByte(58)
+    s1 = Set<int>()
+    s1.add(1)
+    s2 = Set<int>()
+    s2.add(2)
+    su: Set<int> = s1.union(s2)
+    si: Set<int> = s1.intersect(s2)
+    sd: Set<int> = s1.diff(s2)
+    _ = asyncio.writeFile("/v0314_a.txt", "ok")
+    rf: str = asyncio.readFile("/v0314_a.txt", 16)
+    rb: Bytes = asyncio.readBytes("/v0314_a.txt", 16)
+    fBytes = freeze(bytes.alloc(8))
+    b1Hit = false
+    try { _ = fBytes.writeU32Le(0, 42) } catch e { b1Hit = true }
+    fBuf = freeze(ByteBuf())
+    b2Hit = false
+    try { _ = fBuf.pushU16Le(7) } catch e { b2Hit = true }
+    return str(idx) + "|" + str(su.len()) + "|" + str(si.len()) + "|" + str(sd.len()) + "|" + rf + "|" + str(rb.len()) + "|" + str(b1Hit) + "|" + str(b2Hit)
+}
+"""
+    pPar = UsParser(frzParSrc, "v0314_par_extra.up")
+    pPar.parseProgram()
+    assertEq(len(pPar.errs), 0)
+    dPar = usCheckProgram(pPar, TypeRegistry())
+    assertTrue(len(dPar) >= 2)
+    hasFrz = false
+    for di in range(len(dPar)) {
+        if dPar[di].code == "E_FROZEN_MUT" { hasFrz = true }
+    }
+    assertTrue(hasFrz)
+    emPar = usEmitJs(pPar, frzParSrc, "v0314_par_extra.up", "v0314_par_extra.mjs")
+    tmpParJs = path.join(os.tempDir(), "uptrans_v0314_par_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpParJs, emPar.js + "\nconsole.log(testPar());\n")
+        resPar = process.run(["node", tmpParJs], "", "", 10000)
+        assertEq(resPar.code(), 0)
+        assertEq(resPar.stdout().trim(), "3|2|0|1|ok|2|true|true")
+    } finally {
+        _ = file.remove(tmpParJs)
+    }
+
+    jswV514 = """
+func v514Methods(s1: Set<int>, s2: Set<int>, m1: Map<str, int>, m2: Map<str, int>, sb: StrBuf, txt: str) -> bool {
+    s1.addAll(s2)
+    m1.merge(m2)
+    sb.appendInt(42)
+    sb.appendLine("hi")
+    _ = txt.trimStart().trimEnd().stripPrefix("a").stripSuffix("b").lastIndexOf("x")
+    return s1.isSubset(s2) && s1.isSuperset(s2) && s1.isDisjoint(s2)
+}
+"""
+    jr514 = uptransEmitJava(jswV514, "v0314_j514.up", "demo", "V514J", false)
+    assertTrue(jr514.ok)
+    assertTrue(jr514.java.contains(".addAll("))
+    assertTrue(jr514.java.contains(".putAll("))
+    assertTrue(jr514.java.contains("Collections.disjoint("))
+    assertTrue(jr514.java.contains(".replaceFirst(\"^\\\\s+\""))
+    sr514 = uptransEmitSwift(jswV514, "v0314_s514.up", "V514S")
+    assertTrue(sr514.ok)
+    assertTrue(sr514.swift.contains(".formUnion("))
+    assertTrue(sr514.swift.contains(".isDisjoint(with:"))
+    assertTrue(sr514.swift.contains(".hasPrefix("))
+}
+
+test "v0.3.14 round-2 P0/P1 fixes: DOM .contains() in .upx, to<Bytes>(), Swift Set/List.extend, Java/Swift appendFloat prec, Android JNI short/byte, file.removeAll/appendBytes, bits, HKDF, CRC8/16, sortRange" {
+    # 1. DOM .contains() in .upx must NOT break Node.contains(e.target) while still supporting str/Array .contains()
+    upxDomSrc = """
+export func checkContains(node: any, child: any, s: str, xs: List<int>) -> str {
+    const a = node.contains(child)
+    const b = s.contains("ok")
+    const c = xs.contains(2)
+    return `${a}|${b}|${c}`
+}
+"""
+    pDom = UsParser(upxDomSrc, "dom_check.upx")
+    pDom.parseProgram()
+    assertEq(len(pDom.errs), 0)
+    emDom = usEmitJs(pDom, upxDomSrc, "dom_check.upx", "dom_check.mjs")
+    assertFalse(emDom.js.contains("node.includes("))
+    tmpDom = path.join(os.tempDir(), "uptrans_v0314_dom_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpDom, emDom.js + "\nconsole.log(checkContains({ contains: (x) => x === 99 }, 99, 'hello_ok', [1, 2, 3]));\n")
+        rDom = process.run(["node", tmpDom], "", "", 10000)
+        assertEq(rDom.code(), 0)
+        assertEq(rDom.stdout().trim(), "true|true|true")
+    } finally {
+        _ = file.remove(tmpDom)
+    }
+
+    # 2. JS .to<Bytes>() on ByteBuf/Bytes + file.removeAll nested + appendBytes + ByteBuf U24/readStr + bits + HKDF + CRC8/16 + sortRange
+    jsR2Src = """
+import bits
+import bytes
+import compress
+import crypto
+import file
+import strings
+
+export func runR2() -> str {
+    bb = ByteBuf()
+    bb.pushU24Le(0x123456)
+    bb.pushU24Be(0xABCDEF)
+    bb.pushStr("한글")
+    bs = bb.to<Bytes>()
+    uOk = bs.len() == 12 && bs.readU24Le(0) == 0x123456 && bs.readU24Be(3) == 0xABCDEF && bb.readStr(6, 6) == "한글"
+    _ = file.writeBytes("/d/a", bytes.fromStr("ab"))
+    _ = file.appendBytes("/d/a", bytes.fromStr("cd"))
+    _ = file.writeAll("/d/sub/b", "x")
+    fAppOk = file.readBytes("/d/a").toStr() == "abcd"
+    _ = file.removeAll("/d")
+    fRmOk = !file.exists("/d/a") && !file.exists("/d/sub/b")
+    prk = crypto.hkdfExtractSha256(bytes.fromStr("s"), bytes.fromStr("k"))
+    hkOk = crypto.hkdfExpandSha256(prk, bytes.fromStr("i"), 32).toHex() == crypto.hkdfSha256(bytes.fromStr("k"), bytes.fromStr("s"), bytes.fromStr("i"), 32).toHex()
+    crcIn = bytes.fromStr("123456789")
+    crcOk = compress.crc8Slice(crcIn, 0, crcIn.len(), 0x07, 0) == 0xF4 && compress.crc16Slice(crcIn, 0, crcIn.len(), 0x8005, 0) == 0xFEE8 && compress.adler32("Wikipedia") == 0x11E60398
+    bitsOk = bits.popcount(0xF0F0) == 8 && bits.bswap32(0x12345678) == 0x78563412 && bits.extract(0xABCD, 4, 8) == 0xBC && bits.insert(0xA00D, 0xBC, 4, 8) == 0xABCD && bits.get(0x10, 4)
+    xs = [9, 4, 2, 7, 1]
+    xs.sortRange(1, 4)
+    srOk = xs[0] == 9 && xs[1] == 2 && xs[2] == 4 && xs[3] == 7 && xs[4] == 1
+    cwOk = strings.charWidth(0x1F3FB) == 0 && strings.charWidth(0xA97F) == 2
+    return str(uOk) + "|" + str(fAppOk) + "|" + str(fRmOk) + "|" + str(hkOk) + "|" + str(crcOk) + "|" + str(bitsOk) + "|" + str(srOk) + "|" + str(cwOk)
+}
+"""
+    pR2 = UsParser(jsR2Src, "v0314_r2.up")
+    pR2.parseProgram()
+    assertEq(len(pR2.errs), 0)
+    emR2 = usEmitJs(pR2, jsR2Src, "v0314_r2.up", "v0314_r2.mjs")
+    tmpR2 = path.join(os.tempDir(), "uptrans_v0314_r2_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpR2, emR2.js + "\nconsole.log(runR2());\n")
+        resR2 = process.run(["node", tmpR2], "", "", 10000)
+        assertEq(resR2.code(), 0)
+        assertEq(resR2.stdout().trim(), "true|true|true|true|true|true|true|true")
+    } finally {
+        _ = file.remove(tmpR2)
+    }
+
+    # 3. Swift Set.extend / List.extend / appendFloat(v, prec) / take / getOr / padLeft / sortRange + Java appendFloat(v, prec) / MultiAssign cast / padLeft / sortRange
+    jswR2 = """
+func pair() -> (int, str) { return (1, "a") }
+func r2Ops(st1: Set<int>, st2: Set<int>, xs: List<int>, ys: List<int>, mp: Map<str, int>, sb: StrBuf) -> str {
+    st1.extend(st2)
+    xs.extend(ys)
+    xs.sortRange(0, 2)
+    sb.appendFloat(1.2345, 2)
+    _ = mp.take("k")
+    _ = mp.getOr("k", 5)
+    a: int = 0
+    b: str = ""
+    a, b = pair()
+    _ = a
+    return b.padLeft(4, "0").padRight(6, "_")
+}
+"""
+    srR2 = uptransEmitSwift(jswR2, "v0314_sw_r2.up", "V0314SwR2")
+    assertTrue(srR2.ok)
+    assertTrue(srR2.swift.contains("st1.formUnion(st2)"))
+    assertTrue(srR2.swift.contains("xs.append(contentsOf: ys)"))
+    assertTrue(srR2.swift.contains("String(format: \"%.*f\""))
+    assertTrue(srR2.swift.contains("removeValue(forKey:"))
+    jrR2 = uptransEmitJava(jswR2, "v0314_jv_r2.up", "demo", "V0314JvR2", false)
+    assertTrue(jrR2.ok)
+    assertTrue(jrR2.java.contains("String.format(java.util.Locale.US"))
+    assertTrue(jrR2.java.contains("((Number) __tup"))
+    assertTrue(jrR2.java.contains("Collections.sort("))
+
+    # 4. Round-3: JS & Java deferred out LIFO (with inner let scope + early return skipping unreached out) + __upxMap numeric keys
+    r3Src = """
+export func runOutAndMap() -> str {
+    log = List<int>()
+    func inner(early: bool) -> int {
+        x = 10
+        out log.push(x + 1)
+        if early { return 1 }
+        out log.push(x + 2)
+        return 2
+    }
+    _ = inner(true)
+    _ = inner(false)
+    m = Map<int, str>()
+    m.set(1, "one")
+    m[1] = "ONE"
+    missing = m.get(99)
+    return log.join(",") + "|" + str(m[1]) + "|" + str(m.has(1)) + "|" + str(missing == nil)
+}
+"""
+    pR3 = UsParser(r3Src, "v0314_r3.up")
+    pR3.parseProgram()
+    assertEq(len(pR3.errs), 0)
+    emR3 = usEmitJs(pR3, r3Src, "v0314_r3.up", "v0314_r3.mjs")
+    assertTrue(emR3.js.contains("__upDefers"))
+    tmpR3 = path.join(os.tempDir(), "uptrans_v0314_r3_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpR3, emR3.js + "\nconsole.log(runOutAndMap());\n")
+        resR3 = process.run(["node", tmpR3], "", "", 10000)
+        assertEq(resR3.code(), 0)
+        assertEq(resR3.stdout().trim(), "11,12,11|ONE|true|true")
+    } finally {
+        _ = file.remove(tmpR3)
+    }
+
+    jOutSrc = """
+func testJavaOut(xs: List<int>) {
+    out xs.push(1)
+    out xs.push(2)
+}
+"""
+    jrOut = uptransEmitJava(jOutSrc, "v0314_jout.up", "demo", "V0314JOut", false)
+    assertTrue(jrOut.ok)
+    assertTrue(jrOut.java.contains("ArrayDeque<Runnable>"))
+    assertTrue(jrOut.java.contains(".pop().run()"))
+}
+
+test "v0.3.14 round-4 hardening: scanFeatures preambles, OutStmt/for-let/coercion, web_runtime parity, TypeChecker, Java/Swift/d.ts tuple const & bundler regex" {
+    # 1. JS execution of previously missing preambles (addVec, sortRange, import bits, import asyncio) + OutStmt scope + mutable for var + uint8 reassign + fnv1a32Update + Map<int,str> + format(nil) + readN OOB + path.base + sys + compress UTF-8
+    r4Js = """
+import bits
+import asyncio
+import bytes
+import path
+import sys
+import compress
+
+export func addVecOnly(xs: List<float>, ys: List<float>) -> List<float> {
+    return xs + ys
+}
+
+export func runR4() -> str {
+    v = addVecOnly([1.0, 2.0], [3.0, 4.0])
+    xs = [5, 3, 1, 4, 2]
+    xs.sortRange(1, 4)
+    bPop = bits.popcount(0xFF)
+    bExt = bits.extract(0xFF, 64, 8)
+    _ = asyncio.writeFile("/r4.txt", "abcdef")
+    aRd = asyncio.readFile("/r4.txt", 3)
+    _ = asyncio.copyZeroCopy("/r4.txt", "/r4_copy.txt")
+    aCp = asyncio.readFile("/r4_copy.txt", 6)
+
+    outLog = List<int>()
+    func outScope() -> int {
+        out {
+            tmp = 9
+            outLog.push(tmp)
+        }
+        tmp = 42
+        return tmp
+    }
+    osRes = outScope()
+
+    sumMut = 0
+    for x in [1, 2, 3] {
+        x += 10
+        sumMut += x
+    }
+
+    u8: uint8 = 10
+    u8 = 300
+
+    fh = bytes.fnv1a32Update(2166136261, 65)
+    fhRef = bytes.fnv1a32(bytes.fromStr("A"))
+
+    mi = Map<int, str>()
+    mi[1] = "one"
+    miOk = mi.has(1) && mi.get(1) == "one"
+
+    nilFmt = format("{:04d}|{:x}|{:.2f}", nil, nil, nil)
+    oobOk = false
+    try { _ = "abc".readN(2, 5) } catch e { oobOk = true }
+    sp = "abc".readN(0, 3)
+    spIdx = sp[1] + ":" + sp.toList().join("")
+    pbOk = path.base("C:\\\\") == "C:\\\\"
+    sysOk = len(sys.tempDir()) > 0 && sys.platform() != "win32" && sys.platform() != "darwin"
+    cUtf = compress.crc32("한글") == compress.crc32Bytes(bytes.fromStr("한글"))
+    return str(v[0]) + "," + str(v[1]) + "|" + xs.join(",") + "|" + str(bPop) + "," + str(bExt) + "|" + aRd + "," + aCp + "|" + str(osRes) + "," + outLog.join(",") + "|" + str(sumMut) + "|" + str(u8) + "|" + str(fh == fhRef) + "|" + str(miOk) + "|" + nilFmt + "|" + str(oobOk) + "|" + spIdx + "|" + str(pbOk) + "|" + str(sysOk) + "|" + str(cUtf)
+}
+"""
+    pR4 = UsParser(r4Js, "v0314_r4.up")
+    pR4.parseProgram()
+    assertEq(len(pR4.errs), 0)
+    diagsR4 = usCheckProgram(pR4, TypeRegistry())
+    assertEq(len(diagsR4), 0)
+    emR4 = usEmitJs(pR4, r4Js, "v0314_r4.up", "v0314_r4.mjs")
+    tmpR4 = path.join(os.tempDir(), "uptrans_v0314_r4_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpR4, emR4.js + "\nconsole.log(runR4());\n")
+        resR4 = process.run(["node", tmpR4], "", "", 10000)
+        assertEq(resR4.code(), 0)
+        assertEq(resR4.stdout().trim(), "4,6|5,1,3,4,2|8,0|abc,abcdef|42,9|36|44|true|true|nil |nil|nil|true|b:abc|true|true|true")
+    } finally {
+        _ = file.remove(tmpR4)
+    }
+
+    # 2. TypeChecker: ByteBuf.readStr() -> str, Frozen<List>.take allowed, freeze(ByteBuf()).pushU8 rejected
+    pTc4 = UsParser("""
+import bytes
+func okCheck() -> str {
+    bb = ByteBuf()
+    bb.pushU8(65)
+    s: str = bb.readStr(0, 1)
+    fl = freeze([1, 2, 3])
+    t = fl.take(2)
+    return s + str(len(t))
+}
+""", "v0314_tc4.up")
+    pTc4.parseProgram()
+    assertEq(len(usCheckProgram(pTc4, TypeRegistry())), 0)
+
+    pTcBad = UsParser("import bytes\nfunc badFrz() { _ = freeze(ByteBuf()).pushU8(1) }\n", "v0314_tc4_bad.up")
+    pTcBad.parseProgram()
+    dTcBad = usCheckProgram(pTcBad, TypeRegistry())
+    assertTrue(len(dTcBad) > 0 && dTcBad[0].code == "E_FROZEN_MUT")
+
+    # 3. Java, Swift, d.ts tuple const destructuring + Java StrBuf.len/isEmpty + Swift paramIsMutated
+    tupConstSrc = """
+func pair() -> (int, str) { return (1, "x") }
+func useTuple(s1: Set<int>, s2: Set<int>, sb: StrBuf) -> int {
+    const (a, b) = pair()
+    s1.addAll(s2)
+    sb.appendInt(1)
+    if sb.isEmpty() { return 0 }
+    _ = a; _ = b
+    return sb.len()
+}
+"""
+    jr4 = uptransEmitJava(tupConstSrc, "v0314_j4.up", "demo", "V0314J4", false)
+    assertTrue(jr4.ok)
+    assertTrue(jr4.java.contains("final Object a = __upTup"))
+    assertTrue(jr4.java.contains("sb.length()"))
+    assertTrue(jr4.java.contains("(sb).length() == 0"))
+    sr4 = uptransEmitSwift(tupConstSrc, "v0314_s4.up", "V0314S4")
+    assertTrue(sr4.ok)
+    assertTrue(sr4.swift.contains("let (a, b) = pair()"))
+    assertTrue(sr4.swift.contains("var s1 = s1"))
+    assertTrue(sr4.swift.contains("var sb = sb"))
+    pDts4 = UsParser("const (p1, p2) = pair()\n", "v0314_d4.up")
+    pDts4.parseProgram()
+    dts4 = uptransEmitDts(pDts4, "const (p1, p2) = pair()\n")
+    assertTrue(dts4.contains("const p1:") && dts4.contains("const p2:"))
+
+    # 4. Bundler: regex literal in mangler & foo.return / 2 in minifier
+    minDiv = bundleMinifyJsLine("const x = foo.return / 2;")
+    assertEq(minDiv, "const x=foo.return/2;")
+    rmRe = Map<str, str>()
+    rmRe["longTarget"] = "z"
+    sbRe = StrBuf()
+    _ = bundleMangleScopeHoistInto(sbRe, "const re = /[\"']/g; const y = longTarget + 1;", rmRe)
+    assertTrue(sbRe.str().contains("const y = z + 1;"))
+}
+
+test "v0.3.14 round-5 spec parity: snake_case JS/Java/Swift methods, Java for..in Side<T>, JS StrSpan/Map for..in, union no, Error.toStr, E_WITH_NO_CLOSE, math.lerp" {
+    # 1. End-to-end JS runtime execution via Node
+    jsR5Src = """
+import bytes
+import compress
+import errors
+import math
+
+func tryMutSet(s: Set<int>) {
+    s.add_all(Set<int>())
+}
+
+func main() {
+    # snake_case instance methods across int, Set, StrBuf, ByteBuf, Bytes, StrSpan, str, List, Map
+    assertEq(7.count_ones(), 3)
+    assertEq(1.leading_zeros(), 63)
+    assertEq(8.trailing_zeros(), 3)
+    assertEq(1.rotate_left(2), 4)
+    assertEq(4.rotate_right(2), 1)
+    assertEq(0x0100000000000000.swap_bytes(), 1)
+
+    s1 = Set<int>()
+    s1.add(1)
+    s2 = Set<int>()
+    s2.add(2)
+    s1.add_all(s2)
+    assertFalse(s1.is_empty())
+    assertTrue(s2.is_subset(s1))
+    assertTrue(s1.is_superset(s2))
+    s3 = Set<int>()
+    s3.add(9)
+    assertTrue(s1.is_disjoint(s3))
+    assertEq(len(s1.to_list()), 2)
+
+    # Frozen Set.addAll(emptySet) must throw E_FROZEN_MUT at runtime
+    sAlias = s1
+    _ = freeze(s1)
+    frzThrew = false
+    try { tryMutSet(sAlias) } catch e { frzThrew = true }
+    assertTrue(frzThrew)
+
+    sb = StrBuf()
+    assertTrue(sb.is_empty())
+    sb.append_int(42).append_byte(44).append_float(1.5, 1).append_line("!")
+    assertTrue(sb.to_str().starts_with("42,1.5!"))
+
+    bb = ByteBuf()
+    assertTrue(bb.is_empty())
+    bb.push_u8(65).push_u24_le(0x010203).push_str("hi")
+    assertEq(bb.read_str(0, 1), "A")
+    bs = bb.to_bytes()
+    assertEq(bs.read_str(4, 2), "hi")
+    assertEq(bs.read_u24_le(1), 0x010203)
+
+    # StrSpan snake_case + for..in over StrSpan & plain Map literal
+    sp = "  hello_up  ".read_n(0, 12).trim_start().trim_end()
+    assertTrue(sp.strip_prefix("hello_").eq_str("up"))
+    charsOut = ""
+    for ch in sp { charsOut += ch }
+    assertEq(charsOut, "hello_up")
+
+    litMap = {"a": 10, "b": 20}
+    kSum = ""
+    vSum = 0
+    for k in litMap { kSum += k }
+    for k, v in litMap { _ = k; vSum += v }
+    assertEq(kSum, "ab")
+    assertEq(vSum, 30)
+
+    # Negative offset returns initial CRC/FNV state (no clamping to 0)
+    raw = bytes.fromStr("abcdef")
+    assertEq(bytes.fnv1a32Slice(raw, -2, 3), 0x811c9dc5)
+    assertEq(compress.crc32Slice(raw, -1, 3), 0)
+    assertEq(compress.crc8Slice(raw, -1, 3, 0x07, 0x55), 0x55)
+    assertEq(compress.crc16Slice(raw, -1, 3, 0x1021, 0x1234), 0x1234)
+    assertEq(compress.crc32OggUpdate(0x12345678, raw, -1, 3), 0x12345678)
+
+    # Error.toStr() / to_str()
+    err = errors.new(5, "denied")
+    assertEq(err.toStr(), "denied")
+    assertEq(err.to_str(), "denied")
+
+    # union no & parenthesized no & str rationale variable
+    reason = "proven bounded"
+    no OverflowError | BoundsError, reason
+    no (OverflowError | DivZeroError), 1 + 1 == 2
+
+    # math.lerp / degToRad / radToDeg
+    assertEq(math.lerp(10.0, 20.0, 0.25), 12.5)
+    assertTrue(math.abs(math.degToRad(180.0) - math.pi()) < 1e-9)
+    assertTrue(math.abs(math.radToDeg(math.pi()) - 180.0) < 1e-9)
+
+    print("r5_uptrans_js_ok")
+}
+"""
+    pJs5 = UsParser(jsR5Src, "v0314_r5.up")
+    pJs5.parseProgram()
+    assertEq(len(pJs5.errs), 0)
+    dJs5 = usCheckProgram(pJs5, TypeRegistry())
+    assertEq(len(dJs5), 0)
+    rJs5 = usEmitJs(pJs5, jsR5Src, "v0314_r5.up", "v0314_r5.js")
+    tmpR5 = path.join(file.tempDir(), "uptrans_v0314_r5.mjs")
+    _ = file.writeAll(tmpR5, rJs5.js)
+    try {
+        pr5 = process.run(["node", tmpR5], "", "", 10000)
+        assertEq(pr5.code(), 0)
+        assertEq(pr5.stdout().trim(), "r5_uptrans_js_ok")
+    } finally {
+        _ = file.remove(tmpR5)
+    }
+
+    # 2. TypeChecker E_WITH_NO_CLOSE on primitive & class without close()
+    pW1 = UsParser("func f() { with 42 as x { _ = x } }\n", "w_prim.up")
+    pW1.parseProgram()
+    dW1 = usCheckProgram(pW1, TypeRegistry())
+    assertTrue(len(dW1) > 0 && dW1[0].code == "E_WITH_NO_CLOSE")
+
+    pW2 = UsParser("class NoCl { x: int }\nfunc f() { with NoCl(1) as c { _ = c } }\n", "w_cls.up")
+    pW2.parseProgram()
+    dW2 = usCheckProgram(pW2, TypeRegistry())
+    assertTrue(len(dW2) > 0 && dW2[0].code == "E_WITH_NO_CLOSE")
+
+    pW3 = UsParser("class HasCl { x: int\n func close() {} }\nfunc f() { with HasCl(1) as c { _ = c } }\n", "w_ok.up")
+    pW3.parseProgram()
+    assertEq(len(usCheckProgram(pW3, TypeRegistry())), 0)
+
+    # 3. Java & Swift: for..in Side<T>, snake_case methods, union no with str variable
+    jswSrc = """
+side func nums() -> int {
+    down 1
+    down 2
+}
+func checkAll(s: str, xs: List<int>) -> int {
+    reason = "safe"
+    no OverflowError | BoundsError, reason
+    acc = 0
+    for v in side nums() { acc += v }
+    if s.starts_with("a") && !xs.is_empty() {
+        acc += 7.count_ones() + s.to_upper().len()
+    }
+    return acc
+}
+"""
+    jr5 = uptransEmitJava(jswSrc, "v0314_j5.up", "demo", "V0314J5", false)
+    assertTrue(jr5.ok)
+    assertTrue(jr5.java.contains("java.util.Iterator<"))
+    assertTrue(jr5.java.contains(".hasNext();"))
+    assertTrue(jr5.java.contains("Integer.bitCount("))
+    assertTrue(jr5.java.contains(".startsWith("))
+    assertTrue(jr5.java.contains(".isEmpty()"))
+    assertTrue(jr5.java.contains(".toUpperCase()"))
+    assertFalse(jr5.java.contains("if (!(reason))"))
+
+    sr5 = uptransEmitSwift(jswSrc, "v0314_s5.up", "V0314S5")
+    assertTrue(sr5.ok)
+    assertTrue(sr5.swift.contains(".nonzeroBitCount"))
+    assertTrue(sr5.swift.contains(".hasPrefix("))
+    assertTrue(sr5.swift.contains(".isEmpty"))
+    assertTrue(sr5.swift.contains(".uppercased()"))
+    assertTrue(sr5.swift.contains("if let __noCond = (reason) as Any as? Bool"))
+}
+
+test "v0.3.14 round-6 P0/P1 fixes: bundler x++/2 & nested templates, Java AutoCloseable/bits, Swift var MultiAssign/WithStmt, Android int8 sext, web_runtime parity" {
+    # 1. Bundler minifier preserves x++ / 2, regexes, block comments, and nested template backticks
+    minInc = bundleMinifyJsLine("const y = x++ / 2 + z-- / 3;")
+    assertEq(minInc, "const y=x++/2+z--/3;")
+    minTpl = bundleMinifyJsLine("const msg = `a ${ok ? `b ${1 + 2}` : ({ k: 1 })} d`; // cmt")
+    assertEq(minTpl, "const msg=`a ${ok ? `b ${1 + 2}` : ({ k: 1 })} d`;")
+    minRx = bundleMinifyJsLine("const r = /[a-z]+\\/i/g; /* blk */ const s = 'hi\\'s';")
+    assertTrue(minRx.contains("/[a-z]+\\/i/g"))
+    assertFalse(minRx.contains("blk"))
+
+    # 1b. Bundler export function* / async function* / class without space
+    bTmp = path.join(os.tempDir(), "uptrans_r6_bun_" + str(os.pid()))
+    file.mkdirAll(bTmp)
+    try {
+        file.writeAll(path.join(bTmp, "mod.js"), "export function*gen(){ yield 1; }\nexport async function*agen(){ yield 2; }\nexport class Cls6{ v(){ return 3; } }\n")
+        file.writeAll(path.join(bTmp, "entry.js"), "import { gen, Cls6 } from './mod.js';\nconsole.log(gen().next().value + new Cls6().v());\n")
+        bOpts = BundleOptions(path.join(bTmp, "entry.js"), path.join(bTmp, "out.js"))
+        bOpts.minify = true
+        bOpts.treeShake = false
+        bRes = bundleWeb(bOpts)
+        assertTrue(bRes.ok)
+    } finally {
+        _ = file.removeAll(bTmp)
+    }
+
+    # 2. Java class with close() implements AutoCloseable, WithStmt single & tuple close, Integer.*/Long.* bit ops
+    jSrc = """
+class Res6 {
+    id: int
+    func close() -> nil { _ = this.id }
+}
+func pairRes6() -> (Res6, Res6) { return (Res6(1), Res6(2)) }
+func f6(a: int, b: uint64) -> int {
+    with Res6(1) as r {
+        _ = r
+    }
+    with pairRes6() as (r1, r2) {
+        _ = r1
+        _ = r2
+    }
+    x = a.countOnes() + a.leadingZeros() + a.trailingZeros() + a.swapBytes() + a.rotateLeft(2) + a.rotateRight(1)
+    y = b.countOnes() + b.leadingZeros() + b.trailingZeros() + int(b.swapBytes()) + int(b.rotateLeft(2)) + int(b.rotateRight(1))
+    return x + y
+}
+"""
+    j6 = uptransEmitJava(jSrc, "r6_j.up", "demo", "R6J", false)
+    assertTrue(j6.ok)
+    assertTrue(j6.java.contains("class Res6 implements AutoCloseable"))
+    assertTrue(j6.java.contains("Integer.bitCount("))
+    assertTrue(j6.java.contains("Integer.numberOfLeadingZeros("))
+    assertTrue(j6.java.contains("Integer.numberOfTrailingZeros("))
+    assertTrue(j6.java.contains("Integer.reverseBytes("))
+    assertTrue(j6.java.contains("Integer.rotateLeft("))
+    assertTrue(j6.java.contains("Integer.rotateRight("))
+    assertTrue(j6.java.contains("Long.bitCount("))
+    assertTrue(j6.java.contains("Long.numberOfLeadingZeros("))
+    assertTrue(j6.java.contains("Long.numberOfTrailingZeros("))
+    assertTrue(j6.java.contains("Long.reverseBytes("))
+    assertTrue(j6.java.contains("Long.rotateLeft("))
+    assertTrue(j6.java.contains("Long.rotateRight("))
+    assertTrue(j6.java.contains("AutoCloseable"))
+
+    # 3. Swift var/const/partial MultiAssign, WithStmt single & tuple defer close, FieldAssign/ByteBuf paramIsMutated
+    sSrc = """
+class Res6S {
+    id: int
+    func close() -> nil { _ = this.id }
+}
+func pair6() -> (int, int) { return (1, 2) }
+func pairRes6S() -> (Res6S, Res6S) { return (Res6S(1), Res6S(2)) }
+func mut6(buf: ByteBuf, r: Res6S) -> int {
+    buf.pushU8(7)
+    r.id = 9
+    a, b = pair6()
+    a += 10
+    const c, d = pair6()
+    a, e = pair6()
+    with pairRes6S() as (w1, w2) {
+        _ = w1
+        _ = w2
+    }
+    return a + b + c + d + e + r.id
+}
+"""
+    s6 = uptransEmitSwift(sSrc, "r6_s.up", "R6S")
+    assertTrue(s6.ok)
+    assertTrue(s6.swift.contains("var (a, b) = pair6()"))
+    assertTrue(s6.swift.contains("let (c, d) = pair6()"))
+    assertTrue(s6.swift.contains("var buf = buf"))
+    assertTrue(s6.swift.contains("var r = r"))
+    assertTrue(s6.swift.contains("defer {"))
+
+    # 4. Android JNI int8 -> sext i8, uint8 -> zext i8
+    tmpAnd = path.join(os.tempDir(), "uptrans_r6_and_" + str(os.pid()))
+    tmpAndUp = path.join(tmpAnd, "signed_byte.up")
+    file.mkdirAll(tmpAnd)
+    try {
+        file.writeAll(tmpAndUp, "func takeBytes(a: int8, b: uint8) -> int { return int(a) + int(b) }\n")
+        aRes = uptransGenerateAndroidBridge(tmpAndUp, tmpAnd + "/out", "com.test", "signed", false)
+        assertTrue(aRes.ok)
+        aIr = file.readAll(aRes.jniIrPath)
+        assertTrue(aIr.contains("sext i8 %jp0 to i64"))
+        assertTrue(aIr.contains("zext i8 %jp1 to i64"))
+    } finally {
+        _ = file.removeAll(tmpAnd)
+    }
+
+    # 5. JS web_runtime parity: Array.readN E_BOUNDS/.toList(), StrSpan UTF-8 len/indexOfByte, Bytes U24 E_BOUNDS, __upxMap 1 vs "1", cancel.child*, c.alloc.len(), file.readBytes on str, ByteBuf.ptr()
+    jsR6Src = """
+import bytes
+import cancel
+import c
+import file
+
+func runR6() -> str {
+    arr = [10, 20, 30]
+    sub = arr.readN(1, 2).toList()
+    oobArr = false
+    try { _ = arr.readN(2, 5) } catch e { oobArr = true }
+
+    uSpan = "한글".readN(0, 6)
+    uLenOk = uSpan.len() == 6 && uSpan.indexOfByte(uSpan.byteAt(4)) == 4
+
+    b2 = bytes.alloc(2)
+    oobU24 = false
+    try { _ = b2.readU24Le(0) } catch e { oobU24 = true }
+
+    m = Map<str, str>()
+    m.set("1", "one")
+    noCollide = m.has("1") && !m.has(1)
+
+    pTok = cancel.new()
+    cTok = cancel.child(pTok)
+    cancel.triggerReason(pTok, "stop")
+    canOk = cancel.isCancelled(cTok) && cancel.reason(cTok) == "stop"
+
+    mem = c.alloc(16)
+    memOk = len(mem) == 16 && mem.ptr().len() == 16
+
+    file.writeAll("/r6_test.txt", "abc")
+    rbOk = file.readBytes("/r6_test.txt").toStr() == "abc"
+
+    bb = ByteBuf()
+    bb.pushU8(9)
+    bbPtrOk = bb.ptr().len() == 1 && bb.ptr().readU8(0) == 9
+
+    sb = StrBuf()
+    sb.append("hi")
+    sb.appendInt(5)
+    sbOk = sb.len() == 3 && !sb.isEmpty()
+
+    return str(len(sub)) + "|" + str(oobArr) + "|" + str(uLenOk) + "|" + str(oobU24) + "|" + str(noCollide) + "|" + str(canOk) + "|" + str(memOk) + "|" + str(rbOk) + "|" + str(bbPtrOk) + "|" + str(sbOk)
+}
+"""
+    pR6 = UsParser(jsR6Src, "v0314_r6.up")
+    pR6.parseProgram()
+    assertEq(len(pR6.errs), 0)
+    emR6 = usEmitJs(pR6, jsR6Src, "v0314_r6.up", "v0314_r6.mjs")
+    tmpR6 = path.join(os.tempDir(), "uptrans_r6_run_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpR6, emR6.js + "\nconsole.log(runR6());\n")
+        pr6 = process.run(["node", tmpR6], "", "", 10000)
+        assertEq(pr6.code(), 0)
+        assertEq(pr6.stdout().trim(), "2|true|true|true|true|true|true|true|true|true")
+    } finally {
+        _ = file.remove(tmpR6)
+    }
+}
+
+test "v0.3.14 round-7 parity: Swift List.take vs Map.take, Java match single-eval, JS fmt sign/grouping, Java/Swift bits/math/path/os & type inference" {
+    # 1. Swift emitter List.take(n) vs Map.take(k) and v0.5.14 stdlib lowering
+    swSrc = """
+import bits
+import math
+import path
+import os
+func f(xs: List<int>, m: Map<str, int>) -> int {
+    head = xs.take(2)
+    removed = m.take("k")
+    _ = removed
+    p = bits.popcount(7) + bits.clz(1) + bits.ctz(8) + bits.bswap64(1) + bits.bswap32(1) + bits.rotl(1, 2) + bits.rotr(4, 1)
+    v = math.lerp(0.0, 10.0, 0.5) + math.degToRad(180.0) + math.radToDeg(3.14)
+    st = path.stem("/a/b.txt") + path.clean("a/../b") + os.tempDir()
+    t = os.cpuTimeUs()
+    return len(head) + p + int(v) + len(st) + t
+}
+"""
+    sR7 = uptransEmitSwift(swSrc, "r7_sw.up", "R7Sw")
+    assertTrue(sR7.ok)
+    assertTrue(sR7.swift.contains(".prefix("))
+    assertTrue(sR7.swift.contains(".removeValue(forKey:"))
+    assertTrue(sR7.swift.contains(".nonzeroBitCount"))
+    assertTrue(sR7.swift.contains("Double.pi"))
+    assertTrue(sR7.swift.contains("__upPathStem("))
+    assertTrue(sR7.swift.contains("NSTemporaryDirectory()"))
+
+    # 2. Java emitter single-eval match subject + bits/math/os lowering
+    jvSrc = """
+import bits
+import math
+import os
+func nextVal() -> int { return 3 }
+func evalMatch() -> str {
+    s = match nextVal() {
+        1..2 => "low"
+        3..5 => "mid"
+        _ => "other"
+    }
+    p = bits.popcount(7) + bits.clz(1) + bits.ctz(8) + bits.bswap64(1) + bits.bswap32(1) + bits.rotl(1, 2) + bits.rotr(4, 1)
+    v = math.lerp(0.0, 10.0, 0.5) + math.degToRad(180.0) + math.radToDeg(3.14)
+    td = os.tempDir()
+    tu = os.cpuTimeUs()
+    return s + str(p) + str(v) + td + str(tu)
+}
+"""
+    jR7 = uptransEmitJava(jvSrc, "r7_jv.up", "com.test", "R7Jv", false)
+    assertTrue(jR7.ok)
+    assertTrue(jR7.java.contains("(__m) ->"))
+    assertTrue(jR7.java.contains(").apply(nextVal())"))
+    assertTrue(jR7.java.contains("Long.bitCount"))
+    assertTrue(jR7.java.contains("Math.toRadians"))
+    assertTrue(jR7.java.contains("java.io.tmpdir"))
+
+    # 3. Type checker return types for v0.5.14 stdlib
+    tcSrc = """
+import bits
+import math
+import path
+import bytes
+import compress
+import crypto
+func checkTypes(b: Bytes) -> int {
+    g: bool = bits.get(5, 0)
+    c: int = bits.popcount(5)
+    f: float = math.lerp(0.0, 1.0, 0.5) + math.degToRad(90.0) + math.radToDeg(1.0) + math.bitsToBf16(math.bf16ToBits(1.5))
+    s: str = path.stem("/a/b.up") + path.clean("a/../b")
+    h: int = bytes.fnv1a32Slice(b, 0, 1) + compress.crc8Slice(b, 0, 1, 7, 0) + compress.crc16Slice(b, 0, 1, 32773, 0) + compress.crc32OggSlice(b, 0, 1) + compress.crc32OggUpdate(0, b, 0, 1)
+    k: Bytes = crypto.hkdfExpandSha256(crypto.hkdfExtractSha256(b, b), b, 16)
+    z: Bytes = compress.zstdDecompressBounded(b, 64)
+    _ = g; _ = f; _ = s; _ = k; _ = z
+    return c + h
+}
+"""
+    pTc = UsParser(tcSrc, "r7_tc.up")
+    pTc.parseProgram()
+    assertEq(len(pTc.errs), 0)
+    dTc = usCheckProgram(pTc, TypeRegistry())
+    assertEq(len(dTc), 0)
+
+    # 4. JS fmt.formatFloat '-' sign flag bug fix & ',' thousands grouping
+    jsFmtSrc = """
+import fmt
+func runFmt() -> str {
+    a = fmt.formatFloat(1.5, "-.2f")
+    b = fmt.formatFloat(-1.5, "-.2f")
+    c = fmt.formatInt(1234567, false, ",d")
+    d = fmt.formatFloat(12345.67, ",.2f")
+    return a + "|" + b + "|" + c + "|" + d
+}
+"""
+    pFmt = UsParser(jsFmtSrc, "r7_fmt.up")
+    pFmt.parseProgram()
+    assertEq(len(pFmt.errs), 0)
+    emFmt = usEmitJs(pFmt, jsFmtSrc, "r7_fmt.up", "r7_fmt.mjs")
+    tmpFmt = path.join(os.tempDir(), "uptrans_r7_fmt_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpFmt, emFmt.js + "\nconsole.log(runFmt());\n")
+        prF = process.run(["node", tmpFmt], "", "", 10000)
+        assertEq(prF.code(), 0)
+        assertEq(prF.stdout().trim(), "1.50|-1.50|1,234,567|12,345.67")
+    } finally {
+        _ = file.remove(tmpFmt)
+    }
+}
+
+test "v0.3.14 round-8 P0 fixes: generic slist separation, out+try/recv/top-level, str*n, List*int repeat, match Range/StrSpan, ByteBuf.ptr, fnv1a32Update, f32() check, for (s), Java/Swift bits+pad, LSP" {
+    # 1. Param name matching type name (`str`) must NOT disable type checking via slist collision!
+    badParamSrc = """
+func f(str: int) -> str {
+    return 123
+}
+"""
+    pBp = UsParser(badParamSrc, "r8_slist.up")
+    pBp.parseProgram()
+    assertEq(len(pBp.errs), 0)
+    dBp = usCheckProgram(pBp, TypeRegistry())
+    hasMismatch = false
+    for di in range(len(dBp)) {
+        if dBp[di].code == "E_RETURN_TYPE" || dBp[di].code == "E_TYPE_MISMATCH" { hasMismatch = true }
+    }
+    assertTrue(hasMismatch)
+
+    # 2. Numeric cast builtins f32()/i32()/u8() and single-var `for (s) in xs` typecheck cleanly
+    numCastSrc = """
+func f(xs: List<str>) -> float32 {
+    x: f32 = f32(1.5)
+    y: i32 = i32(4)
+    z: u8 = u8(255)
+    n = 0
+    for (s) in xs {
+        n += len(s)
+    }
+    if x > f32(0.0) && y > i32(0) && z > u8(0) && n >= 0 { return x }
+    return f32(0.0)
+}
+"""
+    pNc = UsParser(numCastSrc, "r8_numcast.up")
+    pNc.parseProgram()
+    assertEq(len(pNc.errs), 0)
+    dNc = usCheckProgram(pNc, TypeRegistry())
+    assertEq(len(dNc), 0)
+
+    # 3. JS execution parity: str * n, List * int repeat vs List * float scale, out in recv & try? fn,
+    #    match RangeExpr on nil, StrSpan is StrSpan + match literal, ByteBuf.ptr live write, fnv1a32Update, user .contains()
+    jsR8Src = """
+import bytes
+
+class Bag {
+    items: List<int>
+    func init(items: List<int>) { this.items = items }
+    func contains(v: int) -> bool { return v == 77 }
+}
+
+func repStr(s: str, n: int) -> str { return s * n }
+
+func tryWithOut(log: List<str>) -> int? {
+    out { log.push("out_ran") }
+    opt: int? = nil
+    _ = opt?
+    return 1
+}
+
+func classifyRange(x: int?) -> str {
+    match x {
+        0..=10 => return "range"
+        nil => return "nil"
+        _ => return "other"
+    }
+}
+
+func runR8() -> str {
+    rs = repStr("ab", 3)
+    lr = [1, 2] * 3
+    lf = [1.0, 2.0] * 3.0
+    log = List<str>()
+    _ = tryWithOut(log)
+    mNil = classifyRange(nil)
+    mFive = classifyRange(5)
+    sp = "hello".readN(0, 2)
+    spIs = sp is StrSpan
+    spHit = false
+    match sp {
+        "he" => { spHit = true }
+        _ => { spHit = false }
+    }
+    bb = ByteBuf()
+    bb.pushU8(1); bb.pushU8(2)
+    bb.ptr().writeU8(1, 99)
+    h1 = bytes.fnv1a32Update(2166136261, 300)
+    h2 = ((2166136261 ^ 300) * 16777619) & 4294967295
+    bag = Bag([1])
+    return rs + "|" + lr.join(",") + "|" + str(lf[0]) + "," + str(lf[1]) + "|" + log.join(",") + "|" + mNil + "," + mFive + "|" + str(spIs) + "," + str(spHit) + "|" + str(bb[1]) + "|" + str(h1 == h2) + "|" + str(bag.contains(77))
+}
+"""
+    pR8 = UsParser(jsR8Src, "r8_js.up")
+    pR8.parseProgram()
+    assertEq(len(pR8.errs), 0)
+    emR8 = usEmitJs(pR8, jsR8Src, "r8_js.up", "r8_js.mjs")
+    tmpR8 = path.join(os.tempDir(), "uptrans_r8_js_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpR8, emR8.js + "\nconsole.log(runR8());\n")
+        pr8 = process.run(["node", tmpR8], "", "", 10000)
+        assertEq(pr8.code(), 0)
+        assertEq(pr8.stdout().trim(), "ababab|1,2,1,2,1,2|3,6|out_ran|nil,range|true,true|99|true|true")
+    } finally {
+        _ = file.remove(tmpR8)
+    }
+
+    # 4. Java & Swift bits.get/set/clear/toggle/extract/insert + multi-char padLeft/padRight
+    jsBitsSrc = """
+import bits
+func bOps(x: int) -> str {
+    g = bits.get(x, 1)
+    s = bits.set(x, 2)
+    c = bits.clear(s, 0)
+    t = bits.toggle(c, 3)
+    e = bits.extract(t, 1, 4)
+    ins = bits.insert(x, e, 4, 4)
+    _ = g; _ = ins
+    return "x".padLeft(5, "ab") + "|" + "x".padRight(5, "ab")
+}
+"""
+    jB = uptransEmitJava(jsBitsSrc, "r8_bits.up", "com.t", "R8Bits", false)
+    assertTrue(jB.ok)
+    assertFalse(jB.java.contains("bits.get("))
+    assertTrue(jB.java.contains("substring(0, __need)"))
+    sB = uptransEmitSwift(jsBitsSrc, "r8_bits.up", "R8Bits")
+    assertTrue(sB.ok)
+    assertFalse(sB.swift.contains("bits.get("))
+    assertTrue(sB.swift.contains(".prefix(__need)"))
+
+    # 5. .d.ts top-level MultiAssign & LSP VarDecl hover
+    pDt = UsParser("const a, b = (1, 2)\n", "r8_dts.up")
+    pDt.parseProgram()
+    dts8 = uptransEmitDts(pDt, "const a, b = (1, 2)\n")
+    assertTrue(dts8.contains("const a:"))
+    assertTrue(dts8.contains("const b:"))
+}
+
+test "v0.3.14 coverage: dts destructuring, lsp unused/hover, npm_linker escaped destructuring, java/swift stdlib" {
+    # 1. dts_emit destructuring VarDecl, MapLit/Set/Tuple/VarAssign dedup/non-const MultiAssign
+    dtsSrc = """
+export const { p, q } = srcObj
+export let [r, s] = srcArr
+export const objMap = {"k": 1}
+export const numSet = {1, 2}
+export const pairT = (1, "a")
+"""
+    pD = UsParser(dtsSrc, "cov_dts.up")
+    pD.parseProgram()
+    dtsOut = uptransEmitDts(pD, dtsSrc)
+    assertTrue(dtsOut.contains("export declare const p: unknown;"))
+    assertTrue(dtsOut.contains("export declare const q: unknown;"))
+    assertTrue(dtsOut.contains("export declare let r: unknown;"))
+    assertTrue(dtsOut.contains("export declare let s: unknown;"))
+    assertTrue(dtsOut.contains("export declare const objMap: unknown;"))
+    assertTrue(dtsOut.contains("Set<unknown>"))
+    assertTrue(dtsOut.contains("unknown[]"))
+
+    dtsSrc2 = "x = 1\nx = 2\nu, v = (10, 20)\n"
+    pD2 = UsParser(dtsSrc2, "cov_dts2.up")
+    pD2.parseProgram()
+    dtsOut2 = uptransEmitDts(pD2, dtsSrc2)
+    assertTrue(dtsOut2.contains("export declare let x: number;"))
+    assertTrue(dtsOut2.contains("export declare let u: unknown;"))
+    assertTrue(dtsOut2.contains("export declare let v: unknown;"))
+
+    # 2. uptrans_lsp unused ImportDecl (bare + named) & local VarDecl hover + generic/is/cast/MatchArm refs
+    lspSrc = """import math
+import { UsedT, UnusedT } from mod_a
+class MyBox : UsedT {}
+func checkIt(v: unknown) -> bool {
+    let myCount: int = 42
+    _ = myCount
+    _ = v as? MyBox
+    match v {
+        mb: MyBox => { return mb is MyBox }
+        _ => { return false }
+    }
+}
+"""
+    diagsJson = usLspFormatDiags("file:///cov_lsp.up", lspSrc)
+    assertTrue(diagsJson.contains("W_UNUSED_IMPORT"))
+    assertTrue(diagsJson.contains("math"))
+    assertTrue(diagsJson.contains("UnusedT"))
+    assertFalse(diagsJson.contains("unused import 'UsedT'"))
+
+    lspDocs = Map<str, str>()
+    lspDocs["file:///cov_lsp.up"] = lspSrc
+    hovReq = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///cov_lsp.up\"},\"position\":{\"line\":4,\"character\":10}}}"
+    hovRes = usLspHandleMessage(hovReq, lspDocs)
+    assertTrue(hovRes.contains("myCount"))
+
+    # 3. npm_linker escaped-quote destructuring export (`export const { a = 'x\'y,z', b: aliasB = "p\"q" } = obj`)
+    tmpDir = path.join(os.tempDir(), "uptrans_cov_esc_" + str(os.pid()))
+    _ = file.removeAll(tmpDir)
+    _ = file.mkdirAll(tmpDir)
+    try {
+        file.writeAll(path.join(tmpDir, "dep.js"), "const obj = { a: 1, b: 2 };\nexport const { a = 'x\\'y,z', b: aliasB = \"p\\\"q\", ...rest } = obj;\n")
+        file.writeAll(path.join(tmpDir, "entry.js"), "import { a, aliasB } from './dep.js';\nexport const total = a + aliasB;\n")
+        opts = BundleOptions(path.join(tmpDir, "entry.js"), path.join(tmpDir, "out.js"))
+        opts.minify = false
+        opts.strictTypes = false
+        br = bundleWeb(opts)
+        assertTrue(br.ok)
+        bundled = file.readAll(path.join(tmpDir, "out.js"))
+        assertTrue(bundled.contains("aliasB"))
+    } finally {
+        _ = file.removeAll(tmpDir)
+    }
+
+    # 4. Java & Swift stdlib coverage: bits, math, path, os, StrBuf, Set, List.take/Map.take
+    stdSrc = """
+import bits
+import math
+import path
+import os
+
+func fullStd(n: int) -> str {
+    pc = bits.popcount(n)
+    lz = bits.clz(n)
+    tz = bits.ctz(n)
+    rl = bits.rotl(n, 3)
+    rr = bits.rotr(n, 3)
+    b32 = bits.bswap32(n)
+    b64 = bits.bswap64(n)
+    lp = math.lerp(0.0, 10.0, 0.5)
+    rd = math.degToRad(180.0)
+    dg = math.radToDeg(rd)
+    st = path.stem("/a/b/c.txt")
+    cl = path.clean("a/../b/./c")
+    bs = path.base("/a/b.txt")
+    dr = path.dir("/a/b.txt")
+    ex = path.ext("/a/b.txt")
+    ia = path.isAbs("/a")
+    ct = os.cpuTimeUs()
+    td = os.tempDir()
+    xs: List<int> = [1, 2, 3]
+    tk = xs.take(2)
+    mp: Map<str, int> = {"a": 1}
+    mv = mp.take("a")
+    s1 = Set<int>()
+    s2 = Set<int>()
+    s1.add(1); s2.add(2)
+    s1.extend(s2)
+    sb = StrBuf()
+    sb.appendInt(pc + lz + tz + rl + rr + b32 + b64 + len(tk) + ct)
+    sb.appendFloat(lp + dg, 2)
+    sb.appendLine(st + cl + bs + dr + ex + td + str(ia) + str(mv))
+    return sb.str()
+}
+"""
+    jStd = uptransEmitJava(stdSrc, "cov_std.up", "com.t", "CovStd", false)
+    assertTrue(jStd.ok)
+    assertTrue(jStd.java.contains("Long.bitCount"))
+    assertTrue(jStd.java.contains("Long.numberOfLeadingZeros"))
+    assertTrue(jStd.java.contains("Long.rotateLeft"))
+    assertTrue(jStd.java.contains("__upLerp("))
+    assertTrue(jStd.java.contains("__upPathStem("))
+    assertTrue(jStd.java.contains("__upPathClean("))
+    assertTrue(jStd.java.contains("__upPathBase("))
+    assertTrue(jStd.java.contains("__upPathDir("))
+    assertTrue(jStd.java.contains("__upPathExt("))
+    assertTrue(jStd.java.contains("__upPathIsAbs("))
+    sStd = uptransEmitSwift(stdSrc, "cov_std.up", "CovStd")
+    assertTrue(sStd.ok)
+    assertTrue(sStd.swift.contains("nonzeroBitCount"))
+    assertTrue(sStd.swift.contains("leadingZeroBitCount"))
+    assertTrue(sStd.swift.contains("byteSwapped"))
+    assertTrue(sStd.swift.contains("__upPathClean("))
+
+    # 5. Round-9 fixes: Java/Swift bits.extract/insert bounds, Swift optional with, --format script var _jsx, Set/StrSpan/sort typing, ios_bridge aliases
+    bitSrc = """
+import bits
+func bOps(x: int, o: int, w: int) -> int {
+    e = bits.extract(x, o, w)
+    return bits.insert(x, e, o, w)
+}
+"""
+    jBits = uptransEmitJava(bitSrc, "bops.up", "com.t", "BOps", false)
+    assertTrue(jBits.ok)
+    assertTrue(jBits.java.contains("__upBitsExtract("))
+    assertTrue(jBits.java.contains("__upBitsInsert("))
+    assertFalse(jBits.java.contains("LongSupplier"))
+    sBits = uptransEmitSwift(bitSrc, "bops.up", "BOps")
+    assertTrue(sBits.ok)
+    assertTrue(sBits.swift.contains("__o < 0 || __o >= 64"))
+
+    optWithSrc = """
+class Res { func close() {} }
+func mkRes() -> Res? { return Res() }
+func run() {
+    with mkRes() as r {
+        _ = r
+    }
+}
+"""
+    sOptW = uptransEmitSwift(optWithSrc, "optw.up", "OptW")
+    assertTrue(sOptW.ok)
+    assertTrue(sOptW.swift.contains("r?.close()"))
+
+    jsxSrc = "export function App() { return <div>ok</div>; }\n"
+    pJsx = jsxParse(jsxSrc, "app.upx")
+    jsxScr = usEmitJsWithFormat(pJsx, jsxSrc, "app.upx", "app.js", false, false, "script")
+    assertTrue(jsxScr.js.contains("var _jsx = typeof _jsx !== 'undefined'"))
+
+    badSortSrc = """
+class Item { x: int }
+func main() {
+    xs = List<Item>()
+    xs.sort()
+}
+"""
+    pBs = UsParser(badSortSrc, "badsort.up")
+    pBs.parseProgram()
+    diagsBs = usCheckProgram(pBs, TypeRegistry())
+    hasSortErr = false
+    for di in range(len(diagsBs)) {
+        if diagsBs[di].code == "E_NOT_COMPARABLE" { hasSortErr = true }
+    }
+    assertTrue(hasSortErr)
+
+    # JS/Node-interop .up module (with ESM import / for-loop) must keep native 32-bit >>> (e.g. Base32/TOTP bit shift)
+    totpInteropSrc = """import crypto from 'node:crypto';
+export func decByte(v: int, bits: int) -> int {
+    for (let i = 0; i < 1; i++) {
+        v = (v << 5) | 3;
+    }
+    return (v >>> (bits - 8)) & 255;
+}
+"""
+    pTi = UsParser(totpInteropSrc, "totp_interop.up")
+    pTi.parseProgram()
+    emTi = usEmitJs(pTi, totpInteropSrc, "totp_interop.up", "totp_interop.js")
+    assertTrue(emTi.js.contains(">>>"))
+    assertFalse(emTi.js.contains("__upxUshr"))
+}
+
+test "v0.3.14 compress bounded decompression in Node and Java/Swift path/bf16/bits/appendFloat parity" {
+    # 1. Execute compress bounded decompression & zip-bomb cap in Node
+    compSrc = """
+import bytes
+import compress
+
+func runComp() -> str {
+    raw = bytes.fromStr("hello bounded compress world! hello bounded compress world!")
+    gz = compress.gzipCompress(raw)
+    gzOut = compress.gzipDecompressBounded(gz, 256).toStr()
+    zl = compress.zlibCompress(raw)
+    zlOut = compress.zlibDecompressBounded(zl, 256).toStr()
+    df = compress.deflate(raw)
+    dfOut = compress.inflateBounded(df, 256).toStr()
+    bombHit = false
+    try {
+        _ = compress.gzipDecompressBounded(gz, 8)
+    } catch e {
+        bombHit = true
+    }
+    zstdBad = false
+    try {
+        _ = compress.zstdDecompressBounded(bytes.fromList([0, 1, 2, 3]), 64)
+    } catch e {
+        zstdBad = true
+    }
+    return str(gzOut == raw.toStr()) + "|" + str(zlOut == raw.toStr()) + "|" + str(dfOut == raw.toStr()) + "|" + str(bombHit) + "|" + str(zstdBad)
+}
+"""
+    pC = UsParser(compSrc, "v0314_comp.up")
+    pC.parseProgram()
+    assertEq(len(pC.errs), 0)
+    emC = usEmitJs(pC, compSrc, "v0314_comp.up", "v0314_comp.mjs")
+    tmpJs = path.join(os.tempDir(), "uptrans_v0314_comp_" + str(os.pid()) + ".mjs")
+    try {
+        file.writeAll(tmpJs, emC.js + "\nconsole.log(runComp());\n")
+        res = process.run(["node", tmpJs], "", "", 10000)
+        assertEq(res.code(), 0)
+        assertEq(res.stdout().trim(), "true|true|true|true|true")
+    } finally {
+        _ = file.remove(tmpJs)
+    }
+
+    # 2. Verify Java & Swift emit full path.* + math.bf16* + 64-bit bits.* + clamped appendFloat
+    jswSrc = """
+import path
+import math
+import bits
+
+func checkAll(x: int, f: float) -> str {
+    a = path.join("a", "/abs")
+    b = path.base("C:\\\\")
+    d = path.dir("C:\\\\foo")
+    e = path.ext("file.")
+    s = path.stem("archive.tar.gz")
+    c = path.clean("C:\\\\a\\\\..\\\\..\\\\b")
+    ab = path.isAbs(c)
+    bf = math.bitsToBf16(math.bf16ToBits(f))
+    pc = bits.popcount(x) + bits.clz(x) + bits.ctz(x)
+    sb = StrBuf()
+    sb.appendFloat(bf, 50)
+    return a + b + d + e + s + c + str(ab) + str(pc) + sb.str()
+}
+"""
+    jRes = uptransEmitJava(jswSrc, "jsw.up", "com.t", "Jsw", false)
+    assertTrue(jRes.ok)
+    assertTrue(jRes.java.contains("__upBf16ToBits("))
+    assertTrue(jRes.java.contains("__upBitsToBf16("))
+    assertTrue(jRes.java.contains("__upHasDrive("))
+    assertTrue(jRes.java.contains("Math.min(20, Math.max(0"))
+
+    sRes = uptransEmitSwift(jswSrc, "jsw.up", "Jsw")
+    assertTrue(sRes.ok)
+    assertTrue(sRes.swift.contains("__upPathJoin("))
+    assertTrue(sRes.swift.contains("__upPathBase("))
+    assertTrue(sRes.swift.contains("__upPathDir("))
+    assertTrue(sRes.swift.contains("__upPathExt("))
+    assertTrue(sRes.swift.contains("__upPathStem("))
+    assertTrue(sRes.swift.contains("__upPathClean("))
+    assertTrue(sRes.swift.contains("__upPathIsAbs("))
+    assertTrue(sRes.swift.contains("Int(Int64("))
+    assertTrue(sRes.swift.contains("min(20, max(0"))
+    assertTrue(sRes.swift.contains("0x7f800000"))
+}

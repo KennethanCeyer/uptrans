@@ -1,0 +1,196 @@
+# Comprehensive uptrans v0.3.13 parity tests:
+# 1. Elvis `?:` operator parsing (without breaking TS optional `x?: T`)
+# 2. `no ErrType, cond` static validation + JS/Java/Swift runtime emission
+# 3. `@` dot-product/matmul & List vector arithmetic type inference
+# 4. JS 64-bit `**=` / `>>>=` on VarAssign, FieldAssign, IndexAssign + `web_runtime` strings.reverse & fmt.format*
+# 5. Java single-eval numeric/string `as?` + `PowAssign` typing
+# 6. Swift numeric/string `as?` + Dictionary compound index assigns
+# 7. `.d.ts` emitter native `VarAssign` and `Set`/`Map`/`Tuple`/`EmbedBytes` literal inference
+
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import UsTypeChecker from upx_types
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import uptransEmitDts from dts_emit
+
+test "v0.3.13 Elvis ?: operator vs TS optional param x?: T" {
+    src = """
+func greet(name?: string) -> string {
+    return name ?: "world"
+}
+"""
+    p = UsParser(src, "elvis.upx")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    js = usEmitJs(p, src, "elvis.upx", "elvis.js").js
+    assertTrue(js.contains("??"))
+    assertTrue(js.contains("\"world\""))
+}
+
+test "v0.3.13 no ErrType compile-time validation and JS/Java/Swift runtime guards" {
+    okSrc = """
+func safeDiv(a: int, b: int) -> int {
+    no DivideByZeroError, b != 0
+    no BoundsError, "checked"
+    return a / b
+}
+"""
+    pOk = UsParser(okSrc, "no_err.up")
+    pOk.parseProgram()
+    assertEq(len(pOk.errs), 0)
+    tcOk = UsTypeChecker(pOk, TypeRegistry())
+    tcOk.checkProgram()
+    assertEq(len(tcOk.diags), 0)
+
+    js = usEmitJs(pOk, okSrc, "no_err.up", "no_err.js").js
+    assertTrue(js.contains("throw new Error("))
+    assertTrue(js.contains("no DivideByZeroError violated"))
+    assertFalse(js.contains("no BoundsError violated"))
+
+    jv = uptransEmitJava(okSrc, "no_err.up", "demo", "NoErrMod", false)
+    assertTrue(jv.ok)
+    assertTrue(jv.java.contains("IllegalStateException"))
+    assertTrue(jv.java.contains("no DivideByZeroError violated"))
+
+    sw = uptransEmitSwift(okSrc, "no_err.up", "NoErrMod")
+    assertTrue(sw.ok)
+    assertTrue(sw.swift.contains("precondition("))
+    assertTrue(sw.swift.contains("no DivideByZeroError violated"))
+
+    badOs = "func f() { no OutOfMemoryError }\n"
+    pBad = UsParser(badOs, "bad_no.up")
+    pBad.parseProgram()
+    tcBad = UsTypeChecker(pBad, TypeRegistry())
+    tcBad.checkProgram()
+    assertTrue(len(tcBad.diags) > 0)
+    assertEq(tcBad.diags[0].code, "E_INVALID_NO_ERR")
+
+    badCond = "func f() { no BoundsError, 123 }\n"
+    pBadC = UsParser(badCond, "bad_noc.up")
+    pBadC.parseProgram()
+    tcBadC = UsTypeChecker(pBadC, TypeRegistry())
+    tcBadC.checkProgram()
+    assertTrue(len(tcBadC.diags) > 0)
+    assertEq(tcBadC.diags[0].code, "E_TYPE_MISMATCH")
+}
+
+test "v0.3.13 @ dot product, List vector ops, JS PowAssign/UshrAssign, and web_runtime v0.5.12+ hooks" {
+    src = """
+import strings
+import fmt
+
+class Box { v: int }
+func work() -> str {
+    a: List<float> = [1.0, 2.0]
+    b: List<float> = [3.0, 4.0]
+    d: float = a @ b
+    c: List<float> = a + b
+    s: List<float> = c * 2.0
+    m: List<List<float>> = [[1.0]] @ [[2.0]]
+    ai: List<int> = [1, 2]
+    bi: List<int> = [3, 4]
+    di: int = ai @ bi
+    ci: List<int> = ai - bi
+    x: int = 8
+    x >>>= 1
+    bx = Box(2)
+    bx.v **= 3
+    bx.v >>>= 1
+    ai[0] **= 3
+    ai[0] >>>= 1
+    return strings.reverse("abc") + fmt.formatInt(x + di + len(ci) + len(s) + len(m) + int(d), false, "04x") + fmt.formatFloat(1.5, ".2f") + fmt.formatStr("hi", ">4")
+}
+"""
+    p = UsParser(src, "vec_ops.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    tc = UsTypeChecker(p, TypeRegistry())
+    tc.checkProgram()
+    assertEq(len(tc.diags), 0)
+
+    js = usEmitJs(p, src, "vec_ops.up", "vec_ops.js").js
+    assertTrue(js.contains("__upxUshr("))
+    assertTrue(js.contains("__upxPowInt("))
+    assertTrue(js.contains("reverse:"))
+    assertTrue(js.contains("formatInt"))
+    assertTrue(js.contains("formatFloat"))
+    assertTrue(js.contains("formatStr"))
+}
+
+test "v0.3.13 Java & Swift safe cast as?, PowAssign, Dictionary compound index assign, and d.ts native vars" {
+    src = """
+func conv(x: str) -> int? {
+    a = x as? int
+    b = x as? float
+    c = x as? str
+    m: Map<str, int> = Map<str, int>()
+    m["k"] += 2
+    m["k"] **= 3
+    m["k"] >>>= 1
+    m["k"] //= 2
+    mf: Map<str, float> = Map<str, float>()
+    mf["k"] **= 2.0
+    xs: List<float> = [2.0]
+    xs[0] **= 3.0
+    return a
+}
+"""
+    jv = uptransEmitJava(src, "emit_parity.up", "demo", "ParityMod", false)
+    assertTrue(jv.ok)
+    assertTrue(jv.java.contains("java.util.function.Function<Object, Integer>"))
+    assertTrue(jv.java.contains("java.util.function.Function<Object, Double>"))
+    assertTrue(jv.java.contains("mf.put(\"k\", Math.pow("))
+    assertTrue(jv.java.contains("xs.set(0, Math.pow("))
+
+    sw = uptransEmitSwift(src, "emit_parity.up", "ParityMod")
+    assertTrue(sw.ok)
+    assertTrue(sw.swift.contains("-> Int? in"))
+    assertTrue(sw.swift.contains("-> Double? in"))
+    assertTrue(sw.swift.contains("m[\"k\"] = (m[\"k\"] ?? 0) + 2"))
+    assertTrue(sw.swift.contains("?? 0"))
+
+    dtsSrc = """
+x: int = 42
+const tag = "up"
+s = {1, 2}
+t = (1, "a")
+"""
+    pDts = UsParser(dtsSrc, "native_vars.up")
+    pDts.parseProgram()
+    dts = uptransEmitDts(pDts, dtsSrc)
+    assertTrue(dts.contains("let x: number;"))
+    assertTrue(dts.contains("const tag: string;"))
+    assertTrue(dts.contains("Set<unknown>"))
+    assertTrue(dts.contains("unknown[]"))
+
+    promSrc = """
+export class Holder {
+    private pending?: Promise<string>;
+    private url: string | null = null;
+    read(): Promise<string> {
+        if (this.pending) return this.pending;
+        this.pending = new Promise<string>((resolve) => { resolve("ok"); });
+        return this.pending;
+    }
+    async getUrl(): Promise<string> {
+        if (this.url) return this.url;
+        this.url = "https://uplang.dev";
+        return this.url;
+    }
+    async waitRaw(): Promise<string> {
+        if (!this.pending) {
+            return new Promise((resolve) => { resolve("raw"); });
+        }
+        return await this.pending;
+    }
+}
+"""
+    pPr = UsParser(promSrc, "holder.up")
+    pPr.parseProgram()
+    assertEq(len(pPr.errs), 0)
+    tcPr = UsTypeChecker(pPr, TypeRegistry())
+    tcPr.checkProgram()
+    assertEq(len(tcPr.diags), 0)
+}

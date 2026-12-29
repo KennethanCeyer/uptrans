@@ -190,12 +190,14 @@ class DtsEmitter {
     srcLines: List<str>
     sb: StrBuf
     hasExplicitExport: bool
+    seenVars: Set<str>
 
     func init(p: UsParser, srcText: str) {
         this.p = p
         this.srcLines = srcText.split("\n")
         this.sb = StrBuf()
         this.hasExplicitExport = false
+        this.seenVars = Set<str>()
         for i in range(len(p.stmts)) {
             nd = p.nodes[p.stmts[i]]
             if nd.kind == UsNode.ExportDecl {
@@ -253,7 +255,13 @@ class DtsEmitter {
         if n.kind == NodeKind.StrLit || n.kind == UsNode.TmplLit { return "string" }
         if n.kind == NodeKind.BoolLit { return "boolean" }
         if n.kind == NodeKind.NilLit { return "null" }
-        if n.kind == NodeKind.ListLit { return "unknown[]" }
+        if n.kind == NodeKind.ListLit || n.kind == NodeKind.TupleLit { return "unknown[]" }
+        if n.kind == NodeKind.MapLit { return "Record<string, unknown>" }
+        if n.kind == UsNode.ObjLit && n.i1 == 1 { return "Set<unknown>" }
+        if n.kind == NodeKind.EmbedBytes {
+            if n.i1 == 1 { return "string" }
+            return "Uint8Array"
+        }
         return "unknown"
     }
 
@@ -391,17 +399,52 @@ class DtsEmitter {
         } else if k == NodeKind.EnumDecl {
             this.emitEnumSig(dn, prefix)
         } else if k == UsNode.VarDecl {
-            this.emitDoc(ln, "")
+            if dn.a >= 0 && this.p.nodes[dn.a].kind == UsNode.DestructPat && this.p.nodes[dn.a].s2 == "" && len(this.p.nodes[dn.a].kids) > 0 {
+                patD = this.p.nodes[dn.a]
+                kwD = (dn.s1 == "let" || dn.s1 == "var") ? "let" : "const"
+                for piD in range(len(patD.kids)) {
+                    knD = this.p.nodes[patD.kids[piD]]
+                    nmD = ""
+                    if knD.kind == NodeKind.Ident { nmD = knD.s1 }
+                    else if knD.kind == UsNode.DestructPat { nmD = knD.s2 }
+                    if nmD != "" && nmD != "_" && !this.seenVars.has(nmD) {
+                        this.seenVars.add(nmD)
+                        this.emitDoc(ln, "")
+                        this.sb.append(prefix + kwD + " " + nmD + ": unknown;\n")
+                    }
+                }
+                return
+            }
             vname = ""
             if dn.a >= 0 && this.p.nodes[dn.a].kind == NodeKind.Ident { vname = this.p.nodes[dn.a].s1 }
             else if dn.a >= 0 && this.p.nodes[dn.a].kind == UsNode.DestructPat { vname = this.p.nodes[dn.a].s2 }
             if vname == "" { return }
+            this.emitDoc(ln, "")
             vt = "unknown"
             if dn.s2 != "" { vt = dtsMapType(dn.s2) }
             else if dn.b >= 0 { vt = this.inferLitType(dn.b) }
             kw = "const"
             if dn.s1 == "let" || dn.s1 == "var" { kw = "let" }
             this.sb.append(prefix + kw + " " + vname + ": " + vt + ";\n")
+        } else if k == NodeKind.VarAssign && dn.s1 != "" && dn.s1 != "_" {
+            if this.seenVars.has(dn.s1) { return }
+            this.seenVars.add(dn.s1)
+            this.emitDoc(ln, "")
+            vtA = "unknown"
+            if dn.s2 != "" { vtA = dtsMapType(dn.s2) }
+            else if dn.a >= 0 { vtA = this.inferLitType(dn.a) }
+            kwA = "let"
+            if dn.c == -2 || dn.c == 1 { kwA = "const" }
+            this.sb.append(prefix + kwA + " " + dn.s1 + ": " + vtA + ";\n")
+        } else if k == NodeKind.MultiAssign {
+            kwM = (dn.c == 1 || dn.c == -2) ? "const" : "let"
+            for mi in range(len(dn.slist)) {
+                nmM = dn.slist[mi]
+                if nmM == "" || nmM == "_" || this.seenVars.has(nmM) { continue }
+                this.seenVars.add(nmM)
+                this.emitDoc(ln, "")
+                this.sb.append(prefix + kwM + " " + nmM + ": unknown;\n")
+            }
         }
     }
 
@@ -473,7 +516,7 @@ class DtsEmitter {
                 if (n.i1 & usFlagPrivate()) != 0 { continue }
                 if n.kind == UsNode.InterfaceDecl || n.kind == UsNode.TypeAliasDecl {
                     this.emitDecl(n, "export ", n.line)
-                } else if n.kind == UsNode.UsFuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl || n.kind == UsNode.VarDecl {
+                } else if n.kind == UsNode.UsFuncDecl || n.kind == UsNode.UsClassDecl || n.kind == NodeKind.EnumDecl || n.kind == UsNode.VarDecl || n.kind == NodeKind.VarAssign || n.kind == NodeKind.MultiAssign {
                     if n.s1 != "main" {
                         this.emitDecl(n, "export declare ", n.line)
                     }

@@ -198,7 +198,14 @@ func usParseControlStmt(p: UsParser, t: Tok) -> int {
     }
     if t.kind == TokKind.KwNo {
         p.adv()
+        hasParen = false
+        if p.curTok.kind == TokKind.LParen { p.adv(); hasParen = true }
         et = p.expectIdentName().val
+        while p.curTok.kind == TokKind.Pipe {
+            p.adv()
+            et = et + "|" + p.expectIdentName().val
+        }
+        if hasParen { _ = p.expect(TokKind.RParen) }
         cond = -1
         if p.curTok.kind == TokKind.Comma { p.adv(); cond = p.parseAssignExpr() }
         return p.addNode(NodeKind.NoErrStmt, et, "", 0, cond, -1, -1, t)
@@ -296,6 +303,28 @@ func usParseStmtInner(p: UsParser, t: Tok) -> int {
         if pkU == TokKind.Assign || pkU == TokKind.Comma || usIsAssignOp(pkU) || (pkU == TokKind.Colon && t.kind != UsTok.KwDefault) {
             return usParseIdentStmt(p, t)
         }
+    }
+    if t.kind == TokKind.LParen {
+        stP = p.save()
+        p.adv()
+        pNames = List<str>()
+        pOk = true
+        while p.curTok.kind != TokKind.RParen && p.curTok.kind != TokKind.EOF {
+            if p.curTok.kind != TokKind.Ident { pOk = false; break }
+            pNames.push(p.adv().val)
+            if p.curTok.kind == TokKind.Comma { p.adv() } else { break }
+        }
+        if pOk && len(pNames) >= 2 && p.curTok.kind == TokKind.RParen {
+            p.adv()
+            if p.curTok.kind == TokKind.Assign {
+                p.adv()
+                rhsP = p.parseAssignExpr()
+                nidP = p.addNode(NodeKind.MultiAssign, "", "", 0, rhsP, -1, -1, t)
+                for pi in range(len(pNames)) { p.pushS(nidP, pNames[pi]) }
+                return nidP
+            }
+        }
+        p.restore(stP)
     }
     ctrl = usParseControlStmt(p, t)
     if ctrl >= 0 { return ctrl }
@@ -552,8 +581,45 @@ func usParseForStmt(p: UsParser) -> int {
         isAwait = 1
         p.adv()
     }
-    # JS/TS parenthesized `for (...)`
+    # JS/TS parenthesized `for (...)` OR up tuple-destructuring `for (k, v) in iter`
     if p.curTok.kind == TokKind.LParen {
+        stFT = p.save()
+        p.adv()
+        if p.curTok.kind == TokKind.Ident && p.peekKind() == TokKind.RParen {
+            fv1 = p.adv().val
+            p.adv()
+            if p.curTok.kind == TokKind.KwIn || p.curTok.kind == UsTok.KwOf {
+                p.adv()
+                prevCondF1 = p.inCondHeader
+                p.inCondHeader = true
+                iterF1 = p.parseExpr()
+                p.inCondHeader = prevCondF1
+                bodyF1 = p.parseSubStmt()
+                return p.addNode(NodeKind.ForStmt, fv1, "", 0, iterF1, -1, bodyF1, t)
+            }
+        }
+        p.restore(stFT)
+        p.adv()
+        if p.curTok.kind == TokKind.Ident && p.peekKind() == TokKind.Comma {
+            fk = p.adv().val
+            p.adv()
+            if p.curTok.kind == TokKind.Ident {
+                fv = p.adv().val
+                if p.curTok.kind == TokKind.RParen {
+                    p.adv()
+                    if p.curTok.kind == TokKind.KwIn || p.curTok.kind == UsTok.KwOf {
+                        p.adv()
+                        prevCondFT = p.inCondHeader
+                        p.inCondHeader = true
+                        iterFT = p.parseExpr()
+                        p.inCondHeader = prevCondFT
+                        bodyFT = p.parseSubStmt()
+                        return p.addNode(NodeKind.ForStmt, fv, fk, 1, iterFT, -1, bodyFT, t)
+                    }
+                }
+            }
+        }
+        p.restore(stFT)
         p.adv()
         # Check for `for [await] (const|let|var pat of|in iter)`
         if p.curTok.kind == TokKind.KwConst || p.curTok.kind == UsTok.KwLet || p.curTok.kind == UsTok.KwVar {

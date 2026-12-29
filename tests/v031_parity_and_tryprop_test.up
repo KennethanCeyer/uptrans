@@ -375,7 +375,7 @@ func demo(xs: List<int>, opt: List<int>?) -> int {
     assert jr.java.contains("__upToInt(")
     assert jr.java.contains("__upFormat(")
     assert jr.java.contains(".stream().filter(")
-    assert jr.java.contains("Long.bitCount(")
+    assert jr.java.contains("Integer.bitCount(")
     assert jr.java.contains(".sort(null)) : null)")
 
     sr = uptransEmitSwift(src, "demo.up", "DemoMod")

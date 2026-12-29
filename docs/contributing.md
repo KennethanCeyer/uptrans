@@ -37,7 +37,7 @@ uptrans/
 
 ## Development Setup
 
-1. Ensure standalone `up` (`v0.5.9`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/` and `uptrans/`.
+1. Ensure standalone `up` (`v0.5.14`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/` and `uptrans/`.
 2. Build `uptrans` locally (`-O3`):
 
 ```bash

@@ -703,7 +703,7 @@ class UsScanner {
         return Tok(TokKind.Int, rawNum, sl, sc, st, this.pos, this.file)
     }
 
-    ## Scans a byte (`b'a'`, `b'\n'`, `b'\x41'`) or Unicode codepoint (`c'한'`, `c'a'`) literal -> TokKind.Int.
+    ## Scans a byte (`b'a'`, `b'\n'`, `b'\x41'`) or Unicode codepoint (`c'\u00e9'`, `c'a'`) literal -> TokKind.Int.
     func scanByteOrCharLit(isByte: bool) -> Tok {
         st = this.pos
         sl = this.line
@@ -856,7 +856,7 @@ class UsScanner {
             return this.scanString(34)
         }
 
-        # Byte (`b'a'`) and Unicode codepoint (`c'한'`) literals (identical across .up and .upx)
+        # Byte (`b'a'`) and Unicode codepoint (`c'\u00e9'`) literals (identical across .up and .upx)
         if (b == 98 || b == 99) && st + 1 < this.n && this.src.byteAt(st + 1) == 39 {
             return this.scanByteOrCharLit(b == 98)
         }

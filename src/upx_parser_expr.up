@@ -1821,7 +1821,7 @@ func usParsePrimary(p: UsParser) -> int {
     if t.kind == TokKind.KwIf { p.adv(); return p.parseIfExpr(t) }
     if t.kind == TokKind.KwMatch {
         nxk = p.peekKind()
-        if nxk != TokKind.RParen && nxk != TokKind.RBracket && nxk != TokKind.RBrace && nxk != TokKind.Comma && nxk != TokKind.Semicolon && nxk != TokKind.Dot && nxk != TokKind.QuestionDot && nxk != TokKind.LBracket && nxk != TokKind.LParen && !usIsAssignOp(nxk) && nxk != TokKind.And && nxk != TokKind.Or && nxk != TokKind.QuestionQuestion && nxk != TokKind.Eq && nxk != TokKind.Ne && nxk != UsTok.StrictEq && nxk != UsTok.StrictNe && nxk != TokKind.Question && nxk != TokKind.Colon && nxk != TokKind.EOF {
+        if nxk != TokKind.RParen && nxk != TokKind.RBracket && nxk != TokKind.RBrace && nxk != TokKind.Comma && nxk != TokKind.Semicolon && nxk != TokKind.Dot && nxk != TokKind.QuestionDot && !usIsAssignOp(nxk) && nxk != TokKind.And && nxk != TokKind.Or && nxk != TokKind.QuestionQuestion && nxk != TokKind.Eq && nxk != TokKind.Ne && nxk != UsTok.StrictEq && nxk != UsTok.StrictNe && nxk != TokKind.Question && nxk != TokKind.Colon && nxk != TokKind.EOF {
             st = p.save()
             mnode = p.parseMatchStmt()
             if len(p.diags) == st.diagLen { return mnode }

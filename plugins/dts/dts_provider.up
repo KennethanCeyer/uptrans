@@ -73,7 +73,7 @@ func dtsLoadSource(reg: TypeRegistry, src: str, filePath: str, modSpec: str) -> 
                     count += usParseDTypeDecl(reg, p, subMod, filePath)
                     if p.cur().startByte == b2 && p.cur().kind != TokKind.EOF { p.adv() }
                 }
-                reg.loadedMods[subMod] = 1
+                reg.loadedMods.add(subMod)
             }
             continue
         }
@@ -95,7 +95,7 @@ func dtsLoadSource(reg: TypeRegistry, src: str, filePath: str, modSpec: str) -> 
         }
     }
     if modSpec != "" {
-        reg.loadedMods[modSpec] = 1
+        reg.loadedMods.add(modSpec)
     }
     return count
 }

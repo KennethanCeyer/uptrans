@@ -1,6 +1,8 @@
-# upx core: Source Map v3 generator with standard Base64 VLQ encoding & sourcesContent.
-# Maps generated JavaScript lines/columns directly back to original `.us` / `.usx` source locations
-# so Chrome DevTools and Node.js stack traces point straight to UpScript code.
+# uptrans core: Source Map v3 generator with standard Base64 VLQ encoding & sourcesContent.
+# Maps generated JavaScript lines/columns directly back to original `.up` / `.upx` source locations
+# so Chrome DevTools and Node.js stack traces point straight to up/upx source code.
+
+import json
 
 func smBase64Char(v: int) -> str {
     alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -68,33 +70,11 @@ func smDecodeVlq(seg: str) -> List<int> {
 }
 
 func smAppendJsonEscape(sb: StrBuf, s: str) -> nil {
-    sb.appendByte(byte(34))
-    n = len(s)
-    runStart = 0
-    for i in range(n) {
-        b = s.byteAt(i)
-        if b >= 32 && b != 34 && b != 92 { continue }
-        if i > runStart { sb.append(s.readN(runStart, i - runStart).toStr()) }
-        if b == 34 { sb.append("\\\"") }
-        else if b == 92 { sb.append("\\\\") }
-        else if b == 10 { sb.append("\\n") }
-        else if b == 13 { sb.append("\\r") }
-        else if b == 9 { sb.append("\\t") }
-        else { sb.appendByte(byte(32)) }
-        runStart = i + 1
-    }
-    if runStart == 0 {
-        sb.append(s)
-    } else if runStart < n {
-        sb.append(s.readN(runStart, n - runStart).toStr())
-    }
-    sb.appendByte(byte(34))
+    sb.append(json.quote(s))
 }
 
 func smJsonEscape(s: str) -> str {
-    sb = StrBuf()
-    smAppendJsonEscape(sb, s)
-    return sb.str()
+    return json.quote(s)
 }
 
 class SmSegment {

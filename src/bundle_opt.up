@@ -451,6 +451,17 @@ func bundlePlanChunks(g: ModuleGraph, entryPath: str, keepMod: List<bool>) -> Sp
 
 # --- Minifier, Scope-Hoist Analyzer & Shadow-Safe Base54 Mangler ---
 
+func bundleIsRegexPrev(b: int) -> bool {
+    return b == 0 || b == 40 || b == 44 || b == 58 || b == 59 || b == 61 || b == 63 || b == 91 || b == 123 || b == 33 || b == 38 || b == 124 || b == 43 || b == 45 || b == 42 || b == 37 || b == 94 || b == 126 || b == 60 || b == 62
+}
+
+func bundleIsRegexPrevWord(w: str) -> bool {
+    match w {
+        "return", "case", "throw", "typeof", "in", "of", "else", "yield", "await", "void", "delete", "new", "do" => return true
+        _ => return false
+    }
+}
+
 func bundleMinifyJsLine(ln: str) -> str {
     t = ln.trim()
     n = len(t)
@@ -458,9 +469,41 @@ func bundleMinifyJsLine(ln: str) -> str {
     sb = StrBuf()
     i = 0
     lastOut = 0
+    prev2Out = 0
+    lastWord = ""
     while i < n {
         b = t.byteAt(i)
-        if b == 34 || b == 39 || b == 96 {
+        if b == 47 && i + 1 < n && t.byteAt(i + 1) == 47 {
+            break
+        }
+        if b == 47 && i + 1 < n && t.byteAt(i + 1) == 42 {
+            cmtStart = i
+            i += 2
+            while i + 1 < n && !(t.byteAt(i) == 42 && t.byteAt(i + 1) == 47) { i += 1 }
+            if i + 1 < n {
+                i += 2
+            } else {
+                sb.append(t.readN(cmtStart, n - cmtStart).toStr())
+                break
+            }
+            continue
+        }
+        isPostfixIncDec = (lastOut == 43 && prev2Out == 43) || (lastOut == 45 && prev2Out == 45)
+        if b == 47 && !isPostfixIncDec && (bundleIsRegexPrev(lastOut) || (lastOut == 32 && bundleIsRegexPrevWord(lastWord)) || bundleIsRegexPrevWord(lastWord)) {
+            sb.appendByte(byte(47)); i += 1
+            inClass = false
+            while i < n {
+                cb = t.byteAt(i); sb.appendByte(byte(cb))
+                if cb == 92 && i + 1 < n { i += 1; sb.appendByte(byte(t.byteAt(i))); i += 1; continue }
+                if cb == 91 { inClass = true }
+                else if cb == 93 { inClass = false }
+                else if cb == 47 && !inClass { i += 1; break }
+                i += 1
+            }
+            while i < n && bundleIsIdentChar(t.byteAt(i)) { sb.appendByte(byte(t.byteAt(i))); i += 1 }
+            prev2Out = lastOut; lastOut = 47; lastWord = ""; continue
+        }
+        if b == 34 || b == 39 {
             q = b; sb.appendByte(byte(b)); i += 1
             while i < n {
                 cb = t.byteAt(i); sb.appendByte(byte(cb))
@@ -468,17 +511,68 @@ func bundleMinifyJsLine(ln: str) -> str {
                 i += 1
                 if cb == q { break }
             }
-            lastOut = q; continue
+            prev2Out = lastOut; lastOut = q; lastWord = ""; continue
+        }
+        if b == 96 {
+            sb.appendByte(byte(96)); i += 1
+            tplStack = List<int>()
+            tplStack.push(0)
+            while i < n && len(tplStack) > 0 {
+                cb = t.byteAt(i)
+                curBr = tplStack[len(tplStack) - 1]
+                if curBr == 0 {
+                    sb.appendByte(byte(cb))
+                    if cb == 92 && i + 1 < n { i += 1; sb.appendByte(byte(t.byteAt(i))); i += 1; continue }
+                    if cb == 36 && i + 1 < n && t.byteAt(i + 1) == 123 {
+                        i += 1; sb.appendByte(byte(123)); i += 1
+                        tplStack[len(tplStack) - 1] = 1
+                        continue
+                    }
+                    i += 1
+                    if cb == 96 { _ = tplStack.pop() }
+                } else {
+                    if cb == 34 || cb == 39 {
+                        q2 = cb; sb.appendByte(byte(cb)); i += 1
+                        while i < n {
+                            c2 = t.byteAt(i); sb.appendByte(byte(c2))
+                            if c2 == 92 && i + 1 < n { i += 1; sb.appendByte(byte(t.byteAt(i))); i += 1; continue }
+                            i += 1
+                            if c2 == q2 { break }
+                        }
+                        continue
+                    }
+                    if cb == 96 {
+                        sb.appendByte(byte(96)); i += 1
+                        tplStack.push(0)
+                        continue
+                    }
+                    sb.appendByte(byte(cb)); i += 1
+                    if cb == 123 { tplStack[len(tplStack) - 1] = curBr + 1 }
+                    else if cb == 125 { tplStack[len(tplStack) - 1] = curBr - 1 }
+                }
+            }
+            prev2Out = lastOut; lastOut = 96; lastWord = ""; continue
+        }
+        if bundleIsIdentStart(b) {
+            prevBeforeW = lastOut
+            stW = i; i += 1
+            while i < n && bundleIsIdentChar(t.byteAt(i)) { i += 1 }
+            wTxt = t.readN(stW, i - stW).toStr()
+            sb.append(wTxt)
+            prev2Out = lastOut
+            lastOut = t.byteAt(i - 1)
+            lastWord = prevBeforeW == 46 ? "" : wTxt
+            continue
         }
         if b == 32 || b == 9 {
             while i < n && (t.byteAt(i) == 32 || t.byteAt(i) == 9) { i += 1 }
             if i >= n { break }
             nb = t.byteAt(i)
-            needSp = (bundleIsIdentChar(lastOut) && bundleIsIdentChar(nb)) || (lastOut == 43 && nb == 43) || (lastOut == 45 && nb == 45)
-            if needSp { sb.appendByte(byte(32)); lastOut = 32 }
+            needSp = (bundleIsIdentChar(lastOut) && bundleIsIdentChar(nb)) || (lastOut == 43 && nb == 43) || (lastOut == 45 && nb == 45) || (nb == 47 && bundleIsRegexPrevWord(lastWord))
+            if needSp { sb.appendByte(byte(32)); prev2Out = lastOut; lastOut = 32 }
             continue
         }
-        sb.appendByte(byte(b)); lastOut = b; i += 1
+        sb.appendByte(byte(b)); prev2Out = lastOut; lastOut = b; lastWord = ""; i += 1
     }
     return sb.str()
 }
@@ -505,9 +599,38 @@ func boBase54Name(idx: int) -> str {
 func bundleCollectUsedIdentsFast(code: str, excludeSet: Map<str, int>, used1: List<int>, used: Map<str, int>, maxLen: int) -> nil {
     n = len(code)
     i = 0
+    prevNonWs = 0
+    prevWord = ""
+    tmplBraces = List<int>()
     while i < n {
         b = code.byteAt(i)
-        if b == 34 || b == 39 || b == 96 {
+        if b == 47 && i + 1 < n && code.byteAt(i + 1) == 47 {
+            i += 2
+            while i < n && code.byteAt(i) != 10 { i += 1 }
+            continue
+        }
+        if b == 47 && i + 1 < n && code.byteAt(i + 1) == 42 {
+            i += 2
+            while i + 1 < n && !(code.byteAt(i) == 42 && code.byteAt(i + 1) == 47) { i += 1 }
+            if i + 1 < n { i += 2 } else { i = n }
+            continue
+        }
+        if b == 47 && (bundleIsRegexPrev(prevNonWs) || bundleIsRegexPrevWord(prevWord)) {
+            i += 1
+            inClsR = false
+            while i < n {
+                cbR = code.byteAt(i)
+                if cbR == 92 && i + 1 < n { i += 2; continue }
+                if cbR == 91 { inClsR = true }
+                else if cbR == 93 { inClsR = false }
+                else if cbR == 47 && !inClsR { i += 1; break }
+                else if cbR == 10 { break }
+                i += 1
+            }
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            prevNonWs = 47; prevWord = ""; continue
+        }
+        if b == 34 || b == 39 {
             q = b; i += 1
             while i < n {
                 cb = code.byteAt(i)
@@ -515,19 +638,66 @@ func bundleCollectUsedIdentsFast(code: str, excludeSet: Map<str, int>, used1: Li
                 if cb == q { i += 1; break }
                 i += 1
             }
-            continue
+            prevNonWs = q; prevWord = ""; continue
+        }
+        if b == 96 {
+            i += 1
+            enteredE = false
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 { i += 2; continue }
+                if cb == 36 && i + 1 < n && code.byteAt(i + 1) == 123 {
+                    tmplBraces.push(1)
+                    i += 2
+                    enteredE = true
+                    break
+                }
+                i += 1
+                if cb == 96 { break }
+            }
+            prevNonWs = enteredE ? 40 : 96; prevWord = ""; continue
+        }
+        if b == 123 && len(tmplBraces) > 0 {
+            tmplBraces[len(tmplBraces) - 1] = tmplBraces[len(tmplBraces) - 1] + 1
+            prevNonWs = 123; prevWord = ""; i += 1; continue
+        }
+        if b == 125 && len(tmplBraces) > 0 {
+            d = tmplBraces[len(tmplBraces) - 1] - 1
+            if d > 0 {
+                tmplBraces[len(tmplBraces) - 1] = d
+                prevNonWs = 125; prevWord = ""; i += 1; continue
+            }
+            _ = tmplBraces.pop()
+            i += 1
+            enteredE = false
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 { i += 2; continue }
+                if cb == 36 && i + 1 < n && code.byteAt(i + 1) == 123 {
+                    tmplBraces.push(1)
+                    i += 2
+                    enteredE = true
+                    break
+                }
+                i += 1
+                if cb == 96 { break }
+            }
+            prevNonWs = enteredE ? 40 : 96; prevWord = ""; continue
         }
         if bundleIsIdentStart(b) {
+            wasDot = prevNonWs == 46
             st = i; i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
             tlen = i - st
+            tokW = code.readN(st, i - st).toStr()
             if tlen == 1 { if b < 128 { used1[b] = 1 } }
             else if tlen <= maxLen {
-                tok = code.readN(st, i - st).toStr()
-                if !excludeSet.has(tok) { used[tok] = 1 }
+                if !excludeSet.has(tokW) { used[tokW] = 1 }
             }
+            prevNonWs = 65; prevWord = wasDot ? "" : tokW
             continue
         }
+        if b != 32 && b != 9 && b != 10 && b != 13 { prevNonWs = b; prevWord = "" }
         i += 1
     }
 }
@@ -550,9 +720,37 @@ func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>,
     i = 0
     runStart = 0
     prevNonWs = 0
+    prevWord = ""
+    tmplBraces = List<int>()
     while i < n {
         b = code.byteAt(i)
-        if b == 34 || b == 39 || b == 96 {
+        if b == 47 && i + 1 < n && code.byteAt(i + 1) == 47 {
+            i += 2
+            while i < n && code.byteAt(i) != 10 { i += 1 }
+            continue
+        }
+        if b == 47 && i + 1 < n && code.byteAt(i + 1) == 42 {
+            i += 2
+            while i + 1 < n && !(code.byteAt(i) == 42 && code.byteAt(i + 1) == 47) { i += 1 }
+            if i + 1 < n { i += 2 } else { i = n }
+            continue
+        }
+        if b == 47 && (bundleIsRegexPrev(prevNonWs) || bundleIsRegexPrevWord(prevWord)) {
+            i += 1
+            inClsR = false
+            while i < n {
+                cbR = code.byteAt(i)
+                if cbR == 92 && i + 1 < n { i += 2; continue }
+                if cbR == 91 { inClsR = true }
+                else if cbR == 93 { inClsR = false }
+                else if cbR == 47 && !inClsR { i += 1; break }
+                else if cbR == 10 { break }
+                i += 1
+            }
+            while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
+            prevNonWs = 47; prevWord = ""; continue
+        }
+        if b == 34 || b == 39 {
             q = b; i += 1
             while i < n {
                 cb = code.byteAt(i)
@@ -560,13 +758,61 @@ func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>,
                 i += 1
                 if cb == q { break }
             }
-            prevNonWs = q; continue
+            prevNonWs = q; prevWord = ""; continue
+        }
+        if b == 96 {
+            i += 1
+            enteredExpr = false
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 && i + 1 < n { i += 2; continue }
+                if cb == 36 && i + 1 < n && code.byteAt(i + 1) == 123 {
+                    tmplBraces.push(1)
+                    i += 2
+                    enteredExpr = true
+                    break
+                }
+                i += 1
+                if cb == 96 { break }
+            }
+            prevNonWs = enteredExpr ? 40 : 96; prevWord = ""
+            continue
+        }
+        if b == 123 && len(tmplBraces) > 0 {
+            tmplBraces[len(tmplBraces) - 1] = tmplBraces[len(tmplBraces) - 1] + 1
+            prevNonWs = 123; prevWord = ""; i += 1; continue
+        }
+        if b == 125 && len(tmplBraces) > 0 {
+            d = tmplBraces[len(tmplBraces) - 1] - 1
+            if d > 0 {
+                tmplBraces[len(tmplBraces) - 1] = d
+                prevNonWs = 125; prevWord = ""; i += 1; continue
+            }
+            _ = tmplBraces.pop()
+            i += 1
+            enteredExpr = false
+            while i < n {
+                cb = code.byteAt(i)
+                if cb == 92 && i + 1 < n { i += 2; continue }
+                if cb == 36 && i + 1 < n && code.byteAt(i + 1) == 123 {
+                    tmplBraces.push(1)
+                    i += 2
+                    enteredExpr = true
+                    break
+                }
+                i += 1
+                if cb == 96 { break }
+            }
+            prevNonWs = enteredExpr ? 40 : 96; prevWord = ""
+            continue
         }
         if bundleIsIdentStart(b) {
+            wasDotM = prevNonWs == 46
             st = i; i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
             tlen = i - st
-            if prevNonWs != 46 && b < 128 && firstByteHas[b] == 1 && tlen >= minKeyLen && tlen <= maxKeyLen {
+            tokM = code.readN(st, i - st).toStr()
+            if !wasDotM && b < 128 && firstByteHas[b] == 1 && tlen >= minKeyLen && tlen <= maxKeyLen {
                 canRename = true
                 if prevNonWs == 123 || prevNonWs == 44 {
                     k = i
@@ -574,14 +820,13 @@ func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>,
                     if k < n && code.byteAt(k) == 58 { canRename = false }
                 }
                 if canRename {
-                    tok = code.readN(st, i - st).toStr()
-                    if renameMap.has(tok) {
+                    if renameMap.has(tokM) {
                         if st > runStart { sb.append(code.readN(runStart, st - runStart).toStr()); written += (st - runStart) }
-                        rn = renameMap[tok]; sb.append(rn); written += len(rn); runStart = i
+                        rn = renameMap[tokM]; sb.append(rn); written += len(rn); runStart = i
                     }
                 }
             }
-            prevNonWs = 65; continue
+            prevNonWs = 65; prevWord = wasDotM ? "" : tokM; continue
         }
         if b != 32 && b != 9 && b != 10 && b != 13 { prevNonWs = b }
         i += 1

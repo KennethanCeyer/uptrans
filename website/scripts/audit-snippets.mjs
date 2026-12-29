@@ -2,16 +2,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ssrDir = path.join(rootDir, ".ssr");
 const distDir = path.join(rootDir, "dist");
 
 function resolveUptransBin() {
   const candidates = [
     process.env.UPTRANS_BIN,
-    process.env.UPX_BIN,
     path.join(os.homedir(), ".local/bin/uptrans"),
     path.join(rootDir, ".cache/uptrans"),
     "/usr/local/bin/uptrans",
@@ -74,7 +73,7 @@ function compileWithUptrans(bin, tmpDir, id, code, target, title) {
       ? ["emit-java", inFile, "--package", "dev.uplang.test", "--android", "-o", outFile]
       : target === "swift"
         ? ["emit-swift", inFile, "-o", outFile]
-        : ["emit-js", inFile, "-o", outFile, "--sourcemap", "--no-check"];
+        : ["emit-js", inFile, "-o", outFile, "--sourcemap"];
   execFileSync(bin, args, { stdio: "pipe", timeout: 10000 });
   const emitted = fs.readFileSync(outFile, "utf8");
   if (!emitted.trim()) {

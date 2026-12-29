@@ -2,18 +2,17 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(rootDir, "dist");
 const ssrDir = path.join(rootDir, ".ssr");
 const cacheDir = path.join(rootDir, ".cache");
 const SITE_URL = "https://uptrans.uplang.dev";
 const UPTRANS_DOWNLOAD_URLS = [
   process.env.UPTRANS_DOWNLOAD_URL,
-  process.env.UPX_DOWNLOAD_URL,
   "https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64",
-  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.10/uptrans-linux-x86_64",
+  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.14/uptrans-linux-x86_64",
 ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
 
 function isExecutable(filePath) {
@@ -62,7 +61,6 @@ async function downloadWithRetry(url, attempts = 3) {
 async function resolveBundlerBinary() {
   const candidates = [
     process.env.UPTRANS_BIN,
-    process.env.UPX_BIN,
     path.join(os.homedir(), ".local/bin/uptrans"),
     path.join(cacheDir, "uptrans"),
     "/usr/local/bin/uptrans",

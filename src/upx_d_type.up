@@ -36,8 +36,10 @@ class TypeRegistry {
     modIndex: Map<str, int>
     # memberKey ("TypeName.memberName") -> typeStr
     members: Map<str, str>
+    # childType -> parentType (e.g. HTMLInputElement -> HTMLElement -> Element -> Node)
+    parentTypes: Map<str, str>
     # moduleLoaded tracking
-    loadedMods: Map<str, int>
+    loadedMods: Set<str>
     # Loaded declaration file paths for diagnostics/inspection
     loadedFiles: List<str>
     coreBuiltinsLoaded: bool
@@ -47,7 +49,8 @@ class TypeRegistry {
         this.symbols = List<TypeSymbol>()
         this.modIndex = Map<str, int>()
         this.members = Map<str, str>()
-        this.loadedMods = Map<str, int>()
+        this.parentTypes = Map<str, str>()
+        this.loadedMods = Set<str>()
         this.loadedFiles = List<str>()
         this.coreBuiltinsLoaded = false
         this.webAmbientLoaded = false
@@ -141,13 +144,21 @@ class TypeRegistry {
         return -1
     }
 
-    ## Returns or computes lookup member.
+    ## Returns or computes lookup member (walking registered parent type chain).
     func lookupMember(ownerType: str, memberName: str) -> str {
         k = ownerType + "." + memberName
         if this.members.has(k) { return this.members[k] }
         if !this.webAmbientLoaded {
             this.ensureWebAmbient()
             if this.members.has(k) { return this.members[k] }
+        }
+        cur = ownerType
+        depth = 0
+        while depth < 8 && this.parentTypes.has(cur) {
+            cur = this.parentTypes[cur]
+            pk = cur + "." + memberName
+            if this.members.has(pk) { return this.members[pk] }
+            depth += 1
         }
         return ""
     }
@@ -181,6 +192,30 @@ class TypeRegistry {
         this.registerFunc("__global__", "assertNe", p1, t1, "nil", "<builtin>")
         this.registerFunc("__global__", "assertTrue", p1, t1, "nil", "<builtin>")
         this.registerFunc("__global__", "assertFalse", p1, t1, "nil", "<builtin>")
+        this.registerFunc("__global__", "isNil", p1, t1, "bool", "<builtin>")
+        this.registerFunc("__global__", "isSome", p1, t1, "bool", "<builtin>")
+        this.registerFunc("__global__", "unwrapOr", p2, t2, "unknown", "<builtin>")
+        this.registerFunc("__global__", "expect", p2, t2, "unknown", "<builtin>")
+        this.registerFunc("__global__", "format", p1, t1, "str", "<builtin>")
+        this.registerFunc("__global__", "formatFloat", p2, t2, "str", "<builtin>")
+        this.registerFunc("__global__", "min", p2, t2, "unknown", "<builtin>")
+        this.registerFunc("__global__", "max", p2, t2, "unknown", "<builtin>")
+        this.registerFunc("__global__", "clamp", p2, t2, "unknown", "<builtin>")
+        this.registerFunc("__global__", "sqrt", p1, t1, "float", "<builtin>")
+        this.registerFunc("__global__", "floor", p1, t1, "float", "<builtin>")
+        this.registerFunc("__global__", "ceil", p1, t1, "float", "<builtin>")
+        this.registerFunc("__global__", "round", p1, t1, "float", "<builtin>")
+        this.registerFunc("__global__", "trunc", p1, t1, "float", "<builtin>")
+        this.registerFunc("__global__", "pow", p2, t2, "float", "<builtin>")
+        this.registerFunc("__global__", "sign", p1, t1, "unknown", "<builtin>")
+        this.registerFunc("__global__", "chr", p1, t1, "str", "<builtin>")
+        this.registerFunc("__global__", "ord", p1, t1, "int", "<builtin>")
+        this.registerFunc("__global__", "byte", p1, t1, "int", "<builtin>")
+        this.registerFunc("__global__", "dbg", p1, t1, "unknown", "<builtin>")
+        this.registerFunc("__global__", "panic", p1, t1, "nil", "<builtin>")
+        this.registerFunc("__global__", "fail", p1, t1, "nil", "<builtin>")
+        this.registerFunc("__global__", "todo", p1, t1, "nil", "<builtin>")
+        this.registerFunc("__global__", "unreachable", p1, t1, "nil", "<builtin>")
     }
 
     ## Performs ensure web ambient on TypeRegistry.
@@ -593,6 +628,82 @@ class TypeRegistry {
         this.registerMember("ServiceWorkerContainer", "getRegistrations", "() -> Promise<List<unknown>>")
         this.registerMember("ServiceWorkerContainer", "addEventListener", "(...unknown) -> nil")
         this.registerMember("Performance", "now", "() -> number")
+        this.registerMember("Error", "message", "str")
+        this.registerMember("Error", "name", "str")
+        this.registerMember("Error", "stack", "str?")
+        this.registerMember("Error", "cause", "unknown")
+        this.registerMember("NodeProcess", "env", "unknown")
+        this.registerMember("NodeProcess", "argv", "List<str>")
+        this.registerMember("NodeProcess", "platform", "str")
+        this.registerMember("NodeProcess", "arch", "str")
+        this.registerMember("NodeProcess", "pid", "number")
+        this.registerMember("NodeProcess", "version", "str")
+        this.registerMember("NodeProcess", "versions", "unknown")
+        this.registerMember("NodeProcess", "stdout", "unknown")
+        this.registerMember("NodeProcess", "stderr", "unknown")
+        this.registerMember("NodeProcess", "stdin", "unknown")
+        this.registerMember("NodeProcess", "cwd", "() -> str")
+        this.registerMember("NodeProcess", "exit", "(...unknown) -> nil")
+        this.registerMember("NodeProcess", "nextTick", "(...unknown) -> nil")
+        this.registerMember("NodeProcess", "memoryUsage", "() -> unknown")
+        this.registerMember("NodeProcess", "uptime", "() -> number")
+        this.registerMember("NodeProcess", "on", "(...unknown) -> NodeProcess")
+        this.registerMember("NodeProcess", "once", "(...unknown) -> NodeProcess")
+        this.registerMember("NodeProcess", "off", "(...unknown) -> NodeProcess")
+        this.registerMember("NodeProcess", "kill", "(...unknown) -> bool")
+        this.registerMember("HTMLTextAreaElement", "value", "str")
+        this.registerMember("HTMLTextAreaElement", "disabled", "bool")
+        this.registerMember("HTMLTextAreaElement", "selectionStart", "number?")
+        this.registerMember("HTMLTextAreaElement", "selectionEnd", "number?")
+        this.registerMember("HTMLTextAreaElement", "focus", "(...unknown) -> nil")
+        this.registerMember("HTMLTextAreaElement", "blur", "() -> nil")
+        this.registerMember("HTMLTextAreaElement", "select", "() -> nil")
+        this.registerMember("HTMLSelectElement", "value", "str")
+        this.registerMember("HTMLSelectElement", "disabled", "bool")
+        this.registerMember("HTMLSelectElement", "selectedIndex", "number")
+        this.registerMember("HTMLSelectElement", "focus", "(...unknown) -> nil")
+        this.registerMember("HTMLButtonElement", "disabled", "bool")
+        this.registerMember("HTMLButtonElement", "type", "str")
+        this.registerMember("HTMLButtonElement", "click", "() -> nil")
+        this.registerMember("HTMLButtonElement", "focus", "(...unknown) -> nil")
+        this.registerMember("HTMLFormElement", "submit", "() -> nil")
+        this.registerMember("HTMLFormElement", "reset", "() -> nil")
+        this.registerMember("HTMLFormElement", "checkValidity", "() -> bool")
+        this.registerMember("HTMLImageElement", "src", "str")
+        this.registerMember("HTMLImageElement", "alt", "str")
+        this.registerMember("HTMLImageElement", "width", "number")
+        this.registerMember("HTMLImageElement", "height", "number")
+        this.registerMember("HTMLImageElement", "complete", "bool")
+        this.registerMember("HTMLImageElement", "naturalWidth", "number")
+        this.registerMember("HTMLImageElement", "naturalHeight", "number")
+        this.registerMember("HTMLAnchorElement", "href", "str")
+        this.registerMember("HTMLAnchorElement", "download", "str")
+        this.registerMember("HTMLAnchorElement", "target", "str")
+        this.registerMember("HTMLAnchorElement", "click", "() -> nil")
+        this.registerMember("SVGElement", "className", "unknown")
+        this.registerMember("SVGElement", "getBoundingClientRect", "() -> unknown")
+        this.registerMember("SVGElement", "setAttribute", "(str, str) -> nil")
+        this.registerMember("SVGElement", "getAttribute", "(str) -> str?")
+        this.parentTypes["Element"] = "Node"
+        this.parentTypes["HTMLElement"] = "Element"
+        this.parentTypes["SVGElement"] = "Element"
+        this.parentTypes["HTMLInputElement"] = "HTMLElement"
+        this.parentTypes["HTMLTextAreaElement"] = "HTMLElement"
+        this.parentTypes["HTMLSelectElement"] = "HTMLElement"
+        this.parentTypes["HTMLButtonElement"] = "HTMLElement"
+        this.parentTypes["HTMLFormElement"] = "HTMLElement"
+        this.parentTypes["HTMLImageElement"] = "HTMLElement"
+        this.parentTypes["HTMLAnchorElement"] = "HTMLElement"
+        this.parentTypes["HTMLCanvasElement"] = "HTMLElement"
+        this.parentTypes["HTMLDivElement"] = "HTMLElement"
+        this.parentTypes["HTMLSpanElement"] = "HTMLElement"
+        this.parentTypes["CustomEvent"] = "Event"
+        this.parentTypes["MouseEvent"] = "Event"
+        this.parentTypes["KeyboardEvent"] = "Event"
+        this.parentTypes["TouchEvent"] = "Event"
+        this.parentTypes["PointerEvent"] = "Event"
+        this.parentTypes["FocusEvent"] = "Event"
+        this.parentTypes["InputEvent"] = "Event"
     }
 }
 
@@ -624,13 +735,13 @@ func usLoadDTypeSource(reg: TypeRegistry, src: str, filePath: str, defaultMod: s
                 count += usParseDTypeDecl(reg, p, modName, filePath)
             }
             p.expect(TokKind.RBrace)
-            reg.loadedMods[modName] = 1
+            reg.loadedMods.add(modName)
             continue
         }
         count += usParseDTypeDecl(reg, p, defaultMod, filePath)
     }
     if defaultMod != "" {
-        reg.loadedMods[defaultMod] = 1
+        reg.loadedMods.add(defaultMod)
     }
     return count
 }

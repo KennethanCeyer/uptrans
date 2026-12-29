@@ -60,6 +60,29 @@ func usLspFormatCustomDiag(line1: int, col1: int, severity: int, code: str, msg:
     return "{\"range\":{\"start\":{\"line\":" + str(l0) + ",\"character\":" + str(c0) + "},\"end\":{\"line\":" + str(l0) + ",\"character\":" + str(c0 + 1) + "}},\"severity\":" + str(severity) + ",\"code\":\"" + lspJsonEscape(code) + "\",\"source\":\"uptrans\",\"message\":\"" + lspJsonEscape(msg) + "\"}"
 }
 
+func usLspCollectTypeTokens(ty: str, refs: Map<str, int>) -> nil {
+    n = len(ty)
+    i = 0
+    while i < n {
+        b = ty.byteAt(i)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36 {
+            st = i
+            i += 1
+            while i < n {
+                cb = ty.byteAt(i)
+                if (cb >= 65 && cb <= 90) || (cb >= 97 && cb <= 122) || (cb >= 48 && cb <= 57) || cb == 95 || cb == 36 {
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            refs[ty.readN(st, i - st).toStr()] = 1
+            continue
+        }
+        i += 1
+    }
+}
+
 func usLspCollectRefsInNode(p: UsParser, nid: int, refs: Map<str, int>) -> nil {
     if nid < 0 || nid >= len(p.nodes) { return }
     n = p.nodes[nid]
@@ -67,16 +90,19 @@ func usLspCollectRefsInNode(p: UsParser, nid: int, refs: Map<str, int>) -> nil {
     if n.kind == NodeKind.Call && n.s1 != "" { refs[n.s1] = 1 }
     if n.kind == NodeKind.VarAssign && n.s1 != "" { refs[n.s1] = 1 }
     if n.kind == UsNode.JsxElem && n.s1 != "" { refs[n.s1] = 1 }
-    if n.kind == UsNode.UsClassDecl && n.s2 != "" { refs[n.s2] = 1 }
-    if n.s2 != "" && (n.kind == UsNode.UsParam || n.kind == UsNode.ClassField || n.kind == UsNode.UsFuncDecl || n.kind == UsNode.VarDecl || n.kind == UsNode.TypeAliasDecl) {
-        refs[n.s2.replace("?", "").trim()] = 1
+    if n.kind == UsNode.UsClassDecl && n.s2 != "" { usLspCollectTypeTokens(n.s2, refs) }
+    if (n.kind == NodeKind.CastExpr || n.kind == NodeKind.IsExpr || n.kind == UsNode.SatisfiesExpr || n.kind == NodeKind.NewGen) && n.s1 != "" {
+        usLspCollectTypeTokens(n.s1, refs)
+    }
+    if n.s2 != "" && (n.kind == UsNode.UsParam || n.kind == UsNode.ClassField || n.kind == UsNode.UsFuncDecl || n.kind == UsNode.VarDecl || n.kind == UsNode.TypeAliasDecl || n.kind == NodeKind.VarAssign || n.kind == NodeKind.NewGen || n.kind == UsNode.NewExpr || n.kind == NodeKind.MatchArm) {
+        usLspCollectTypeTokens(n.s2, refs)
     }
     for ti in range(len(n.tlist)) {
-        if n.tlist[ti] != "" { refs[n.tlist[ti].replace("?", "").trim()] = 1 }
+        if n.tlist[ti] != "" { usLspCollectTypeTokens(n.tlist[ti], refs) }
     }
     if n.a >= 0 { usLspCollectRefsInNode(p, n.a, refs) }
     if n.b >= 0 { usLspCollectRefsInNode(p, n.b, refs) }
-    if n.c >= 0 { usLspCollectRefsInNode(p, n.c, refs) }
+    if n.c >= 0 && n.kind != UsNode.UsClassDecl && n.kind != NodeKind.VarAssign && n.kind != NodeKind.MultiAssign { usLspCollectRefsInNode(p, n.c, refs) }
     for i in range(len(n.kids)) { usLspCollectRefsInNode(p, n.kids[i], refs) }
 }
 
@@ -89,6 +115,20 @@ func usLspCollectUnusedImportDiags(p: UsParser, outItems: List<str>) -> nil {
     }
     for i in range(len(p.imports)) {
         imp = p.nodes[p.imports[i]]
+        if imp.kind == NodeKind.ImportDecl {
+            modAlias = imp.s2 != "" ? imp.s2 : imp.s1
+            if len(imp.slist) > 0 {
+                for siU in range(len(imp.slist)) {
+                    locU = siU < len(imp.tlist) && imp.tlist[siU] != "" ? imp.tlist[siU] : imp.slist[siU]
+                    if locU != "" && !refs.has(locU) {
+                        outItems.push(usLspFormatCustomDiag(imp.line, imp.col, 2, "W_UNUSED_IMPORT", "unused import '" + locU + "' from '" + imp.s1 + "'"))
+                    }
+                }
+            } else if modAlias != "" && !refs.has(modAlias) {
+                outItems.push(usLspFormatCustomDiag(imp.line, imp.col, 2, "W_UNUSED_IMPORT", "unused import '" + modAlias + "'"))
+            }
+            continue
+        }
         if imp.kind != UsNode.UsImportDecl || imp.s2 == "side" { continue }
         if imp.s2.startsWith("def:") {
             nm = imp.s2.readN(4, len(imp.s2) - 4).toStr()
@@ -291,6 +331,14 @@ func usLspResolveLocalDecl(p: UsParser, uri: str, word: str) -> UsLspHoverRes {
             if dl < 0 { dl = 0 }
             return UsLspHoverRes(true, "```up\nlet " + word + ": " + vt + "\n```", uri, dl)
         }
+        if nd.kind == UsNode.VarDecl && nd.a >= 0 && p.nodes[nd.a].kind == NodeKind.Ident && p.nodes[nd.a].s1 == word {
+            vtD = nd.s2
+            if vtD == "" { vtD = "inferred" }
+            kwD = nd.s1 != "" ? nd.s1 : "let"
+            dlD = nd.line - 1
+            if dlD < 0 { dlD = 0 }
+            return UsLspHoverRes(true, "```up\n" + kwD + " " + word + ": " + vtD + "\n```", uri, dlD)
+        }
         if nd.kind == UsNode.DestructPat && nd.s1 == "ident" && nd.s2 == word {
             dl = nd.line - 1
             if dl < 0 { dl = 0 }
@@ -392,6 +440,7 @@ func usLspFormatDiagsWithReg(uri: str, docText: str, reg: TypeRegistry, loadedPk
         }
     }
     tc = UsTypeChecker(p, reg)
+    tc.webJsCompat = true
     tc.checkProgram()
 
     extraItems = List<str>()
@@ -520,7 +569,7 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
     idS = lspExtractId(req, body)
     hasParams = req.has("params") && req.get("params").kind() == "object"
     if method == "initialize" {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\" \"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.3.12\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\" \"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.3.14\"}}}"
     }
     if method == "shutdown" { return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}" }
     if (method == "textDocument/didOpen" || method == "textDocument/didChange") && hasParams {

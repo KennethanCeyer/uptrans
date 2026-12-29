@@ -4,9 +4,9 @@
 # CSS url(...) rewriting, CSS/SVG minification, and optional gzip pre-compression.
 
 import file
-import os
 import crypto
-import process
+import compress
+import encoding
 import loaderDirOf from loader
 import interopNormalizePath from js_interop
 
@@ -49,33 +49,9 @@ func assetBaseName(p: str) -> str {
     return np.readN(idx + 1, len(np) - idx - 1).toStr()
 }
 
-func assetHexNibble(b: int) -> int {
-    if b >= 48 && b <= 57 { return b - 48 }
-    if b >= 65 && b <= 70 { return b - 55 }
-    if b >= 97 && b <= 102 { return b - 87 }
-    return 0
-}
-
 func assetHexToBase64(hx: str) -> str {
-    tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    nBytes = len(hx) >> 1
-    sb = StrBuf()
-    i = 0
-    while i < nBytes {
-        b0 = (assetHexNibble(hx.byteAt(i * 2)) << 4) | assetHexNibble(hx.byteAt(i * 2 + 1))
-        has1 = i + 1 < nBytes
-        has2 = i + 2 < nBytes
-        b1 = 0
-        b2 = 0
-        if has1 { b1 = (assetHexNibble(hx.byteAt((i + 1) * 2)) << 4) | assetHexNibble(hx.byteAt((i + 1) * 2 + 1)) }
-        if has2 { b2 = (assetHexNibble(hx.byteAt((i + 2) * 2)) << 4) | assetHexNibble(hx.byteAt((i + 2) * 2 + 1)) }
-        sb.appendByte(byte(tbl.byteAt(b0 >> 2)))
-        sb.appendByte(byte(tbl.byteAt(((b0 & 3) << 4) | (b1 >> 4))))
-        if has1 { sb.appendByte(byte(tbl.byteAt(((b1 & 15) << 2) | (b2 >> 6)))) } else { sb.append("=") }
-        if has2 { sb.appendByte(byte(tbl.byteAt(b2 & 63))) } else { sb.append("=") }
-        i += 3
-    }
-    return sb.str()
+    if len(hx) < 2 { return "" }
+    return encoding.base64EncodeBytes(encoding.hexDecodeBytes(hx))
 }
 
 func assetStripQuery(u: str) -> str {
@@ -150,7 +126,7 @@ func assetMinifySvg(svg: str) -> str {
 # Remove exact duplicate top-level CSS rule blocks while preserving cascade order and @-rules.
 func assetDedupeCssRules(css: str) -> str {
     n = len(css)
-    seen = Map<str, int>()
+    seen = Set<str>()
     sb = StrBuf()
     i = 0
     while i < n {
@@ -192,7 +168,7 @@ func assetDedupeCssRules(css: str) -> str {
         if rule == "" { continue }
         norm = assetMinifyCss(rule)
         if norm != "" && !seen.has(norm) {
-            seen[norm] = 1
+            seen.add(norm)
             if sb.len() > 0 { sb.append("\n") }
             sb.append(rule)
         }
@@ -218,7 +194,7 @@ func assetProcessFile(srcPath: str, outDir: str, inlineLimit: int, gzipOut: bool
         minSvg = assetMinifySvg(rawSvg)
         h8 = crypto.sha256(minSvg).readN(0, 8).toStr()
         if inlineLimit > 0 && len(minSvg) <= inlineLimit {
-            b64 = crypto.b64Enc(minSvg)
+            b64 = encoding.base64Encode(minSvg)
             return AssetResult(srcPath, "data:image/svg+xml;base64," + b64, "", len(rawSvg), len(minSvg), true)
         }
         assetsDir = outDir + "/assets"
@@ -226,13 +202,15 @@ func assetProcessFile(srcPath: str, outDir: str, inlineLimit: int, gzipOut: bool
         emName = stem + "-" + h8 + ext
         emPath = assetsDir + "/" + emName
         file.writeAll(emPath, minSvg)
-        if gzipOut && os.platform() != "windows" { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
+        if gzipOut {
+            _ = file.writeBytes(emPath + ".gz", compress.gzipCompressBytes(minSvg.toBytes()))
+        }
         return AssetResult(srcPath, "/assets/" + emName, emPath, len(rawSvg), len(minSvg), false)
     }
-    hexData = file.readHex(srcPath)
-    h8 = crypto.sha256(hexData).readN(0, 8).toStr()
+    rawBytes = file.readBytes(srcPath)
+    h8 = crypto.sha256HexBytes(rawBytes).readN(0, 8).toStr()
     if inlineLimit > 0 && rawSize > 0 && rawSize <= inlineLimit {
-        b64 = assetHexToBase64(hexData)
+        b64 = encoding.base64EncodeBytes(rawBytes)
         if b64 != "" {
             return AssetResult(srcPath, "data:" + assetMimeType(srcPath) + ";base64," + b64, "", rawSize, rawSize, true)
         }
@@ -241,8 +219,10 @@ func assetProcessFile(srcPath: str, outDir: str, inlineLimit: int, gzipOut: bool
     file.mkdirAll(assetsDir)
     emName = stem + "-" + h8 + ext
     emPath = assetsDir + "/" + emName
-    file.writeHex(emPath, hexData)
-    if gzipOut && os.platform() != "windows" { process.exec("gzip -kf -9 '" + emPath + "' 2>/dev/null || true") }
+    _ = file.writeBytes(emPath, rawBytes)
+    if gzipOut {
+        _ = file.writeBytes(emPath + ".gz", compress.gzipCompressBytes(rawBytes))
+    }
     return AssetResult(srcPath, "/assets/" + emName, emPath, rawSize, rawSize, false)
 }
 
@@ -302,10 +282,10 @@ func assetRewriteCssUrls(raw: str, baseDir: str, outDir: str, inlineLimit: int, 
     return sb.str()
 }
 
-func assetProcessCssVisited(cssPath: str, outDir: str, inlineLimit: int, gzipOut: bool, visited: Map<str, int>) -> str {
+func assetProcessCssVisited(cssPath: str, outDir: str, inlineLimit: int, gzipOut: bool, visited: Set<str>) -> str {
     normPath = cssPath.replace("\\", "/")
     if visited.has(normPath) || !file.exists(normPath) { return "" }
-    visited[normPath] = 1
+    visited.add(normPath)
     raw = file.readAll(normPath)
     baseDir = loaderDirOf(normPath)
     lines = raw.split("\n")
@@ -331,7 +311,7 @@ func assetProcessCssVisited(cssPath: str, outDir: str, inlineLimit: int, gzipOut
 # font/image references, deduplicate identical CSS rules, and optionally minify output.
 func assetProcessCss(cssPath: str, outDir: str, inlineLimit: int, minify: bool, gzipOut: bool) -> str {
     if !file.exists(cssPath) { return "" }
-    visited = Map<str, int>()
+    visited = Set<str>()
     outCss = assetProcessCssVisited(cssPath, outDir, inlineLimit, gzipOut, visited)
     outCss = assetDedupeCssRules(outCss)
     if minify { outCss = assetMinifyCss(outCss) }

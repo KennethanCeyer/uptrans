@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.12"
+  UP_VERSION: "0.5.14"
 
 jobs:
   build-and-test:
@@ -47,7 +47,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install standalone up v0.5.12 (Unix)
+      - name: Install standalone up v0.5.14 (Unix)
         if: runner.os != 'Windows'
         working-directory: up
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.12 (Windows)
+      - name: Install standalone up v0.5.14 (Windows)
         if: runner.os == 'Windows'
         working-directory: up
         shell: pwsh

@@ -3,23 +3,30 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const assetsDir = path.join(rootDir, "public/assets");
 const fontsDir = path.join(rootDir, "public/fonts");
 
 function resolveChrome() {
   const candidates = [
     process.env.CHROME_BIN,
-    "/var/lib/agy-daemon/.cache/ms-playwright/chromium-1259/chrome-linux64/chrome",
     "/usr/bin/chromium",
     "/usr/bin/chromium-browser",
     "/usr/bin/google-chrome",
   ].filter(Boolean);
+  const pwDir = path.join(os.homedir(), ".cache/ms-playwright");
+  if (fs.existsSync(pwDir)) {
+    for (const ent of fs.readdirSync(pwDir)) {
+      if (ent.startsWith("chromium-")) {
+        candidates.unshift(path.join(pwDir, ent, "chrome-linux64/chrome"));
+      }
+    }
+  }
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
@@ -179,7 +186,7 @@ export func renderDemo() { return renderToString(<FilterableTaskList />) }
     const bundleOut = path.join(reactAppDir, "dist");
     execFileSync(
       bin,
-      ["web", "bundle", "entry.upx", "-o", bundleOut, "--minify", "--no-sourcemap", "--no-check"],
+      ["web", "bundle", "entry.upx", "-o", bundleOut, "--minify", "--no-sourcemap"],
       { cwd: reactAppDir, stdio: "pipe", timeout: 20000 }
     );
     const findFirstJs = (dir) => {
@@ -200,7 +207,7 @@ export func renderDemo() { return renderToString(<FilterableTaskList />) }
 
     // Emit SSR module with real uptrans emit-js & execute renderToString in Node!
     const ssrOut = path.join(reactAppDir, "ssr-out");
-    execFileSync(bin, ["emit-js", ".", "-o", ssrOut, "--no-check"], {
+    execFileSync(bin, ["emit-js", ".", "-o", ssrOut], {
       cwd: reactAppDir,
       stdio: "pipe",
       timeout: 20000,

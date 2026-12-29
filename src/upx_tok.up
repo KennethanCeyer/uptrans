@@ -62,7 +62,7 @@ enum UsTok {
 ## Performs keyword kind and returns int.
 func usKeywordKind(w: str) -> int {
     n = len(w)
-    if n < 2 || n > 10 { return TokKind.Ident }
+    if n < 2 { return TokKind.Ident }
     b0 = w.byteAt(0)
     if b0 < 97 || b0 > 122 { return TokKind.Ident }
     base = tokKeywordKind(w)

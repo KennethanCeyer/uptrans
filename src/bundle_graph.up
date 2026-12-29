@@ -146,7 +146,7 @@ func bundleSkipImportTrivia(src: str, pos: int, isUpMode: bool) -> int {
     i = pos
     b = src.byteAt(i)
     if b == 32 || b == 9 || b == 10 || b == 13 { return i + 1 }
-    if b == 35 {
+    if b == 35 && isUpMode {
         while i < n && src.byteAt(i) != 10 { i += 1 }
         return i
     }

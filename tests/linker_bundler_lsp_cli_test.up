@@ -4,7 +4,7 @@ import file
 import os
 import process
 import TypeRegistry from upx_d_type
-import assetHexNibble, assetFindCloseParen, assetProcessCss from asset_pipeline
+import assetFindCloseParen, assetProcessCss from asset_pipeline
 import dtsLoadSource, dtsFindByte, dtsResolvePackage from dts_provider
 import interopNormalizePath, interopFindDeclForJs, interopResolveImport from js_interop
 import ModuleGraph, BundleOptions from bundle_graph
@@ -15,7 +15,6 @@ import uptransRunCli from cli
 
 test "plugins: web_assets, dts_provider, and js_interop uncovered edge paths" {
     # web_assets
-    assert assetHexNibble(122) == 0
     assert assetFindCloseParen("no_close_paren", 0) == -1
 
     td = file.tempDir().replace("\\", "/")

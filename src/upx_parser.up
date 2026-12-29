@@ -211,6 +211,7 @@ class UsParser {
     inCondHeader: bool
     depth: int
     depthExceeded: bool
+    nodeTypeParams: Map<int, List<str>>
 
     func init(src: str, file: str) {
         this.sc = UsScanner(src, file)
@@ -250,6 +251,26 @@ class UsParser {
         this.inCondHeader = false
         this.depth = 0
         this.depthExceeded = false
+        this.nodeTypeParams = Map<int, List<str>>()
+    }
+
+    ## Records stripped generic type parameter names for a class, function, or method node.
+    func setNodeTypeParams(nid: int, rawParams: List<str>) -> nil {
+        if len(rawParams) == 0 { return }
+        clean = List<str>()
+        for i in range(len(rawParams)) {
+            s = rawParams[i].trim()
+            if s == "" { continue }
+            # Strip `extends ...`, `: ...`, or `= ...` constraints/defaults to bare type param name
+            end = len(s)
+            for j in range(len(s)) {
+                ch = s.byteAt(j)
+                if ch == 32 || ch == 9 || ch == 58 || ch == 61 { end = j; break }
+            }
+            nm = s.readN(0, end).toStr().trim()
+            if nm != "" { clean.push(nm) }
+        }
+        if len(clean) > 0 { this.nodeTypeParams[nid] = clean }
     }
 
     ## Reports nesting limit.

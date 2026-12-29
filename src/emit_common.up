@@ -200,6 +200,11 @@ func emitAssignOpStr(op: int) -> str {
     if op == TokKind.ShlAssign { return "<<=" }
     if op == TokKind.ShrAssign { return ">>=" }
     if op == TokKind.UshrAssign { return ">>>=" }
+    if op == TokKind.FloorDivAssign { return "//=" }
+    if op == TokKind.PowAssign { return "**=" }
+    if op == UsTok.NullishAssign { return "??=" }
+    if op == UsTok.AndLogAssign { return "&&=" }
+    if op == UsTok.OrLogAssign { return "||=" }
     return "="
 }
 

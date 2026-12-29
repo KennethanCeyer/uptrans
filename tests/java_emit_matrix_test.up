@@ -253,7 +253,7 @@ test "android_bridge: all JNI boundary types, UI hooks, skipped params, empty ex
     assert androidJniLlvmTy("CustomObj") == "i64"
 
     assert androidUpLlvmTy("void") == "void"
-    assert androidUpLlvmTy("byte") == "i8"
+    assert androidUpLlvmTy("byte") == "i64"
     assert androidUpLlvmTy("float") == "double"
     assert androidUpLlvmTy("CustomObj") == "i64"
 
@@ -289,6 +289,7 @@ func doVoid(flag: bool, f: f32, d: f64, l: i64) -> nil {
     return
 }
 func echoFloat(x: f32) -> f32 { return x }
+func echoByte(b: byte) -> byte { return b }
 func echoLong(x: i64) -> i64 { return x }
 func echoDouble(x: f64) -> f64 { return x }
 func nonJniSkip(xs: List<int>) -> int { return 0 }
@@ -306,6 +307,9 @@ func nonJniSkip(xs: List<int>) -> int { return 0 }
     assert ir.contains("icmp ne i8")
     assert ir.contains("fpext float")
     assert ir.contains("fptrunc double")
+    assert ir.contains("zext i8")
+    assert ir.contains("trunc i64")
+    assert ir.contains("trunc i64 %ures to i8")
     assert ir.contains("ret void")
     assert ir.contains("ret i64 %ures")
 

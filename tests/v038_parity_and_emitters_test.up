@@ -56,7 +56,7 @@ func javaCheck(a: int, b: int, xs: List<int>, ys: List<int>) -> str {
     assertEq(len(p.diags), 0)
     jv = uptransEmitJava(src, "java_v038.up", "demo", "JavaV038", false).java
     assertTrue(jv.contains("\"\" + (a) + (b)"))
-    assertTrue(jv.contains("x = __tup"))
+    assertTrue(jv.contains("x = ((Number) __tup"))
     assertTrue(jv.contains("Object y = __tup"))
     assertTrue(jv.contains("Integer.compare"))
     assertTrue(jv.contains("Objects.equals(xs, ys)"))

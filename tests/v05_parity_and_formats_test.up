@@ -5,7 +5,7 @@ import file
 import process
 import usParseSource, usParseSourceWithOpts from upx_parser
 import TypeRegistry from upx_d_type
-import usCheckProgram, usCheckProgramWeb from upx_types
+import UsTypeChecker, usCheckProgram, usCheckProgramWeb from upx_types
 import usEmitJs, usEmitJsWithFormat from js_emit
 import uptransEmitJava from java_emit
 import uptransEmitSwift from swift_emit
@@ -104,8 +104,11 @@ func main() {
     assert s2 == 22
 
     u = -1
-    u >>>= 24
+    u >>>= 56
     assert u == 255
+    u2 = -1
+    u2 >>>= 24
+    assert u2 == 1099511627775
     q = 7
     q //= 2
     assert q == 3
@@ -264,9 +267,9 @@ func mathOps(a: int, b: int) -> int {
     assert jr.java.contains("xs.set(0, xs.get(0) + 5);")
     assert jr.java.contains("xs.set(0, Math.floorDiv(xs.get(0), 2));")
     assert jr.java.contains("xs.set(0, (int) Math.pow(xs.get(0), 2));")
-    assert jr.java.contains("mp.put(\"k\", mp.get(\"k\") + 3);")
-    assert jr.java.contains("mp.put(\"k\", Math.floorDiv(mp.get(\"k\"), 2));")
-    assert jr.java.contains("mp.put(\"k\", (int) Math.pow(mp.get(\"k\"), 2));")
+    assert jr.java.contains("mp.put(\"k\", mp.getOrDefault(\"k\", 0) + 3);")
+    assert jr.java.contains("mp.put(\"k\", Math.floorDiv(mp.getOrDefault(\"k\", 0), 2));")
+    assert jr.java.contains("mp.put(\"k\", (int) Math.pow(mp.getOrDefault(\"k\", 0), 2));")
     assert jr.java.contains("ArrayList<Integer> xs")
     assert jr.java.contains("LinkedHashMap<String, Integer> mp")
     assert jr.java.contains("((Object)(a)) instanceof Integer")
@@ -282,7 +285,7 @@ func mathOps(a: int, b: int) -> int {
     assert sr.ok
     assert sr.swift.contains("pow(Double(")
     assert sr.swift.contains("UInt(bitPattern:")
-    assert sr.swift.contains("m = Int(bitPattern: UInt(bitPattern: m) >> (1))")
+    assert sr.swift.contains("m = Int(bitPattern: UInt(bitPattern: m) >> ((1) & 63))")
     assert !sr.swift.contains(">>>=")
     assert sr.swift.contains("&= 15")
     assert sr.swift.contains("|= 4")
@@ -490,6 +493,92 @@ func rethrowFinally() {
     # web bundle rejects invalid --format
     rcBad = uptransRunCli(["uptrans", "web", "bundle", entryFile, "-o", outBundle, "--format", "bogus"])
     assert rcBad != 0
+
+    # v0.3.14 spec unification: multi-letter generics + return substitution, guardless match binding,
+    # match structural eq preamble, Map key iteration, is/as? complex types, as int masking/class check,
+    # typed VarAssign coercion, s *= n, .to<T>(), __upxFreeze on Map/Set, IIFE JSX shims
+    specSrc = """
+interface Speakable {
+    func speak() -> str
+}
+class Animal {
+    kind: str
+    func init(kind: str) { this.kind = kind }
+}
+class Cat : Animal {
+    func init() { this.kind = "cat" }
+}
+class Dog : Animal, Speakable {
+    name: str
+    func init(name: str) { this.kind = "dog"; this.name = name }
+    func speak() -> str { return this.name }
+}
+class Box<Item> {
+    val: Item
+    func init(v: Item) { this.val = v }
+}
+func identity<Item>(x: Item) -> Item { return x }
+func main() {
+    n: int = identity(42)
+    s: str = identity("ok")
+    b = Box<str>("hi")
+    # guardless match binding + structural equality match
+    mRes = match n {
+        1 => "one"
+        other => "v:" + str(other)
+    }
+    arrMatch = match [1, 2] {
+        [1, 2] => "eq"
+        _ => "no"
+    }
+    # Map 1-var iteration yields keys
+    mp = Map<str, int>()
+    mp.set("a", 1)
+    mp.set("b", 2)
+    ks = ""
+    for k in mp { ks += k }
+    # Sized int masking & VarAssign coercion & Array[T|N] padding & s *= n & .to<T>()
+    u8: uint8 = 300
+    u8c = (-1) as uint8
+    f32 = 1.5 as float32
+    pad: Array[int|4] = [7, 8]
+    rep = "ab"
+    rep *= 3
+    bs = "xyz".to<Bytes>()
+    # is / as? on unions with generics, Array[T|N], Span, tuple, fn, interface
+    d = Dog("rex")
+    chk = (pad is Array[int|4]) && (pad is List<int> | str) && (d is Speakable) && (identity is (int) -> int)
+    # freeze blocks Map and Set mutation
+    fm = freeze(mp)
+    fmThrew = false
+    try { fm.set("c", 3) } catch e { fmThrew = true }
+    # class cast runtime check
+    badCls = false
+    pet: Animal = Cat()
+    try { _ = (pet as Dog) } catch e { badCls = true }
+    assert n == 42 && s == "ok" && b.val == "hi" && mRes == "v:42" && arrMatch == "eq"
+    assert ks == "ab" && u8 == 44 && u8c == 255 && f32 == 1.5 && len(pad) == 4 && pad[3] == 0
+    assert rep == "ababab" && bs.len() == 3 && bs.to<str>() == "xyz" && chk && fmThrew && badCls
+    print("uptrans_v0314_ok")
+}
+"""
+    pSpec = usParseSource(specSrc, td + "/spec_v0314.up")
+    assert len(pSpec.errs) == 0
+    tcSpec = UsTypeChecker(pSpec, TypeRegistry())
+    tcSpec.checkProgram()
+    assert len(tcSpec.diags) == 1 && tcSpec.diags[0].code == "E_FROZEN_MUT"
+    emSpec = usEmitJs(pSpec, specSrc, td + "/spec_v0314.up", "spec_v0314.mjs")
+    specJsFile = td + "/spec_v0314.mjs"
+    _ = file.writeAll(specJsFile, "function assert(c){ if(!c) throw new Error('assert failed'); }\n" + emSpec.js + "\n")
+    rrSpec = process.run(["node", specJsFile])
+    assert rrSpec.ok() && rrSpec.stdout().trim() == "uptrans_v0314_ok"
+
+    # --format iife with JSX emits _jsx shims cleanly
+    iifeJsxSrc = "export function Badge() { return <span>ok</span> }\n"
+    pIifeJ = usParseSourceWithOpts(iifeJsxSrc, "badge.upx", true)
+    assert len(pIifeJ.errs) == 0
+    emIifeJ = usEmitJsWithFormat(pIifeJ, iifeJsxSrc, "badge.upx", "badge.js", false, false, "iife")
+    assert emIifeJ.js.contains("const _jsx =") && !emIifeJ.js.contains("import { jsx")
 
     _ = file.removeAll(td)
 }

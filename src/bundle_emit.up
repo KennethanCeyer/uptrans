@@ -3,9 +3,8 @@
 # Source Map v3 streaming VLQ, CSS bundling, content hashing, and `manifest.json` output.
 
 import file
-import os
-import process
 import crypto
+import compress
 import loaderDirOf from loader
 import UsNode from upx_ast
 import UsParser from upx_parser
@@ -738,22 +737,36 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
         else { sb.append("const " + lhs + " = __req(" + reqArg + ").default;\n") }
         return genLine + 1
     }
-    if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
+    if tln.startsWith("export function ") || tln.startsWith("export function*") || tln.startsWith("export async function ") || tln.startsWith("export async function*") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
         rest = tln.readN(7, len(tln) - 7).toStr()
         expName = ""
-        if rest.startsWith("function ") { after = rest.readN(9, len(rest) - 9).toStr(); expName = after.readN(0, after.indexOf("(")).toStr().trim() }
-        else if rest.startsWith("async function ") { after = rest.readN(15, len(rest) - 15).toStr(); expName = after.readN(0, after.indexOf("(")).toStr().trim() }
+        if rest.startsWith("function*") { after = rest.readN(9, len(rest) - 9).toStr(); pIdx = after.indexOf("("); expName = (pIdx >= 0 ? after.readN(0, pIdx).toStr() : after).trim() }
+        else if rest.startsWith("function ") { after = rest.readN(9, len(rest) - 9).toStr(); pIdx = after.indexOf("("); expName = (pIdx >= 0 ? after.readN(0, pIdx).toStr() : after).trim() }
+        else if rest.startsWith("async function*") { after = rest.readN(15, len(rest) - 15).toStr(); pIdx = after.indexOf("("); expName = (pIdx >= 0 ? after.readN(0, pIdx).toStr() : after).trim() }
+        else if rest.startsWith("async function ") { after = rest.readN(15, len(rest) - 15).toStr(); pIdx = after.indexOf("("); expName = (pIdx >= 0 ? after.readN(0, pIdx).toStr() : after).trim() }
         else if rest.startsWith("class ") {
-            after = rest.readN(6, len(rest) - 6).toStr(); sp = after.indexOf(" ")
-            if sp > 0 { expName = after.readN(0, sp).toStr() } else { expName = after }
+            after = rest.readN(6, len(rest) - 6).toStr().trim()
+            cutC = len(after)
+            spC = after.indexOf(" "); if spC >= 0 && spC < cutC { cutC = spC }
+            brC = after.indexOf("{"); if brC >= 0 && brC < cutC { cutC = brC }
+            ltC = after.indexOf("<"); if ltC >= 0 && ltC < cutC { cutC = ltC }
+            expName = after.readN(0, cutC).toStr().trim()
         } else {
-            eq = rest.indexOf("="); declPart = rest.readN(0, eq).toStr().trim(); sp = declPart.indexOf(" ")
-            expName = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim()
+            eq = bundleFindTopChar(rest, 61)
+            declPart = (eq >= 0 ? rest.readN(0, eq).toStr() : rest.replace(";", "")).trim()
+            sp = declPart.indexOf(" ")
+            if sp >= 0 { expName = declPart.readN(sp + 1, len(declPart) - sp - 1).toStr().trim() }
         }
         if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine) }
         emitStr = bundleRewriteDynamicImportLine(rest, mp, opts.projectRoot, dynChunkFileMap)
         if opts.minify { emitStr = bundleMinifyJsLine(emitStr) }
-        sb.append(emitStr + "\n"); modExports.push(expName); jsUpdateLexState(rest, lexState); return genLine + 1
+        sb.append(emitStr + "\n")
+        if (expName.startsWith("{") && expName.endsWith("}")) || (expName.startsWith("[") && expName.endsWith("]")) {
+            bundleExtractDestructNames(expName, modExports)
+        } else if expName != "" {
+            modExports.push(expName)
+        }
+        jsUpdateLexState(rest, lexState); return genLine + 1
     }
     if tln.startsWith("export default ") {
         rest = bundleRewriteDynamicImportLine(tln.readN(15, len(tln) - 15).toStr(), mp, opts.projectRoot, dynChunkFileMap)
@@ -762,10 +775,101 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
     }
     if tln != "" && opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine) }
     emitStr = bundleRewriteDynamicImportLine(ln, mp, opts.projectRoot, dynChunkFileMap)
-    if opts.minify { emitStr = bundleMinifyJsLine(emitStr) }
+    if opts.minify && !lexState.isInsideMultiline() { emitStr = bundleMinifyJsLine(emitStr) }
     jsUpdateLexState(ln, lexState)
     if !opts.minify || emitStr != "" { sb.append(emitStr + "\n"); return genLine + 1 }
     return genLine
+}
+
+func bundleSplitTopCommas(s: str) -> List<str> {
+    out = List<str>()
+    n = len(s)
+    depth = 0
+    inQ = 0
+    st = 0
+    i = 0
+    while i < n {
+        b = s.byteAt(i)
+        if inQ != 0 {
+            if b == 92 && i + 1 < n { i += 2; continue }
+            if b == inQ { inQ = 0 }
+            i += 1; continue
+        }
+        if b == 34 || b == 39 || b == 96 { inQ = b; i += 1; continue }
+        if b == 40 || b == 91 || b == 123 { depth += 1 }
+        else if (b == 41 || b == 93 || b == 125) && depth > 0 { depth -= 1 }
+        else if b == 44 && depth == 0 {
+            out.push(s.readN(st, i - st).toStr())
+            st = i + 1
+        }
+        i += 1
+    }
+    if st <= n { out.push(s.readN(st, n - st).toStr()) }
+    return out
+}
+
+func bundleFindTopChar(s: str, targetByte: int) -> int {
+    n = len(s)
+    depth = 0
+    inQ = 0
+    i = 0
+    while i < n {
+        b = s.byteAt(i)
+        if inQ != 0 {
+            if b == 92 && i + 1 < n { i += 2; continue }
+            if b == inQ { inQ = 0 }
+            i += 1; continue
+        }
+        if b == 34 || b == 39 || b == 96 { inQ = b; i += 1; continue }
+        if b == 40 || b == 91 || b == 123 { depth += 1 }
+        else if (b == 41 || b == 93 || b == 125) && depth > 0 { depth -= 1 }
+        else if b == targetByte && depth == 0 { return i }
+        i += 1
+    }
+    return -1
+}
+
+func bundleExtractDestructNames(pat: str, out: List<str>) -> nil {
+    p = pat.trim()
+    if p == "" { return }
+    if p.startsWith("{") && p.endsWith("}") {
+        dParts = bundleSplitTopCommas(p.readN(1, len(p) - 2).toStr())
+        for di in range(len(dParts)) {
+            dp2 = dParts[di].trim()
+            if dp2 == "" { continue }
+            if dp2.startsWith("...") { dp2 = dp2.readN(3, len(dp2) - 3).toStr().trim() }
+            cPos = bundleFindTopChar(dp2, 58)
+            eqPos0 = bundleFindTopChar(dp2, 61)
+            if cPos > 0 && (eqPos0 < 0 || cPos < eqPos0) {
+                dp2 = dp2.readN(cPos + 1, len(dp2) - cPos - 1).toStr().trim()
+            }
+            eqPos = bundleFindTopChar(dp2, 61)
+            if eqPos > 0 { dp2 = dp2.readN(0, eqPos).toStr().trim() }
+            if (dp2.startsWith("{") && dp2.endsWith("}")) || (dp2.startsWith("[") && dp2.endsWith("]")) {
+                bundleExtractDestructNames(dp2, out)
+            } else if dp2 != "" {
+                out.push(dp2)
+            }
+        }
+        return
+    }
+    if p.startsWith("[") && p.endsWith("]") {
+        dParts = bundleSplitTopCommas(p.readN(1, len(p) - 2).toStr())
+        for di in range(len(dParts)) {
+            dp2 = dParts[di].trim()
+            if dp2 == "" { continue }
+            if dp2.startsWith("...") { dp2 = dp2.readN(3, len(dp2) - 3).toStr().trim() }
+            eqPos = bundleFindTopChar(dp2, 61)
+            if eqPos > 0 { dp2 = dp2.readN(0, eqPos).toStr().trim() }
+            if (dp2.startsWith("{") && dp2.endsWith("}")) || (dp2.startsWith("[") && dp2.endsWith("]")) {
+                bundleExtractDestructNames(dp2, out)
+            } else if dp2 != "" {
+                out.push(dp2)
+            }
+        }
+        return
+    }
+    out.push(p)
 }
 
 func bundleEmitSingleModToRegistry(mi: int, g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, modIds: List<str>, modIdToIdx: Map<str, int>, dynChunkFileMap: Map<str, str>, regPrefix: str, sb: StrBuf, sm: SourceMapBuilder, genLineIn: int) -> int {
@@ -823,7 +927,7 @@ func bundleEmitModuleTable(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions
         sb.append("const __m=[],__c={};function __r(i){return __c[i]||(__m[i](__c[i]={},__r),__c[i])}\n")
         genLine += 1
     } else {
-        sb.append("// Bundled by upx web bundle (native UpScript engine)\nconst __upxModules = {};\nconst __upxCache = {};\n")
+        sb.append("// Bundled by uptrans web bundle (native UpScript engine)\nconst __upxModules = {};\nconst __upxCache = {};\n")
         sb.append("function __upxReq(id) { if (__upxCache[id]) return __upxCache[id]; const exp = {}; __upxCache[id] = exp; __upxModules[id](exp, __upxReq); return exp; }\n")
         genLine += 4
     }
@@ -893,7 +997,7 @@ func bundleEmitSplitBundle(g: ModuleGraph, cm: CompiledMods, plan: SplitPlan, op
         manifestEntries["chunks/" + ch.name + ".js"] = aName
     }
 
-    sb.append("""// Bundled by upx web bundle (code-splitting enabled)
+    sb.append("""// Bundled by uptrans web bundle (code-splitting enabled)
 const __upxModules = {};
 const __upxCache = {};
 const __upxChunks = {};
@@ -966,8 +1070,8 @@ func bundleWriteOutputs(g: ModuleGraph, cm: CompiledMods, opts: BundleOptions, o
         res.outMapPath = mapPath
         manifestEntries["entry.js.map"] = outBase + ".map"
     }
-    if opts.compress && os.platform() != "windows" {
-        process.exec("gzip -kf -9 '" + outJs + "' 2>/dev/null || true")
+    if opts.compress {
+        _ = file.writeBytes(outJs + ".gz", compress.gzipCompressBytes(jsOut.toBytes()))
     }
 
     cssOutPath = ""

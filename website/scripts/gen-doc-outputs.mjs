@@ -2,15 +2,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ssrDir = path.join(rootDir, ".ssr");
 
 function resolveUptransBin() {
   const candidates = [
     process.env.UPTRANS_BIN,
-    process.env.UPX_BIN,
     path.join(os.homedir(), ".local/bin/uptrans"),
     path.join(rootDir, ".cache/uptrans"),
     "/usr/local/bin/uptrans",
@@ -100,7 +99,7 @@ async function main() {
         for (const t of sec.emitTargets) {
           if (t === "js") {
             const outJs = path.join(secDir, `${stem}.js`);
-            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--no-sourcemap", "--no-check"], {
+            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--no-sourcemap"], {
               stdio: "pipe",
               timeout: 15000,
             });
@@ -117,7 +116,7 @@ async function main() {
           } else if (t === "dts") {
             const outJs = path.join(secDir, `${stem}_dts.js`);
             const outDts = path.join(secDir, `${stem}_dts.d.ts`);
-            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--dts", "--no-sourcemap", "--no-check"], {
+            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--dts", "--no-sourcemap"], {
               stdio: "pipe",
               timeout: 15000,
             });
@@ -134,7 +133,7 @@ async function main() {
           } else if (t === "sourcemap") {
             const outJs = path.join(secDir, `${stem}_sm.js`);
             const outMap = `${outJs}.map`;
-            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--sourcemap", "--no-check"], {
+            execFileSync(bin, ["emit-js", inFile, "-o", outJs, "--sourcemap"], {
               stdio: "pipe",
               timeout: 15000,
             });
@@ -201,7 +200,7 @@ async function main() {
             const outBundleDir = path.join(secDir, "dist");
             execFileSync(
               bin,
-              ["web", "bundle", inFile, "-o", outBundleDir, "--minify", "--tree-shake", "--no-sourcemap", "--no-check"],
+              ["web", "bundle", inFile, "-o", outBundleDir, "--minify", "--tree-shake", "--no-sourcemap"],
               { stdio: "pipe", timeout: 15000 }
             );
             const bundleJs = path.join(outBundleDir, "bundle.js");

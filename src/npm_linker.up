@@ -5,9 +5,8 @@
 # directly back to original `.up`/`.upx` sources.
 
 import file
-import os
 import crypto
-import process
+import compress
 import NodeKind from ast
 import Diag from diag
 import loaderDirOf from loader
@@ -21,6 +20,7 @@ import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourceP
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
 import interopNormalizePath, interopStripJsExt, interopLoadTypes from js_interop
 import assetProcessCss, assetBaseName from asset_pipeline
+import bundleFindTopChar, bundleExtractDestructNames from bundle_emit
 
 func npmJsonFindStrVal(raw: str, key: str, startAt: int) -> str {
     pat = "\"" + key + "\""
@@ -691,8 +691,7 @@ func npmCopyDir(srcDir: str, dstDir: str) -> nil {
         if file.isDir(sp) {
             npmCopyDir(sp, dp)
         } else {
-            hx = file.readHex(sp)
-            file.writeHex(dp, hx)
+            _ = file.copy(sp, dp)
         }
     }
 }
@@ -822,15 +821,34 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
             }
             continue
         }
-        if tln.startsWith("export function ") || tln.startsWith("export async function ") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
+        if tln.startsWith("export function ") || tln.startsWith("export function*") || tln.startsWith("export async function ") || tln.startsWith("export async function*") || tln.startsWith("export class ") || tln.startsWith("export const ") || tln.startsWith("export let ") || tln.startsWith("export var ") {
             rest = tln.readN(7, len(tln) - 7).toStr()
             nm = ""
-            if rest.startsWith("function ") { af = rest.readN(9, len(rest) - 9).toStr(); nm = af.readN(0, af.indexOf("(")).toStr().trim() }
-            else if rest.startsWith("async function ") { af = rest.readN(15, len(rest) - 15).toStr(); nm = af.readN(0, af.indexOf("(")).toStr().trim() }
-            else if rest.startsWith("class ") { ac = rest.readN(6, len(rest) - 6).toStr(); sp = ac.indexOf(" "); if sp > 0 { nm = ac.readN(0, sp).toStr() } else { nm = ac } }
-            else { eq = rest.indexOf("="); dp = rest.readN(0, eq).toStr().trim(); sp = dp.indexOf(" "); nm = dp.readN(sp + 1, len(dp) - sp - 1).toStr().trim() }
+            if rest.startsWith("function*") { af = rest.readN(9, len(rest) - 9).toStr(); lp = af.indexOf("("); nm = (lp >= 0 ? af.readN(0, lp).toStr() : af).trim() }
+            else if rest.startsWith("function ") { af = rest.readN(9, len(rest) - 9).toStr(); lp = af.indexOf("("); nm = (lp >= 0 ? af.readN(0, lp).toStr() : af).trim() }
+            else if rest.startsWith("async function*") { af = rest.readN(15, len(rest) - 15).toStr(); lp = af.indexOf("("); nm = (lp >= 0 ? af.readN(0, lp).toStr() : af).trim() }
+            else if rest.startsWith("async function ") { af = rest.readN(15, len(rest) - 15).toStr(); lp = af.indexOf("("); nm = (lp >= 0 ? af.readN(0, lp).toStr() : af).trim() }
+            else if rest.startsWith("class ") {
+                ac = rest.readN(6, len(rest) - 6).toStr().trim()
+                cutC = len(ac)
+                spC = ac.indexOf(" "); if spC >= 0 && spC < cutC { cutC = spC }
+                brC = ac.indexOf("{"); if brC >= 0 && brC < cutC { cutC = brC }
+                ltC = ac.indexOf("<"); if ltC >= 0 && ltC < cutC { cutC = ltC }
+                nm = ac.readN(0, cutC).toStr().trim()
+            } else {
+                eq = bundleFindTopChar(rest, 61)
+                dp = (eq >= 0 ? rest.readN(0, eq).toStr() : rest.replace(";", "")).trim()
+                sp = dp.indexOf(" ")
+                if sp >= 0 { nm = dp.readN(sp + 1, len(dp) - sp - 1).toStr().trim() }
+            }
             smEmitLineMappings(sm, modSegs, segCur, li, genLine, -7, srcIdx, li, maxSrcLine)
-            sb.append(rest + "\n"); genLine += 1; modExports.push(nm); jsUpdateLexState(rest, lexState); continue
+            sb.append(rest + "\n"); genLine += 1
+            if (nm.startsWith("{") && nm.endsWith("}")) || (nm.startsWith("[") && nm.endsWith("]")) {
+                bundleExtractDestructNames(nm, modExports)
+            } else if nm != "" {
+                modExports.push(nm)
+            }
+            jsUpdateLexState(rest, lexState); continue
         }
         if tln.startsWith("export default ") {
             rest = tln.readN(15, len(tln) - 15).toStr()
@@ -886,7 +904,7 @@ func npmWriteHtmlFromTemplate(htmlTemplate: str, outDir: str, jsBase: str, cssBa
     file.writeAll(outDir + "/index.html", html)
 }
 
-func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, compress: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
+func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, gzipOut: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
     res = NpmLinkResult()
     g = NpmGraph(projectRoot, strictTypes, reg)
     entryId = g.walk(entry)
@@ -897,7 +915,7 @@ func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, m
     file.mkdirAll(outDir + "/assets")
     sb = StrBuf()
     sm = SourceMapBuilder("index.js")
-    sb.append("""// Bundled natively by upx web bundle (zero esbuild)
+    sb.append("""// Bundled natively by uptrans web bundle (zero esbuild)
 var process = typeof process !== 'undefined' ? process : { env: { NODE_ENV: 'production' } };
 var global = typeof globalThis !== 'undefined' ? globalThis : window;
 var __upxMods = {};
@@ -954,7 +972,7 @@ function __upxReq(id) {
     if len(g.cssFiles) > 0 {
         cssSb = StrBuf()
         for ci in range(len(g.cssFiles)) {
-            cssSb.append(assetProcessCss(g.cssFiles[ci], outDir, inlineLimit, minify, compress))
+            cssSb.append(assetProcessCss(g.cssFiles[ci], outDir, inlineLimit, minify, gzipOut))
             cssSb.append("\n")
         }
         cssText = cssSb.str()
@@ -969,9 +987,11 @@ function __upxReq(id) {
         npmCopyDir(publicDir.replace("\\", "/"), outDir.replace("\\", "/"))
     }
     npmWriteHtmlFromTemplate(htmlTemplate, outDir, jsBase, cssBase)
-    if compress && os.platform() != "windows" {
-        process.exec("gzip -kf -9 '" + outJsPath + "' 2>/dev/null || true")
-        if outCssPath != "" { process.exec("gzip -kf -9 '" + outCssPath + "' 2>/dev/null || true") }
+    if gzipOut {
+        _ = file.writeBytes(outJsPath + ".gz", compress.gzipCompressBytes(rawJs.toBytes()))
+        if outCssPath != "" {
+            _ = file.writeBytes(outCssPath + ".gz", compress.gzipCompressBytes(file.readBytes(outCssPath)))
+        }
     }
     res.ok = true; res.outJsPath = outJsPath; res.moduleCount = len(g.modPaths); res.warnings = g.warnings
     return res

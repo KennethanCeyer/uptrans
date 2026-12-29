@@ -1,10 +1,10 @@
 [package]
 name = "uptrans"
-version = "0.3.12"
+version = "0.3.14"
 description = "ES2022 transpiler, .upx JSX compiler, and zero-dependency web bundler for up"
 
 [toolchain]
-up = "0.5.12"
+up = "0.5.14"
 
 [dependencies]
 up = ".."

@@ -31,7 +31,7 @@ export func Header({ route, navigate, theme, toggleTheme, onOpenSearch }) {
     ]
 
     return <SiteHeader
-        brand={{ name: "uptrans", badge: "v0.2", href: "/", ariaLabel: "uptrans home", logoNode: <UptransBrandSvg /> }}
+        brand={{ name: "uptrans", badge: "v0.3", href: "/", ariaLabel: "uptrans home", logoNode: <UptransBrandSvg /> }}
         navItems={[
             { label: "Install", href: "/install" },
             { label: "Docs", href: "/docs", isDocs: true },

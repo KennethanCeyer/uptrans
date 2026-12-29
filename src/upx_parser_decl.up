@@ -783,7 +783,7 @@ func usParseClass(p: UsParser, isExp: bool) -> int {
     if usIsIdentLike(p.curTok.kind) && p.curTok.kind != TokKind.KwExtends && p.curTok.kind != UsTok.KwImplements {
         cname = p.adv().val
     }
-    p.parseTypeParamDecls()
+    clsTParams = p.parseTypeParamDecls()
     parent = ""
     implList = List<str>()
     if p.curTok.kind == TokKind.KwExtends || p.curTok.kind == TokKind.Colon {
@@ -831,6 +831,7 @@ func usParseClass(p: UsParser, isExp: bool) -> int {
     }
     p.expect(TokKind.LBrace)
     cid = p.addNode(UsNode.UsClassDecl, cname, parent, flags, -1, -1, len(implList), t0)
+    p.setNodeTypeParams(cid, clsTParams)
     for ii in range(len(implList)) {
         p.pushT(cid, implList[ii])
     }
@@ -903,8 +904,10 @@ func usParseClass(p: UsParser, isExp: bool) -> int {
         }
         # Method if `func` keyword was present, or `(` / `<` follows
         if isFuncKw || p.curTok.kind == TokKind.LParen || p.curTok.kind == TokKind.Lt {
-            if p.curTok.kind == TokKind.Lt { p.parseTypeParamDecls() }
+            methTParams = List<str>()
+            if p.curTok.kind == TokKind.Lt { methTParams = p.parseTypeParamDecls() }
             mid = p.addNode(UsNode.ClassMethod, mname, "", mflags, -1, -1, -1, mt0)
+            p.setNodeTypeParams(mid, methTParams)
             p.parseParamList(mid)
             if p.curTok.kind == TokKind.Arrow || p.curTok.kind == TokKind.Colon {
                 p.adv()
@@ -1059,8 +1062,9 @@ func usParseFuncDecl(p: UsParser, clsName: str, isExp: bool) -> int {
     if recvType != "" {
         fullName = "__recv_" + p.sanitizeRecvType(recvType) + "__" + fname
     }
-    p.parseTypeParamDecls()
+    fnTParams = p.parseTypeParamDecls()
     fid = p.addNode(UsNode.UsFuncDecl, fullName, "", flags, -1, -1, -1, t0)
+    p.setNodeTypeParams(fid, fnTParams)
     if recvType != "" {
         # Store original receiver type in a dedicated slot via b-field or first param
         p.nodes[fid].b = p.addNode(NodeKind.Ident, recvType, fname, 0, -1, -1, -1, t0)
@@ -1181,6 +1185,19 @@ func usParseDestructPat(p: UsParser) -> int {
         p.expect(TokKind.RBracket)
         return pid
     }
+    if t0.kind == TokKind.LParen {
+        p.adv()
+        p.depth += 1
+        pid = p.addNode(UsNode.DestructPat, "arr", "", 0, -1, -1, -1, t0)
+        while p.curTok.kind != TokKind.RParen && p.curTok.kind != TokKind.EOF {
+            sub = p.parseDestructPat()
+            p.pushKid(pid, sub)
+            if p.curTok.kind == TokKind.Comma { p.adv() } else { break }
+        }
+        p.depth -= 1
+        p.expect(TokKind.RParen)
+        return pid
+    }
     nm = p.expectIdentName().val
     return p.addNode(UsNode.DestructPat, "ident", nm, 0, -1, -1, -1, t0)
 }
@@ -1202,6 +1219,20 @@ func usParseVarDecl(p: UsParser, isExp: bool) -> int {
     if p.curTok.kind == TokKind.Assign {
         p.adv()
         initE = p.parseAssignExpr()
+    }
+    # Support native `up` unparenthesized tuple destructuring: `const a, b = expr`
+    if kind == "const" && initE < 0 && tann == "" && p.curTok.kind == TokKind.Comma && p.nodes[pat].kind == UsNode.DestructPat && p.nodes[pat].s1 == "ident" {
+        arrPat = p.addNode(UsNode.DestructPat, "arr", "", 0, -1, -1, -1, t0)
+        p.pushKid(arrPat, pat)
+        while p.curTok.kind == TokKind.Comma {
+            p.adv()
+            p.pushKid(arrPat, p.parseDestructPat())
+        }
+        if p.curTok.kind == TokKind.Assign {
+            p.adv()
+            initE = p.parseAssignExpr()
+        }
+        return p.addNode(UsNode.VarDecl, kind, "", ef, arrPat, initE, -1, t0)
     }
     vid = p.addNode(UsNode.VarDecl, kind, tann, ef, pat, initE, -1, t0)
     # Support multi-declarator `let a = 1, b = 2`
