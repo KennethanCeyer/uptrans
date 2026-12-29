@@ -149,7 +149,7 @@ Then drag `UpApp.xcframework` into your Xcode target (or reference it via `Packa
 | Verification Step | Linux x86-64 Host | macOS + Xcode Host |
 | --- | --- | --- |
 | Native `.up` logic & JSON UI tree parity (`up run`) | Verified (`IOS_SHOWCASE_OK`) | Verified |
-| Mach-O `arm64` device `.o` / `.a` compilation (`zig cc` + `zig ar`) | Verified (`Mach-O 64-bit arm64`, 110 KB) | Verified |
+| Mach-O `arm64` device `.o` / `.a` compilation (embedded LLVM 18 + LLD 18) | Verified (`Mach-O 64-bit arm64`, 110 KB) | Verified |
 | Mach-O `arm64-sim` & `x86_64-sim` compilation | Verified (`110 KB` / `87 KB`) | Verified |
 | Exported `_up_ios_*` & `_up_native_*` Mach-O symbols | Verified via binary symbol inspection | Verified via `nm` / `otool` |
 | `swiftc` + iOS 18 iPhone 16 Pro Simulator UI launch & capture | Requires macOS Xcode SDK | Verified (`ProfileViewController`, `TodoViewController`, `FocusSession`) |

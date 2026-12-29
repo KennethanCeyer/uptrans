@@ -143,12 +143,12 @@ func run(xs: List<int>, r: Res) -> List<int> {
     assertTrue(j.ok)
     assertTrue(j.java.contains("switch ("))
     assertTrue(j.java.contains("outer:"))
-    assertTrue(j.java.contains(".distinct().skip(1).limit(2)"))
+    assertTrue(j.java.contains(".distinct().skip(Math.max(0L, (long) (1))).limit(Math.max(0L, (long) (2)))"))
 
     s = uptransEmitSwift(src, "parity_s.up", "ParityS")
     assertTrue(s.ok)
     assertTrue(s.swift.contains("defer { h.close() }"))
     assertTrue(s.swift.contains("switch "))
     assertTrue(s.swift.contains("outer:"))
-    assertTrue(s.swift.contains(".dropFirst(1).prefix(2)"))
+    assertTrue(s.swift.contains(".dropFirst(max(0, 1)).prefix(max(0, 2))"))
 }

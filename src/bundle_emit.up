@@ -688,6 +688,18 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
         }
         return genLine
     }
+    if tln.startsWith("export * as ") && tln.contains(" from ") {
+        fromIdx = tln.lastIndexOf(" from ")
+        nsNm = tln.readN(12, fromIdx - 12).toStr().trim()
+        rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+        reqArg = jsxEscapeStr(resolvedMod)
+        if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
+        if nsNm != "" { sb.append("__exports." + nsNm + " = __req(" + reqArg + ");\n"); return genLine + 1 }
+        return genLine
+    }
     if tln.startsWith("export * from ") {
         rawSpec = tln.readN(14, len(tln) - 14).toStr().trim()
         if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
@@ -700,28 +712,52 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
     }
     if tln.startsWith("export {") && tln.contains(" from ") {
         fromIdx = tln.lastIndexOf(" from ")
-        rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
-        if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
-        if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
-        resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
-        reqArg = jsxEscapeStr(resolvedMod)
-        if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
         cb = tln.indexOf("}")
-        inner = tln.readN(8, cb - 8).toStr().trim()
-        sb.append("{ const __re = __req(" + reqArg + "); ")
-        parts = inner.split(",")
-        for pi in range(len(parts)) {
-            pt = parts[pi].trim()
-            if pt == "" { continue }
-            asIdx = pt.indexOf(" as ")
-            if asIdx > 0 {
-                sb.append("__exports." + pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim() + " = __re." + pt.readN(0, asIdx).toStr().trim() + "; ")
-            } else {
-                sb.append("__exports." + pt + " = __re." + pt + "; ")
+        if cb > 8 && cb < fromIdx {
+            rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+            if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr() }
+            if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+            resolvedMod = interopStripJsExt(smNormalizeSourcePath(interopNormalizePath(loaderDirOf(mp), rawSpec), opts.projectRoot, ""))
+            reqArg = jsxEscapeStr(resolvedMod)
+            if opts.minify && len(dynChunkFileMap) == 0 && modIdToIdx.has(resolvedMod) { reqArg = str(modIdToIdx[resolvedMod]) }
+            inner = tln.readN(8, cb - 8).toStr().trim()
+            sb.append("{ const __re = __req(" + reqArg + "); ")
+            parts = inner.split(",")
+            for pi in range(len(parts)) {
+                pt = parts[pi].trim()
+                if pt == "" { continue }
+                asIdx = pt.indexOf(" as ")
+                if asIdx > 0 {
+                    sb.append("__exports." + pt.readN(asIdx + 4, len(pt) - asIdx - 4).toStr().trim() + " = __re." + pt.readN(0, asIdx).toStr().trim() + "; ")
+                } else {
+                    sb.append("__exports." + pt + " = __re." + pt + "; ")
+                }
+            }
+            sb.append("}\n")
+            return genLine + 1
+        }
+    }
+    if tln.startsWith("export {") && !tln.contains(" from ") {
+        emittedL = 0
+        cbL = tln.indexOf("}")
+        if cbL > 8 {
+            innerL = tln.readN(8, cbL - 8).toStr().trim()
+            partsL = innerL.split(",")
+            for piL in range(len(partsL)) {
+                ptL = partsL[piL].trim()
+                if ptL == "" { continue }
+                asIdxL = ptL.indexOf(" as ")
+                if asIdxL > 0 {
+                    srcNm = ptL.readN(0, asIdxL).toStr().trim()
+                    expNm = ptL.readN(asIdxL + 4, len(ptL) - asIdxL - 4).toStr().trim()
+                    sb.append("__exports." + expNm + " = " + srcNm + ";\n")
+                } else {
+                    sb.append("__exports." + ptL + " = " + ptL + ";\n")
+                }
+                emittedL += 1
             }
         }
-        sb.append("}\n")
-        return genLine + 1
+        return genLine + emittedL
     }
     if tln.startsWith("import ") && tln.contains(" from ") {
         fromIdx = tln.lastIndexOf(" from ")
@@ -734,6 +770,19 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
         lhs = tln.readN(7, fromIdx - 7).toStr().trim()
         if lhs.startsWith("{") { sb.append("const " + lhs.replace(" as ", ": ") + " = __req(" + reqArg + ");\n") }
         else if lhs.startsWith("* as ") { sb.append("const " + lhs.readN(5, len(lhs) - 5).toStr().trim() + " = __req(" + reqArg + ");\n") }
+        else if lhs.contains(",") && lhs.contains("* as ") {
+            cmIdx = lhs.indexOf(",")
+            defNm = lhs.readN(0, cmIdx).toStr().trim()
+            nsPart = lhs.readN(cmIdx + 1, len(lhs) - cmIdx - 1).toStr().trim()
+            nsNm = nsPart.startsWith("* as ") ? nsPart.readN(5, len(nsPart) - 5).toStr().trim() : nsPart
+            sb.append("{ const __m = __req(" + reqArg + "); var " + defNm + " = __m.default; var " + nsNm + " = __m; }\n")
+        }
+        else if lhs.contains(",") && lhs.contains("{") {
+            cmIdx = lhs.indexOf(",")
+            defNm = lhs.readN(0, cmIdx).toStr().trim()
+            namedPart = lhs.readN(cmIdx + 1, len(lhs) - cmIdx - 1).toStr().trim()
+            sb.append("{ const __m = __req(" + reqArg + "); var " + defNm + " = __m.default; var " + namedPart.replace(" as ", ": ") + " = __m; }\n")
+        }
         else { sb.append("const " + lhs + " = __req(" + reqArg + ").default;\n") }
         return genLine + 1
     }
@@ -770,6 +819,39 @@ func bundleEmitModuleLine(ln: str, li: int, mp: str, opts: BundleOptions, modIdT
     }
     if tln.startsWith("export default ") {
         rest = bundleRewriteDynamicImportLine(tln.readN(15, len(tln) - 15).toStr(), mp, opts.projectRoot, dynChunkFileMap)
+        defNm = ""
+        if rest.startsWith("function*") {
+            afD = rest.readN(9, len(rest) - 9).toStr().trim()
+            lpD = afD.indexOf("(")
+            if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+        } else if rest.startsWith("function ") {
+            afD = rest.readN(9, len(rest) - 9).toStr().trim()
+            if afD.startsWith("*") { afD = afD.readN(1, len(afD) - 1).toStr().trim() }
+            lpD = afD.indexOf("(")
+            if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+        } else if rest.startsWith("async function*") {
+            afD = rest.readN(15, len(rest) - 15).toStr().trim()
+            lpD = afD.indexOf("(")
+            if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+        } else if rest.startsWith("async function ") {
+            afD = rest.readN(15, len(rest) - 15).toStr().trim()
+            if afD.startsWith("*") { afD = afD.readN(1, len(afD) - 1).toStr().trim() }
+            lpD = afD.indexOf("(")
+            if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+        } else if rest.startsWith("class ") {
+            acD = rest.readN(6, len(rest) - 6).toStr().trim()
+            cutD = len(acD)
+            spD = acD.indexOf(" "); if spD >= 0 && spD < cutD { cutD = spD }
+            brD = acD.indexOf("{"); if brD >= 0 && brD < cutD { cutD = brD }
+            if cutD > 0 { defNm = acD.readN(0, cutD).toStr().trim() }
+            if defNm == "extends" { defNm = "" }
+        }
+        if defNm != "" {
+            if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, -15, srcIdx, li, maxSrcLine) }
+            sb.append(rest + "\n")
+            modExports.push("default:" + defNm)
+            jsUpdateLexState(rest, lexState); return genLine + 1
+        }
         if opts.sourceMap && srcIdx >= 0 { smEmitLineMappings(sm, modSegs, segCur, li, genLine, 5, srcIdx, li, maxSrcLine) }
         sb.append("__exports.default = " + rest + "\n"); jsUpdateLexState(rest, lexState); return genLine + 1
     }
@@ -897,7 +979,13 @@ func bundleEmitSingleModToRegistry(mi: int, g: ModuleGraph, cm: CompiledMods, op
         genLine = bundleEmitModuleLine(lines[li], li, mp, opts, modIdToIdx, dynChunkFileMap, sb, sm, modSegs, segCur, genLine, srcIdx, maxSrcLine, modExports, lexState)
     }
     for ei in range(len(modExports)) {
-        sb.append("__exports." + modExports[ei] + "=" + modExports[ei] + ";\n")
+        me = modExports[ei]
+        col = me.indexOf(":")
+        if col > 0 {
+            sb.append("__exports." + me.readN(0, col).toStr() + "=" + me.readN(col + 1, len(me) - col - 1).toStr() + ";\n")
+        } else {
+            sb.append("__exports." + me + "=" + me + ";\n")
+        }
         genLine += 1
     }
     sb.append("};\n")

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.14"
+  UP_VERSION: "0.5.15"
 
 jobs:
   build-and-test:
@@ -42,12 +42,12 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: "24"
 
-      - name: Install standalone up v0.5.14 (Unix)
+      - name: Install standalone up v0.5.15 (Unix)
         if: runner.os != 'Windows'
         working-directory: up
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.14 (Windows)
+      - name: Install standalone up v0.5.15 (Windows)
         if: runner.os == 'Windows'
         working-directory: up
         shell: pwsh

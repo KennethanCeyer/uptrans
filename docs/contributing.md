@@ -37,7 +37,7 @@ uptrans/
 
 ## Development Setup
 
-1. Ensure standalone `up` (`v0.5.14`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/` and `uptrans/`.
+1. Ensure standalone `up` (`v0.5.15`, pinned in `upkg.toml` under `[toolchain]`) is installed on `PATH` and you are inside the `up` workspace containing `src/` and `uptrans/`.
 2. Build `uptrans` locally (`-O3`):
 
 ```bash
@@ -66,7 +66,7 @@ UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src
 2. **Create a focused emitter module under `src/`**: Follow the pattern of `src/java_emit.up` and `src/swift_emit.up` (a result class + emitter class + top-level entry function `uptransEmit<Target>`).
 3. **Wire the CLI subcommand in `src/cli.up`**: Update `uptransUsage()` and `uptransRunCli()` with clear flags and exit codes.
 4. **Add end-to-end verification tests under `tests/`**:
-   - Test both syntax lowering (classes, methods, receivers, `match`, string interpolation, concurrency) and real downstream toolchain compilation when available (`node`, `javac`, `d8`, `zig cc`).
+   - Test both syntax lowering (classes, methods, receivers, `match`, string interpolation, concurrency) and real downstream toolchain compilation when available (`node`, `javac`, `d8`, `clang`).
 5. **Update documentation and visuals**:
    - Keep all repository code, comments, and docs in clear, concise English.
    - Regenerate monochrome Light (`#ffffff`) and Dark (`#000000`) SVG visuals via `up run docs/render_assets.up` whenever updating architecture diagrams or previews.

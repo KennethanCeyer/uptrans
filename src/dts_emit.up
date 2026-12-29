@@ -102,11 +102,6 @@ func dtsMapType(raw: str) -> str {
             return innerA + "[]"
         }
     }
-    # Optional shorthand `T?` -> `T | null`
-    if t.endsWith("?") && !t.contains("=>") {
-        inner = dtsMapType(t.readN(0, len(t) - 1).toStr())
-        return inner + " | null"
-    }
     # Array suffix `T[]`
     if t.endsWith("[]") {
         inner = dtsMapType(t.readN(0, len(t) - 2).toStr())
@@ -135,12 +130,15 @@ func dtsMapType(raw: str) -> str {
         if head == "UpFlow" || head == "Promise" { return "Promise<" + ma + ">" }
         if head == "Map" { return "Map<" + ma + ">" }
         if head == "Set" { return "Set<" + ma + ">" }
+        if head == "Simd" { return "number[]" }
         return head + "<" + ma + ">"
     }
     match t {
         "int", "int4", "int8", "int16", "int32", "int64", "uint", "uint4", "uint8", "uint16", "uint32", "uint64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "byte", "float", "float32", "float64", "f32", "f64", "number" => return "number"
         "str", "string", "StrSpan", "StrBuf" => return "string"
         "Bytes", "ByteBuf" => return "Uint8Array"
+        "Simd" => return "number[]"
+        "Ptr", "CMem", "Json", "Regex", "Chan", "Pipe", "CancelToken", "FlowGroup", "FlowPool", "ProcessPool", "Mock", "HttpServer", "HttpRequest", "HttpResponse", "TcpListener", "TcpStream", "UdpSocket", "DynLib", "ChildProcess", "ProcessResult" => return "unknown"
         "bool", "boolean" => return "boolean"
         "null" => return "null"
         "undefined" => return "undefined"
@@ -234,7 +232,7 @@ class DtsEmitter {
                 if pty.contains("=>") { pty = "(" + pty + ") | null" }
                 else { pty = pty + " | null" }
             }
-            isRest = pn.i1 == 1 || pn.s1.startsWith("...")
+            isRest = pn.s1.startsWith("...")
             pname = pn.s1
             if pname.startsWith("...") { pname = pname.readN(3, len(pname) - 3).toStr() }
             if isRest {
@@ -448,14 +446,29 @@ class DtsEmitter {
         }
     }
 
+    func rewriteSpec(raw: str) -> str {
+        if raw.endsWith(".upx") { return raw.readN(0, len(raw) - 4).toStr() + ".js" }
+        if raw.endsWith(".up") { return raw.readN(0, len(raw) - 3).toStr() + ".js" }
+        if raw.endsWith(".usx") { return raw.readN(0, len(raw) - 4).toStr() + ".js" }
+        if raw.endsWith(".us") { return raw.readN(0, len(raw) - 3).toStr() + ".js" }
+        return raw
+    }
+
     func emitImportSig(n: Node) -> nil {
         if n.kind != UsNode.UsImportDecl || n.s1 == "" || n.s2 == "side" { return }
-        spec = emitEscapeJsStr(n.s1)
+        spec = emitEscapeJsStr(this.rewriteSpec(n.s1))
         if n.s2.startsWith("*:") {
             this.sb.append("import type * as " + n.s2.readN(2, len(n.s2) - 2).toStr() + " from " + spec + ";\n")
             return
         }
+        if n.s2.startsWith("def:") && len(n.slist) == 0 {
+            this.sb.append("import type " + n.s2.readN(4, len(n.s2) - 4).toStr() + " from " + spec + ";\n")
+            return
+        }
         if len(n.slist) > 0 {
+            if n.s2.startsWith("def:") {
+                this.sb.append("import type " + n.s2.readN(4, len(n.s2) - 4).toStr() + " from " + spec + ";\n")
+            }
             this.sb.append("import type { ")
             for i in range(len(n.slist)) {
                 if i > 0 { this.sb.append(", ") }
@@ -477,9 +490,13 @@ class DtsEmitter {
             }
             if n.kind == UsNode.ExportDecl {
                 if n.s1 == "all" && n.s2 != "" {
-                    this.sb.append("export * from " + emitEscapeJsStr(n.s2) + ";\n")
+                    if len(n.slist) > 0 {
+                        this.sb.append("export * as " + n.slist[0] + " from " + emitEscapeJsStr(this.rewriteSpec(n.s2)) + ";\n")
+                    } else {
+                        this.sb.append("export * from " + emitEscapeJsStr(this.rewriteSpec(n.s2)) + ";\n")
+                    }
                 } else if n.s1 == "all_as" && n.s2 != "" && len(n.slist) > 0 {
-                    this.sb.append("export * as " + n.slist[0] + " from " + emitEscapeJsStr(n.s2) + ";\n")
+                    this.sb.append("export * as " + n.slist[0] + " from " + emitEscapeJsStr(this.rewriteSpec(n.s2)) + ";\n")
                 } else if (n.s1 == "named" || n.s1 == "type") && len(n.slist) > 0 {
                     isT = n.s1 == "type"
                     this.sb.append(isT ? "export type { " : "export { ")
@@ -490,12 +507,26 @@ class DtsEmitter {
                         al = ei < len(n.tlist) ? n.tlist[ei] : nm
                         if nm == al { this.sb.append(nm) } else { this.sb.append(nm + " as " + al) }
                     }
-                    if n.s2 != "" { this.sb.append(" } from " + emitEscapeJsStr(n.s2) + ";\n") }
+                    if n.s2 != "" { this.sb.append(" } from " + emitEscapeJsStr(this.rewriteSpec(n.s2)) + ";\n") }
                     else { this.sb.append(" };\n") }
                 } else if n.s1 == "default" && n.a >= 0 {
                     dn = this.p.nodes[n.a]
-                    if dn.kind == UsNode.UsFuncDecl || dn.kind == UsNode.UsClassDecl {
+                    if (dn.kind == UsNode.UsFuncDecl || dn.kind == UsNode.UsClassDecl) && dn.s1 != "" {
                         this.emitDecl(dn, "export default ", n.line)
+                    } else if dn.kind == UsNode.UsFuncDecl {
+                        this.emitDoc(n.line, "")
+                        this.sb.append("declare function _default(")
+                        for pi in range(len(dn.kids)) {
+                            if pi > 0 { this.sb.append(", ") }
+                            pn = this.p.nodes[dn.kids[pi]]
+                            pnm = pn.s1
+                            if pnm.startsWith("...") {
+                                this.sb.append("..." + pnm.readN(3, len(pnm) - 3).toStr() + ": " + dtsMapType(pn.s2))
+                            } else {
+                                this.sb.append(pnm + ": " + dtsMapType(pn.s2))
+                            }
+                        }
+                        this.sb.append("): " + dtsMapType(dn.s2) + ";\nexport default _default;\n")
                     } else {
                         this.emitDoc(n.line, "")
                         this.sb.append("declare const _default: " + this.inferLitType(n.a) + ";\nexport default _default;\n")

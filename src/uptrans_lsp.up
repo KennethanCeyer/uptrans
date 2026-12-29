@@ -94,7 +94,7 @@ func usLspCollectRefsInNode(p: UsParser, nid: int, refs: Map<str, int>) -> nil {
     if (n.kind == NodeKind.CastExpr || n.kind == NodeKind.IsExpr || n.kind == UsNode.SatisfiesExpr || n.kind == NodeKind.NewGen) && n.s1 != "" {
         usLspCollectTypeTokens(n.s1, refs)
     }
-    if n.s2 != "" && (n.kind == UsNode.UsParam || n.kind == UsNode.ClassField || n.kind == UsNode.UsFuncDecl || n.kind == UsNode.VarDecl || n.kind == UsNode.TypeAliasDecl || n.kind == NodeKind.VarAssign || n.kind == NodeKind.NewGen || n.kind == UsNode.NewExpr || n.kind == NodeKind.MatchArm) {
+    if n.s2 != "" && (n.kind == UsNode.UsParam || n.kind == UsNode.ClassField || n.kind == UsNode.UsFuncDecl || n.kind == UsNode.VarDecl || n.kind == UsNode.TypeAliasDecl || n.kind == NodeKind.VarAssign || n.kind == NodeKind.NewGen || n.kind == UsNode.NewExpr || n.kind == NodeKind.MatchArm || n.kind == NodeKind.Call || n.kind == NodeKind.MethodCall) {
         usLspCollectTypeTokens(n.s2, refs)
     }
     for ti in range(len(n.tlist)) {
@@ -569,7 +569,7 @@ func usLspHandleMessageWithReg(body: str, docs: Map<str, str>, reg: TypeRegistry
     idS = lspExtractId(req, body)
     hasParams = req.has("params") && req.get("params").kind() == "object"
     if method == "initialize" {
-        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\" \"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.3.14\"}}}"
+        return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\" \"]},\"definitionProvider\":true},\"serverInfo\":{\"name\":\"uptrans-lsp\",\"version\":\"0.3.15\"}}}"
     }
     if method == "shutdown" { return "{\"jsonrpc\":\"2.0\",\"id\":" + idS + ",\"result\":null}" }
     if (method == "textDocument/didOpen" || method == "textDocument/didChange") && hasParams {

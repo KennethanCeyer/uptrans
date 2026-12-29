@@ -1,0 +1,1104 @@
+# Comprehensive v0.3.15 parity tests for JS, Java, Swift, DTS, web_runtime, parser & bundler fixes
+
+import file
+import path
+import process
+import time
+import UsParser from upx_parser
+import UsTypeChecker from upx_types
+import TypeRegistry from upx_d_type
+import usEmitJs, usEmitJsWithOpts from js_emit
+import uptransEmitJava, javaMapType from java_emit
+import uptransEmitSwift, swiftMapType from swift_emit
+import dtsMapType, uptransEmitDts from dts_emit
+import emitEscapeQuotedStr, emitEscapeSwiftStr from emit_common
+import BundleOptions from bundle_graph
+import bundleWeb from bundler
+
+func v0315RunNode(js: str) -> str {
+    tmp = path.join(file.tempDir(), "uptrans_v0315_test.mjs")
+    _ = file.writeAll(tmp, js)
+    res = process.run(["node", tmp])
+    _ = file.remove(tmp)
+    assertEq(res.code(), 0)
+    return res.stdout().trim()
+}
+
+test "v0.3.15 JS runtime parity: for (x) in iter, Simd, hash, Side.done, c.sizeOf, UpQuery negative skip/take, Bytes.isEmpty, compress.crc8/16, fmt.formatFloat, __upxEq, sortRange/unique, mock/signal/accel" {
+    src = """
+import bytes
+import compress
+import fmt
+import mock
+import signal
+import accel
+import c
+
+side func countThree() -> int {
+    down 10
+    down 20
+    down 30
+    return 0
+}
+
+func main() {
+    sum = 0
+    for (x) in [1, 2, 3, 4] { sum += x }
+
+    v = Simd(1.0, 2.0, 3.0, 4.0)
+    v[1] = 20.0
+    vDot = v @ Simd(1.0, 1.0, 1.0, 1.0)
+
+    g = side countThree()
+    gVals = List<int>()
+    while !g.done() {
+        gVals.push(down g)
+    }
+
+    q = from n in [10, 20, 30, 40] skip -2 take 2 select n
+    b0 = bytes.alloc(0)
+    b1 = bytes.fromStr("abc")
+    bb = ByteBuf()
+    bb.pushStr("abc")
+    eqDiff = (b1 == bb)
+
+    arr = [5, 1, 4, 2, 3]
+    arr.sortRange(1, 4)
+    uniq = [[1, 2], [1, 2], [3, 4]].unique()
+
+    mock.stub("f", 9)
+    print(str(sum) + "|" + str(v[1]) + "|" + str(vDot) + "|" + str(len(gVals)) + "," + str(gVals[2]) + "|" + str(len(q)) + "," + str(q[0]))
+    print(str(c.sizeOf<int32>()) + "," + str(c.alignOf<float64>()) + "|" + str(hash("abc") != 0) + "|" + str(b0.isEmpty()) + "," + str(b1.isEmpty()) + "," + str(eqDiff))
+    print(str(compress.crc8(b1, 0x07, 0) >= 0) + "," + str(compress.crc16(b1, 0x1021, 0xFFFF) >= 0) + "|" + fmt.formatFloat(1.5, "") + "|" + str(arr[1]) + "," + str(arr[3]) + "|" + str(len(uniq)))
+    print(str(mock.hasStub("f")) + "," + str(signal.sigInt()) + "," + str(accel.dot([1.0, 2.0], [3.0, 4.0])))
+}
+main()
+"""
+    pJ = UsParser(src, "parity_v0315.up")
+    pJ.parseProgram()
+    assertEq(len(pJ.errs), 0)
+    js = usEmitJs(pJ, src, "parity_v0315.up", "parity_v0315.mjs").js
+    out = v0315RunNode(js)
+    lines = out.split("\n")
+    assertEq(lines[0], "10|20|28|4,30|2,10")
+    assertEq(lines[1], "4,8|true|true,false,false")
+    assertEq(lines[2], "true,true|1.5|1,4|2")
+    assertEq(lines[3], "true,2,11")
+}
+
+test "v0.3.15 JS-interop .up float division no longer truncated by jsIsKnownIntField" {
+    src = """
+export func ratio(obj) {
+    return obj.size / 2 + obj.total / 4
+}
+"""
+    pI = UsParser(src, "interop_ratio.up")
+    pI.parseProgram()
+    assertEq(len(pI.errs), 0)
+    js = usEmitJs(pI, src, "interop_ratio.up", "interop_ratio.mjs").js
+    assertFalse(js.contains("Math.trunc"))
+}
+
+test "v0.3.15 Java, Swift, DTS type mappings, escapes, hash, c.sizeOf, UpQuery negative clamp" {
+    assertEq(javaMapType("Map<Map<str, int>, List<int>>"), "LinkedHashMap<LinkedHashMap<String, Integer>, ArrayList<Integer>>")
+    assertEq(javaMapType("Array[int|4]"), "ArrayList<Integer>")
+    assertEq(javaMapType("Bytes"), "byte[]")
+    assertEq(javaMapType("StrSpan"), "String")
+    assertEq(javaMapType("Simd<float64, 4>"), "double[]")
+    assertEq(javaMapType("Frozen<List<str>>"), "ArrayList<String>")
+
+    assertEq(swiftMapType("Map<Map<str, int>, (int, str)>"), "[[String: Int]: (Int, String)]")
+    assertEq(swiftMapType("Array[int|4]"), "[Int]")
+    assertEq(swiftMapType("Bytes"), "[UInt8]")
+    assertEq(swiftMapType("StrSpan"), "String")
+    assertEq(swiftMapType("Simd<float64, 4>"), "[Double]")
+
+    assertEq(dtsMapType("Simd<float64, 4>"), "number[]")
+
+    escSw = emitEscapeSwiftStr("\x1b[0m")
+    assertTrue(escSw.contains("\\u{001b}"))
+    escJv = emitEscapeQuotedStr("\x1b")
+    assertTrue(escJv.contains("\\u001b"))
+
+    src = """
+import c
+func run(xs: List<int>) -> int {
+    q = from x in xs skip -1 take 2 select x
+    h = hash(q)
+    return h + c.sizeOf<int32>()
+}
+"""
+    jOut = uptransEmitJava(src, "emit_v0315.up", "com.test", "EmitV0315", false).java
+    assertTrue(jOut.contains("Objects.hashCode"))
+    assertTrue(jOut.contains("Math.max(0L"))
+    assertTrue(jOut.contains("+ 4"))
+
+    sOut = uptransEmitSwift(src, "emit_v0315.up", "EmitV0315").swift
+    assertTrue(sOut.contains("AnyHashable("))
+    assertTrue(sOut.contains("max(0,"))
+    assertTrue(sOut.contains("+ 4"))
+}
+
+test "v0.3.15 bundler default+named import, local export { a, b }, and escaped quote brace scan" {
+    tmpDir = path.join(file.tempDir(), "uptrans_bundle_v0315")
+    outDir = path.join(tmpDir, "dist")
+    _ = file.mkdirAll(tmpDir)
+    _ = file.writeAll(path.join(tmpDir, "dep.js"), "const defVal = 10;\nconst named = 20;\nconst s = \"hello \\\" { world\";\nexport default defVal;\nexport { named, s };\n")
+    _ = file.writeAll(path.join(tmpDir, "entry.js"), "import defVal, { named } from './dep.js';\nconsole.log(defVal + named);\n")
+    opts = BundleOptions(path.join(tmpDir, "entry.js"), outDir)
+    opts.projectRoot = tmpDir
+    opts.minify = false
+    opts.sourceMap = false
+    res = bundleWeb(opts)
+    assertTrue(res.ok)
+    outRes = process.run(["node", res.outJsPath])
+    assertEq(outRes.code(), 0)
+    assertEq(outRes.stdout().trim(), "30")
+
+    # Minified bundle with export { named as alias } must NOT corrupt syntax during scope hoisting
+    _ = file.writeAll(path.join(tmpDir, "reexp.js"), "const xVal = 40;\nexport { xVal as exportedX };\n")
+    _ = file.writeAll(path.join(tmpDir, "min_entry.js"), "import { exportedX } from './reexp.js';\nconsole.log(exportedX + 2);\n")
+    optsM = BundleOptions(path.join(tmpDir, "min_entry.js"), path.join(tmpDir, "dist_min"))
+    optsM.projectRoot = tmpDir
+    optsM.minify = true
+    optsM.sourceMap = false
+    resM = bundleWeb(optsM)
+    assertTrue(resM.ok)
+    outM = process.run(["node", resM.outJsPath])
+    assertEq(outM.code(), 0)
+    assertEq(outM.stdout().trim(), "42")
+    _ = file.removeAll(tmpDir)
+}
+
+test "v0.3.15 Simd arith/freeze/is/typed-lanes, StrSpan.stripPrefix(StrSpan), short casts, accel 2D matmul, atomic/lock/reflect/term/mock, Java/Swift/DTS fixes" {
+    src = """
+import bytes
+import accel
+import atomic
+import lock
+import reflect
+import term
+import mock
+
+func main() {
+    a = Simd(1.0, 2.0, 3.0, 4.0)
+    b = Simd(10.0, 20.0, 30.0, 40.0)
+    c = a + b
+    d = a * 2.0
+    vi = Simd<int32, 4>(1, 2, 3, 4)
+    isS = a is Simd
+    frzOk = false
+    fv = freeze(Simd(1.0, 2.0, 3.0, 4.0))
+    try { fv[0] = 9.0 } catch e { frzOk = true }
+
+    buf = bytes.alloc(32)
+    Simd.storePtr(buf.ptr(), 0, a)
+    a2 = Simd.loadPtr(buf.ptr(), 0)
+
+    sp = "hello world".readN(0, 11)
+    pfx = "hello ".readN(0, 6)
+    sfx = " world".readN(0, 6)
+    eqVec = ([1, 2] + [3, 4]) == [4, 6]
+    u8v = (300 as u8)
+    isI32 = (42 is i32)
+    arr = [5, 3, 1, 4, 2]
+    arr.sort_range(1, 4)
+
+    mm = accel.matmul([[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]])
+    ah = atomic.new(10)
+    av = atomic.add(ah, 5)
+    lh = lock.new()
+    lock.lock(lh)
+    lock.unlock(lh)
+    mock.stubOnce("fn", "first")
+    m1 = mock.call("fn", "arg1")
+    sty = term.style("ok", "bold")
+
+    print(str(c[0]) + "," + str(d[1]) + "," + str(vi[3]) + "," + str(isS) + "," + str(frzOk) + "," + str(a2[3]))
+    print(sp.stripPrefix(pfx).toStr() + "|" + sp.stripSuffix(sfx).toStr() + "|" + str(eqVec) + "|" + str(u8v) + "|" + str(isI32) + "|" + str(arr[1]) + "," + str(arr[3]))
+    print(str(mm[0][0]) + "," + str(mm[1][1]) + "|" + str(accel.sum([1.0, 2.0, 3.0])) + "|" + str(av) + "|" + reflect.typeOf(42) + "|" + m1 + "|" + str(term.visibleLen(sty)))
+}
+main()
+"""
+    pS = UsParser(src, "v0315_simd_stdlib.up")
+    pS.parseProgram()
+    assertEq(len(pS.errs), 0)
+    jsS = usEmitJs(pS, src, "v0315_simd_stdlib.up", "v0315_simd_stdlib.mjs").js
+    outS = v0315RunNode(jsS)
+    lines = outS.split("\n")
+    assertEq(lines[0], "11,4,4,true,true,4")
+    assertEq(lines[1], "world|hello|true|44|true|1,4")
+    assertEq(lines[2], "19,50|6|15|number|first|2")
+
+    # Java generic instanceof & double[] //= & Simd element types
+    jSrc = """
+func checkJ(x: any, a: Simd<float64, 4>) -> bool {
+    a[0] //= 2.0
+    return (x is List<int>) || (x is int | str)
+}
+"""
+    jOut = uptransEmitJava(jSrc, "j_v0315.up", "com.test", "JV0315", false).java
+    assertTrue(jOut.contains("instanceof ArrayList"))
+    assertFalse(jOut.contains("instanceof ArrayList<"))
+    assertTrue(jOut.contains("Math.floor(a[0] / 2.0)"))
+    assertEq(javaMapType("Simd<int32, 4>"), "int[]")
+    assertEq(javaMapType("Simd<float32, 4>"), "float[]")
+
+    # Swift control-char enum escape, nested Map NewGen, Simd element types
+    swSrc = """
+enum EscE {
+    Ansi = "\x1b[0m"
+}
+func mkNested() -> Map<Map<str, int>, int> {
+    return Map<Map<str, int>, int>()
+}
+"""
+    sOut = uptransEmitSwift(swSrc, "s_v0315.up", "SV0315").swift
+    assertTrue(sOut.contains("\\u{001b}"))
+    assertTrue(sOut.contains("[[String: Int]: Int]()"))
+    assertEq(swiftMapType("Simd<int32, 4>"), "[Int32]")
+    assertEq(dtsMapType("Simd"), "number[]")
+    assertEq(dtsMapType("Ptr"), "unknown")
+
+    # Java Bytes.isEmpty() -> .length == 0 & Swift optional b?.isEmpty() -> ?.isEmpty
+    jBytes = uptransEmitJava("""
+import bytes
+func isE(b: Bytes) -> bool { return b.isEmpty() }
+""", "j_bytes.up", "com.test", "JBytes", false).java
+    assertTrue(jBytes.contains(".length == 0"))
+
+    swOpt = uptransEmitSwift("""
+func isE(s: str?) -> bool? { return s?.isEmpty() }
+""", "sw_opt.up", "SwOpt").swift
+    assertTrue(swOpt.contains("?.isEmpty"))
+
+    # Audit regression: Simd.loadPtr with ptr.offset + frozen Bytes storePtr, standalone Simd.splat, unary -v, v += b,
+    # OptPrim nil.toStr() / ?.countOnes() / ?.toFloat() / ?.isNaN(), multi-clause UpQuery negative skip/take, c.sizeOf<Simd<f32,4>>
+    regSrc = """
+import bytes
+import c
+
+func main() {
+    buf = bytes.alloc(32)
+    v1 = Simd<f32, 4>.splat(2.5)
+    Simd.storePtr(buf.ptr().offset(16), 0, v1)
+    v2 = Simd<f32, 4>.loadPtr(buf.ptr().offset(16), 0)
+    vNeg = -v2
+    vAcc = Simd<f32, 4>.splat(1.0)
+    vAcc += v2
+
+    frzCaught = false
+    fb = freeze(bytes.alloc(16))
+    try {
+        Simd.storePtr(fb.ptr(), 0, v1)
+    } catch e {
+        frzCaught = true
+    }
+
+    ni: int? = nil
+    oi: int? = 7
+    of: float? = 2.5
+    ob: bool? = true
+    qJoin = from a in [1, 2, 3] join b in [1, 2, 3] on a == b skip -2 take 2 select a
+
+    print(str(c.sizeOf<Simd<f32, 4>>()) + "," + str(c.sizeOf<Simd<i32, 4>>()) + "|" + str(v2[0]) + "," + str(vNeg[0]) + "," + str(vAcc[0]) + "," + str(frzCaught))
+    print(ni.toStr() + "," + str(ni?.countOnes() == nil) + "," + str(oi?.countOnes()) + "," + str(of?.isNaN()) + "," + str(of?.isFinite()) + "," + str(ob?.toFloat()) + "," + str(len(qJoin)))
+}
+main()
+"""
+    pReg = UsParser(regSrc, "v0315_reg.up")
+    pReg.parseProgram()
+    assertEq(len(pReg.errs), 0)
+    jsReg = usEmitJs(pReg, regSrc, "v0315_reg.up", "v0315_reg.mjs").js
+    outReg = v0315RunNode(jsReg)
+    rLines = outReg.split("\n")
+    assertEq(rLines[0], "16,16|2.5,-2.5,3.5,true")
+    assertEq(rLines[1], "nil,true,3,false,true,1,2")
+
+    # Standalone Simd.splat without Simd(...) must still emit Simd runtime
+    spOnly = """
+func main() {
+    s = Simd.splat(3.0)
+    print(str(s[0]))
+}
+main()
+"""
+    pSp = UsParser(spOnly, "v0315_splat_only.up")
+    pSp.parseProgram()
+    assertEq(len(pSp.errs), 0)
+    assertEq(v0315RunNode(usEmitJs(pSp, spOnly, "v0315_splat_only.up", "v0315_splat_only.mjs").js), "3")
+
+    # Extended parity & coverage: Simd<f32,8>.lanes/load/store, compound -=/*=//=, bit ?., web_runtime tcp/udp/dynlib, TypeChecker WithStmt shadowing & Bytes.isEmpty
+    covSrc = """
+import bytes
+import tcp
+import udp
+import dynlib
+
+func main() {
+    s8 = Simd<f32, 8>.lanes()
+    xs = [1.0, 2.0, 3.0, 4.0]
+    v = Simd<f32, 4>.load(xs, 0)
+    v -= Simd<f32, 4>.splat(0.5)
+    v *= 2.0
+    v /= Simd<f32, 4>.splat(1.0)
+    oi: int? = 14
+    ni: int? = nil
+    print(str(s8) + "|" + str(v[0]) + "|" + str(oi?.leadingZeros()) + "," + str(oi?.trailingZeros()) + "," + str(oi?.swapBytes() != 0) + "," + str(oi?.rotateLeft(1)) + "," + str(oi?.rotateRight(1)))
+    print(str(ni?.leadingZeros() == nil) + "," + str(ni?.rotateLeft(1) == nil) + "," + str(ni?.rotateRight(1) == nil) + "," + str(ni?.toStr() == nil))
+    _ = tcp
+    _ = udp
+    _ = dynlib
+}
+main()
+"""
+    pCov = UsParser(covSrc, "v0315_cov.up")
+    pCov.parseProgram()
+    assertEq(len(pCov.errs), 0)
+    outCov = v0315RunNode(usEmitJs(pCov, covSrc, "v0315_cov.up", "v0315_cov.mjs").js)
+    cLines = outCov.split("\n")
+    assertEq(cLines[0], "8|1|60,1,true,28,7")
+    assertEq(cLines[1], "true,true,true,true")
+
+    # TypeChecker parity: user class shadowing UdpSocket without close() triggers E_WITH_NO_CLOSE; Bytes.isEmpty() is bool
+    tcBad = """
+class UdpSocket {
+    port: int
+}
+func main() {
+    with UdpSocket(1) as s { _ = s.port }
+}
+"""
+    pTcB = UsParser(tcBad, "v0315_tc_bad.up")
+    pTcB.parseProgram()
+    tcB = UsTypeChecker(pTcB, TypeRegistry())
+    tcB.checkProgram()
+    assertTrue(len(tcB.diags) > 0)
+    assertEq(tcB.diags[0].code, "E_WITH_NO_CLOSE")
+
+    tcOk = """
+import bytes
+func checkB(b: Bytes) -> bool {
+    return b.isEmpty()
+}
+"""
+    pTcO = UsParser(tcOk, "v0315_tc_ok.up")
+    pTcO.parseProgram()
+    tcO = UsTypeChecker(pTcO, TypeRegistry())
+    tcO.checkProgram()
+    assertEq(len(tcO.diags), 0)
+
+    # Nested class-typed field int division (up.ml LLM GQA regression), unnamed multiple with blocks, snake_case numeric methods,
+    # UpQuery distinct-before-take + group selector lambda + nil-first orderby, Simd ByteBuf ptr & negative index E_BOUNDS, mock.on handle
+    deepRegSrc = """
+import mock
+
+class Cfg {
+    numHeads: int
+    numKvHeads: int
+    func init(h: int, kv: int) { this.numHeads = h; this.numKvHeads = kv }
+}
+class Model {
+    cfg: Cfg
+    func init(c: Cfg) { this.cfg = c }
+    func kvIdx(hd: int) -> int {
+        c = this.cfg
+        kvGroups = max(1, c.numHeads / max(1, c.numKvHeads))
+        return hd / kvGroups
+    }
+}
+class Res {
+    k: int
+    func init(k: int) { this.k = k }
+    func close() -> nil {}
+}
+class Item {
+    grp: str
+    v: int
+    func init(grp: str, v: int) { this.grp = grp; this.v = v }
+}
+func main() {
+    m = Model(Cfg(4, 2))
+    with Res(1) {}
+    with Res(2) {}
+
+    qDist = from x in [1, 1, 2, 3] take 2 select distinct x
+    qNull = from x in [3, nil, 1] orderby x asc select x
+    qGrp = from it in [Item("a", 10), Item("a", 20)] group it by it.grp into g select g.sum((x) => x.v)
+
+    bb = ByteBuf()
+    for _ in range(32) { bb.push(0) }
+    v = Simd<int , 4>(10, 20, 30, 40)
+    Simd.storePtr(bb.ptr(), 0, v)
+    v2 = Simd<int, 4>.loadPtr(bb.ptr(), 0)
+    negErr = false
+    try { _ = v[-1] } catch e { negErr = true }
+
+    with mock.on("sc") as mh {
+        mh.stub("ok")
+        _ = mh.call("a1")
+    }
+    print(str(m.kvIdx(3)) + "|" + str((1.5).is_nan()) + "," + str((1.5).to_int()) + "," + str((true).to_float()))
+    print(str(len(qDist)) + "," + str(qDist[1]) + "|" + str(qNull[0] == nil) + "," + str(qNull[1]) + "|" + str(qGrp[0]))
+    print(str(v2[3]) + "," + str(negErr) + "," + str(mock.hasStub("sc")))
+}
+main()
+"""
+    pDeep = UsParser(deepRegSrc, "v0315_deep_reg.up")
+    pDeep.parseProgram()
+    assertEq(len(pDeep.errs), 0)
+    outDeep = v0315RunNode(usEmitJs(pDeep, deepRegSrc, "v0315_deep_reg.up", "v0315_deep_reg.mjs").js)
+    dLines = outDeep.split("\n")
+    assertEq(dLines[0], "1|false,1,1")
+    assertEq(dLines[1], "2,2|true,1|30")
+    assertEq(dLines[2], "40,true,false")
+
+    # Java/Swift optional + isNaN/toInt parity & emitStaticTypeSize int4/OptPrim/Simd<f64,2>
+    jOpt = uptransEmitJava("""
+func f(x: float?, y: float) -> bool? {
+    _ = y.toInt()
+    _ = y.isNaN()
+    return x?.isFinite()
+}
+""", "j_opt_v0315.up", "com.test", "JOptV0315", false).java
+    assertTrue(jOpt.contains("((int) (y))"))
+    assertTrue(jOpt.contains("Double.isNaN"))
+    assertTrue(jOpt.contains("Double.isFinite"))
+    assertTrue(jOpt.contains("!= null ?"))
+
+    swOpt2 = uptransEmitSwift("""
+func f(x: float?, y: int) -> bool? {
+    _ = y.toStr()
+    return x?.isNaN()
+}
+""", "sw_opt2_v0315.up", "SwOpt2V0315").swift
+    assertTrue(swOpt2.contains("String(describing: y)"))
+    assertTrue(swOpt2.contains("?.isNaN"))
+
+    # Date == / !=, Simd == / !=, mock.verify* (12 helpers + handle expect*), term.inverse/bar
+    dmSrc = """
+import date
+import mock
+import term
+
+func main() {
+    d1 = date.of(2026, 12, 29, 10, 20, 30)
+    d2 = date.of(2026, 12, 29, 10, 20, 30)
+    d3 = date.of(2026, 12, 29, 10, 20, 31)
+    s1 = Simd(1.0, 2.0, 3.0, 4.0)
+    s2 = Simd(1.0, 2.0, 3.0, 4.0)
+    s3 = Simd(1.0, 2.0, 3.0, 9.0)
+    mock.verifyNotCalled("svc")
+    mock.record("svc", "k:1")
+    mock.verifyCalled("svc")
+    mock.verifyCalledOnce("svc")
+    mock.verifyTimes("svc", 1)
+    mock.verifyAtLeast("svc", 1)
+    mock.verifyAtMost("svc", 1)
+    mock.verifyCalledWith("svc", "k:1")
+    mock.verifyNotCalledWith("svc", "k:2")
+    mock.verifyCalledWithPrefix("svc", "k:")
+    mock.verifyCalledWithContains("svc", ":1")
+    mock.verifyLastArg("svc", "k:1")
+    mock.verifyNthArg("svc", 0, "k:1")
+    mh = mock.on("h")
+    _ = mh.call("v")
+    mh.expectCalledOnce()
+    mh.close()
+    caught = false
+    try { mock.verifyCalled("missing") } catch e { caught = true }
+    print(str(d1 == d2) + "," + str(d1 != d3) + "," + str(s1 == s2) + "," + str(s1 != s3) + "," + str(caught) + "|" + term.stripAnsi(term.inverse("ok")) + "|" + str(len(term.bar(0.5, 4)) > 0))
+}
+main()
+"""
+    pDm = UsParser(dmSrc, "v0315_date_mock.up")
+    pDm.parseProgram()
+    assertEq(len(pDm.errs), 0)
+    outDm = v0315RunNode(usEmitJs(pDm, dmSrc, "v0315_date_mock.up", "v0315_date_mock.mjs").js)
+    assertEq(outDm, "true,true,true,true,true|ok|true")
+
+    # v0.3.15 parity & emitter hardening:
+    # 1. JS: Simd NaN==NaN is false, str/StrSpan.toFloat(prec), UpQuery nil join skip, DynamicImport .upx -> .js
+    jsFixSrc = """
+class JR {
+    id: int?
+    s: str
+    func init(id: int?, s: str) { this.id = id; this.s = s }
+}
+func main() {
+    sn = Simd(0.0 / 0.0, 2.0, 3.0, 4.0)
+    lr = [JR(1, "a"), JR(nil, "n"), JR(2, "b")]
+    rr = [JR(2, "R2"), JR(1, "R1"), JR(nil, "RN")]
+    jn = from l in lr join r in rr on l.id == r.id orderby l.id asc select l.s + ":" + r.s
+    print(str(sn == sn) + "," + str(sn != sn) + "|" + "3.14159".toFloat(2) + "|" + "3.14159".readN(0, 7).toFloat(2) + "|" + str(len(jn)) + ":" + jn[0] + "," + jn[1])
+}
+main()
+"""
+    pJf = UsParser(jsFixSrc, "v0315_jsfix.up")
+    pJf.parseProgram()
+    assertEq(len(pJf.errs), 0)
+    outJf = v0315RunNode(usEmitJs(pJf, jsFixSrc, "v0315_jsfix.up", "v0315_jsfix.mjs").js)
+    assertEq(outJf, "false,true|3.14|3.14|2:a:R1,b:R2")
+
+    pDyn = UsParser("async func load() { return await import(\"./lazy.upx\") }\n", "v0315_dyn.upx")
+    pDyn.parseProgram()
+    jsDyn = usEmitJs(pDyn, "async func load() { return await import(\"./lazy.upx\") }\n", "v0315_dyn.upx", "v0315_dyn.mjs").js
+    assertTrue(jsDyn.contains("import(\"./lazy.js\")"))
+
+    # 2. Java: boxed Double/Integer toInt/toFloat/isNaN/countOnes + String.toFloat(prec)
+    jBoxed = uptransEmitJava("""
+func f(x: float?, oi: int?, s: str) -> str {
+    _ = x?.toInt()
+    _ = x?.isNaN()
+    _ = x?.isInf()
+    _ = oi?.countOnes()
+    return s.toFloat(2)
+}
+""", "j_box_v0315.up", "com.test", "JBoxV0315", false).java
+    assertTrue(jBoxed.contains("((Number) (x)).intValue()"))
+    assertTrue(jBoxed.contains("((Number) (x)).doubleValue()"))
+    assertTrue(jBoxed.contains("Double.parseDouble(s)"))
+    assertTrue(jBoxed.contains("((Number) (oi)).intValue()"))
+
+    # 3. Swift: String.toInt, Bool.toInt/toFloat, toFloat(prec), non-?. opt.toStr()
+    swFix = uptransEmitSwift("""
+func f(s: str, b: bool, x: float, oi: int?) -> str {
+    _ = s.toInt()
+    _ = b.toInt()
+    _ = b.toFloat()
+    _ = oi.toStr()
+    return x.toFloat(2)
+}
+""", "sw_fix_v0315.up", "SwFixV0315").swift
+    assertTrue(swFix.contains("(Int(s) ?? 0)"))
+    assertTrue(swFix.contains("? 1 : 0"))
+    assertTrue(swFix.contains("? 1.0 : 0.0"))
+    assertTrue(swFix.contains("?? \"nil\""))
+    assertTrue(swFix.contains("String(format: \"%.*f\""))
+
+    # 4. .d.ts: export * as ns, .upx -> .js rewrite, default import, anonymous export default func
+    dtsSrc = """
+import App, { helper } from "./app.upx"
+export * as utils from "./utils.up"
+export default func(n: int) -> str { return str(n) }
+"""
+    pDts = UsParser(dtsSrc, "v0315_dts.upx")
+    pDts.parseProgram()
+    dtsOut = uptransEmitDts(pDts, dtsSrc)
+    assertTrue(dtsOut.contains("import type App from \"./app.js\";"))
+    assertTrue(dtsOut.contains("export * as utils from \"./utils.js\";"))
+    assertTrue(dtsOut.contains("declare function _default(n: number): string;"))
+
+    # 5. TypeChecker & DOM/Constructor members: Simd[0], float.isNaN, StrSpan.toFloat(2), Date.now(), Object.keys(), Array.isArray()
+    tcDomSrc = """
+func checkAll(sv: Simd<float64, 4>, obj: object) -> bool {
+    _ = sv[0]
+    _ = (1.5).isNaN()
+    _ = "3.14".readN(0, 4).toFloat(2)
+    _ = Date.now()
+    _ = Object.keys(obj)
+    return Array.isArray(obj)
+}
+"""
+    pDom = UsParser(tcDomSrc, "v0315_dom.upx")
+    pDom.parseProgram()
+    tcDom = UsTypeChecker(pDom, TypeRegistry())
+    tcDom.checkProgram()
+    assertEq(len(tcDom.diags), 0)
+
+    # 6. Additional v0.3.15 parity: Simd.toStr(), Number.toFloat(999) clamp, NaN list self-eq,
+    # Simd int vs float eq, compound && join nil-skip, no (ErrA, ErrB), Java Arrays.equals & boxed bit-ops
+    extraJsSrc = """
+func main() {
+    sv = Simd(1.0, 2.0, 3.0, 4.0)
+    si = Simd<int32, 4>(1, 2, 3, 4)
+    nanL = [0.0 / 0.0]
+    qj = from a in [1, nil, 2] join b in [1, nil, 2] on a == b && a > 0 select a
+    print(sv.toStr() + "|" + str(sv == si) + "|" + str(nanL == nanL) + "|" + str(len((1.5).toFloat(999)) <= 70) + "|" + str(len(qj)))
+}
+main()
+"""
+    pEx = UsParser(extraJsSrc, "v0315_extra.up")
+    pEx.parseProgram()
+    assertEq(len(pEx.errs), 0)
+    assertEq(v0315RunNode(usEmitJs(pEx, extraJsSrc, "v0315_extra.up", "v0315_extra.mjs").js), "Simd(1, 2, 3, 4)|false|false|true|2")
+
+    pNo = UsParser("func f() { no (ErrA, ErrB), true }\n", "v0315_no.up")
+    pNo.parseProgram()
+    assertEq(len(pNo.errs), 0)
+
+    jExtra = uptransEmitJava("""
+import bytes
+func f(a: Bytes, b: Bytes, oi: int?) -> bool {
+    _ = oi?.leadingZeros()
+    _ = oi?.trailingZeros()
+    _ = oi?.swapBytes()
+    _ = oi?.rotateLeft(1)
+    _ = oi?.rotateRight(1)
+    _ = (1.5).toFloat(999)
+    return a == b
+}
+""", "j_extra_v0315.up", "com.test", "JExtraV0315", false).java
+    assertTrue(jExtra.contains("Arrays.equals("))
+    assertTrue(jExtra.contains("Math.max(0, Math.min(64"))
+    assertTrue(jExtra.contains("Integer.numberOfLeadingZeros(((Number)"))
+}
+
+test "v0.3.15 full coverage for bundle_emit/opt exports, Java/Swift optional & narrow bit-ops, and DTS forms" {
+    # 1. Bundler: export * as ns, export default function/async function/class, import def, * as ns,
+    #    export { a as b }, generator function* / async function* / var top-level in minified & normal bundles
+    tmpB = path.join(file.tempDir(), "uptrans_cov_v0315")
+    _ = file.mkdirAll(tmpB)
+    _ = file.writeAll(path.join(tmpB, "leaf.js"), "export var vBase = 3;\nexport function* gen() { yield 1; }\nexport async function* agen() { yield 2; }\nexport default function defFn(x) { return x + vBase; }\n")
+    _ = file.writeAll(path.join(tmpB, "cls.js"), "export default class Box { constructor(v) { this.v = v; } }\n")
+    _ = file.writeAll(path.join(tmpB, "afn.js"), "export default async function af() { return 7; }\n")
+    _ = file.writeAll(path.join(tmpB, "barrel.js"), "export * as leafNs from './leaf.js';\nconst localA = 5;\nexport { localA as renamedA };\nexport { vBase as reBase } from './leaf.js';\n")
+    _ = file.writeAll(path.join(tmpB, "main.js"), "import defFn, * as allLeaf from './leaf.js';\nimport Box from './cls.js';\nimport af from './afn.js';\nimport { leafNs, renamedA, reBase } from './barrel.js';\nconsole.log(defFn(1) + new Box(2).v + renamedA + reBase + leafNs.vBase + allLeaf.vBase + (typeof af === 'function' ? 1 : 0));\n")
+    optsB = BundleOptions(path.join(tmpB, "main.js"), path.join(tmpB, "dist_norm"))
+    optsB.projectRoot = tmpB
+    optsB.minify = false
+    optsB.sourceMap = true
+    resB = bundleWeb(optsB)
+    assertTrue(resB.ok)
+    outB = process.run(["node", resB.outJsPath])
+    assertEq(outB.code(), 0)
+    assertEq(outB.stdout().trim(), "21")
+
+    optsBM = BundleOptions(path.join(tmpB, "main.js"), path.join(tmpB, "dist_min"))
+    optsBM.projectRoot = tmpB
+    optsBM.minify = true
+    optsBM.sourceMap = false
+    resBM = bundleWeb(optsBM)
+    assertTrue(resBM.ok)
+    outBM = process.run(["node", resBM.outJsPath])
+    assertEq(outBM.code(), 0)
+    assertEq(outBM.stdout().trim(), "21")
+    _ = file.removeAll(tmpB)
+
+    # 2. Java: byte/short/long + Byte/Short/Long/Integer/Double/Boolean bit-ops, toFloat(prec), isNaN/isInf/isFinite
+    jFull = uptransEmitJava("""
+func jCov(b: int8, s: int16, l: int64, ob: int8?, os: int16?, ol: int64?, bf: bool, st: str, df: float?, d0: float) -> str {
+    _ = b.leadingZeros(); _ = s.leadingZeros(); _ = l.leadingZeros()
+    _ = ob?.leadingZeros(); _ = os?.leadingZeros(); _ = ol?.leadingZeros()
+    _ = b.trailingZeros(); _ = s.trailingZeros(); _ = l.trailingZeros()
+    _ = ob?.trailingZeros(); _ = os?.trailingZeros(); _ = ol?.trailingZeros()
+    _ = b.swapBytes(); _ = s.swapBytes(); _ = l.swapBytes()
+    _ = ob?.swapBytes(); _ = os?.swapBytes(); _ = ol?.swapBytes()
+    _ = b.rotateLeft(1); _ = s.rotateLeft(1); _ = l.rotateLeft(1)
+    _ = ol?.rotateLeft(1); _ = b.rotateRight(1); _ = s.rotateRight(1); _ = l.rotateRight(1); _ = ol?.rotateRight(1)
+    _ = ob?.countOnes(); _ = os?.countOnes(); _ = ol?.countOnes(); _ = l.countOnes()
+    _ = bf.toFloat(); _ = bf.toFloat(2); _ = df?.toFloat(); _ = df?.toFloat(2); _ = st.toFloat()
+    _ = d0.isNaN(); _ = d0.isInf(); _ = d0.isFinite(); _ = df?.isFinite()
+    return d0.toFloat(2)
+}
+""", "j_cov_v0315.up", "com.test", "JCovV0315", false).java
+    assertTrue(jFull.contains("Short.reverseBytes"))
+    assertTrue(jFull.contains("Long.rotateRight"))
+    assertTrue(jFull.contains("Double.isFinite"))
+
+    # 3. Swift: String/Bool/Double optional & non-optional toInt, toFloat, toFloat(prec), toStr, isNaN/isInf/isFinite
+    swFull = uptransEmitSwift("""
+func swCov(s: str, so: str?, b: bool, bo: bool?, f: float, fo: float?, i: int, io: int?) -> str {
+    _ = "12".toInt(); _ = true.toInt(); _ = s.toInt(); _ = so?.toInt(); _ = b.toInt(); _ = bo?.toInt(); _ = f.toInt(); _ = fo?.toInt()
+    _ = "1.5".toFloat(); _ = true.toFloat(); _ = s.toFloat(); _ = so?.toFloat(); _ = b.toFloat(); _ = bo?.toFloat(); _ = i.toFloat(); _ = io?.toFloat()
+    _ = s.toFloat(2); _ = so?.toFloat(2); _ = b.toFloat(2); _ = bo?.toFloat(2); _ = i.toFloat(2); _ = io?.toFloat(2)
+    _ = io?.toStr(); _ = io.toStr(); _ = i.toStr()
+    _ = f.isNaN(); _ = f.isInf(); _ = f.isFinite(); _ = fo?.isInf(); _ = fo?.isFinite()
+    return "ok"
+}
+""", "sw_cov_v0315.up", "SwCovV0315").swift
+    assertTrue(swFull.contains("Int($0) ?? 0"))
+    assertTrue(swFull.contains("Double($0) ?? 0.0"))
+    assertTrue(swFull.contains("$0 ? 1.0 : 0.0"))
+    assertTrue(swFull.contains("isInfinite"))
+    assertTrue(swFull.contains("isFinite"))
+
+    # 4. Parity hardening: fluent Mock chaining + Exact>Prefix>Contains>Once>Default, Date.toStr(),
+    # c.sizeOf/alignOf<Simd?>, Java Locale.ROOT & boxed Byte/Short rotate, Swift chained toFloat/field toStr,
+    # and export default function* bundling
+    parSrc = """
+import mock
+import date
+import c
+func main() {
+    m = mock.fn("api")
+        .returns("def")
+        .returnsOnce("once1")
+        .whenContains("sub", "cnt")
+        .whenPrefix("pre_", "pfx")
+        .when("pre_sub", "exact")
+    r1 = m.call("pre_sub")
+    r2 = m.call("pre_other")
+    r3 = m.call("x_sub_y")
+    r4 = m.call("other1")
+    r5 = m.call("other2")
+    m.expectCalled().expectTimes(5).expectFirstArg("pre_sub").expectLastArg("other2")
+    d = date.of(2026, 12, 29, 0, 0, 0)
+    print(m.name() + "|" + r1 + "," + r2 + "," + r3 + "," + r4 + "," + r5 + "|" + d.toStr() + "|" + str(c.sizeOf<Simd<float64, 4>?>()) + "," + str(c.alignOf<Simd<float64, 4>?>()) + "," + str(c.sizeOf<Simd?>()))
+}
+"""
+    pPar = UsParser(parSrc, "v0315_par_hard.up")
+    pPar.parseProgram()
+    assertEq(len(pPar.errs), 0)
+    outPar = v0315RunNode(usEmitJs(pPar, parSrc, "v0315_par_hard.up", "v0315_par_hard.mjs").js)
+    assertEq(outPar.trim(), "api|exact,pfx,cnt,once1,def|2026-12-29T00:00:00Z|64,32,64")
+
+    jRot = uptransEmitJava("""
+func jRotOpt(ob: int8?, os: int16?, f: float) -> str {
+    _ = ob?.rotateLeft(1)
+    _ = ob?.rotateRight(1)
+    _ = os?.rotateLeft(2)
+    _ = os?.rotateRight(2)
+    return f.toFloat(2)
+}
+""", "j_rot_v0315.up", "com.test", "JRotV0315", false).java
+    assertTrue(jRot.contains("java.util.Locale.ROOT"))
+    assertTrue(jRot.contains("0xFF"))
+    assertTrue(jRot.contains("0xFFFF"))
+
+    swExpr = uptransEmitSwift("""
+class BoxS {
+    val: int?
+    func init(v: int?) { this.val = v }
+}
+func swChain(b: BoxS, s: str) -> str {
+    _ = s.trim().toFloat(2)
+    _ = s.slice(0, 2).toInt()
+    return b.val.toStr()
+}
+""", "sw_chain_v0315.up", "SwChainV0315").swift
+    assertTrue(swExpr.contains("Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0.0"))
+    assertTrue(swExpr.contains("?? 0)"))
+    assertTrue(swExpr.contains("?? \"nil\")"))
+
+    tmpGen = path.join(file.tempDir(), "uptrans_def_gen_v0315_" + str(time.nowUs()))
+    _ = file.mkdirAll(tmpGen)
+    _ = file.writeAll(path.join(tmpGen, "g.js"), "export default function* seq() { yield 10; yield 20; }\n")
+    _ = file.writeAll(path.join(tmpGen, "g2.js"), "export default function *seq2() { yield 30; }\n")
+    _ = file.writeAll(path.join(tmpGen, "ag.js"), "export default async function* aseq() { yield 40; }\n")
+    _ = file.writeAll(path.join(tmpGen, "ag2.js"), "export default async function *aseq2() { yield 50; }\n")
+    _ = file.mkdirAll(path.join(tmpGen, "node_modules/defgen"))
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen/package.json"), "{\"name\":\"defgen\",\"version\":\"1.0.0\",\"module\":\"index.js\"}\n")
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen/index.js"), "export default function* nseq() { yield 1; }\n")
+    _ = file.mkdirAll(path.join(tmpGen, "node_modules/defgen2"))
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen2/package.json"), "{\"name\":\"defgen2\",\"version\":\"1.0.0\",\"module\":\"index.js\"}\n")
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen2/index.js"), "export default async function* naseq() { yield 2; }\n")
+    _ = file.mkdirAll(path.join(tmpGen, "node_modules/defgen3"))
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen3/package.json"), "{\"name\":\"defgen3\",\"version\":\"1.0.0\",\"module\":\"index.js\"}\n")
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen3/index.js"), "export default function *nseq3() { yield 3; }\n")
+    _ = file.mkdirAll(path.join(tmpGen, "node_modules/defgen4"))
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen4/package.json"), "{\"name\":\"defgen4\",\"version\":\"1.0.0\",\"module\":\"index.js\"}\n")
+    _ = file.writeAll(path.join(tmpGen, "node_modules/defgen4/index.js"), "export default async function *naseq4() { yield 4; }\n")
+    _ = file.writeAll(path.join(tmpGen, "m.js"), "import seq from './g.js';\nimport seq2 from './g2.js';\nimport aseq from './ag.js';\nimport aseq2 from './ag2.js';\nimport nseq from 'defgen';\nimport naseq from 'defgen2';\nimport nseq3 from 'defgen3';\nimport naseq4 from 'defgen4';\nconsole.log([...seq(), ...seq2(), ...nseq(), ...nseq3()].join(',') + ':' + (typeof aseq) + ':' + (typeof aseq2) + ':' + (typeof naseq) + ':' + (typeof naseq4));\n")
+    optsG = BundleOptions(path.join(tmpGen, "m.js"), path.join(tmpGen, "out"))
+    optsG.projectRoot = tmpGen
+    resG = bundleWeb(optsG)
+    assertTrue(resG.ok)
+    outG = process.run(["node", resG.outJsPath])
+    assertEq(outG.code(), 0)
+    assertEq(outG.stdout().trim(), "10,20,30,1,3:function:function:function:function")
+    _ = file.removeAll(tmpGen)
+
+    # Typechecker coverage for Mock handle fluent methods, Simd.toStr, c.sizeOf<Simd?> variants, Swift inferSwiftExprType
+    tcMockSrc = """
+import mock
+import c
+func getStr() -> str { return "42" }
+func main() {
+    m = mock.fn("t").returns("v").returnsOnce("o").when("a", "b")
+    _ = m.hasStub(); _ = m.called(); _ = m.callCount(); _ = m.args()
+    _ = m.name(); _ = m.call("a"); _ = m.firstArg(); _ = m.lastArg(); _ = m.argAt(0)
+    m.close()
+    s = Simd(1.0, 2.0, 3.0, 4.0)
+    _ = s.toStr()
+    _ = c.sizeOf<Simd<f32, 4>?>(); _ = c.alignOf<Simd<f32, 4>?>()
+    _ = c.sizeOf<Simd<f64, 2>?>(); _ = c.sizeOf<Simd<f64, 8>?>(); _ = c.sizeOf<Simd<f64, 16>?>()
+    _ = c.alignOf<Simd?>()
+    _ = getStr().toInt(); _ = (12).toFloat(); _ = (3.5).toInt(); _ = true.toStr()
+}
+"""
+    pTcM = UsParser(tcMockSrc, "v0315_tc_mock.up")
+    pTcM.parseProgram()
+    tcM = UsTypeChecker(pTcM, TypeRegistry())
+    tcM.checkProgram()
+    assertEq(len(tcM.diags), 0)
+    swM = uptransEmitSwift(tcMockSrc, "v0315_tc_mock.up", "TcMockV0315").swift
+    assertTrue(swM.contains("Int(getStr()) ?? 0"))
+
+    # Extra coverage for bundle_opt.up (function*, async function*, regex/comment brace scanning),
+    # swift_emit.up (inferSwiftExprType literals/OptCall/RegexLit), and upx_types.up (Simd<int32,4> methods)
+    tmpOpt = path.join(file.tempDir(), "uptrans_opt_cov_v0315_" + str(time.nowUs()))
+    _ = file.mkdirAll(tmpOpt)
+    _ = file.writeAll(path.join(tmpOpt, "mod.js"), "export function* genA() { const r = /[{}\\/]/; /* { */ // {\n yield 1; }\nexport async function* agenA() { yield 2; }\nexport var vA = 3;\n")
+    _ = file.writeAll(path.join(tmpOpt, "entry.js"), "import { genA, agenA, vA } from './mod.js';\nconsole.log([...genA()].join(',') + ':' + (typeof agenA) + ':' + vA);\n")
+    optsO = BundleOptions(path.join(tmpOpt, "entry.js"), path.join(tmpOpt, "dist"))
+    optsO.projectRoot = tmpOpt
+    optsO.minify = true
+    optsO.sourceMap = false
+    resO = bundleWeb(optsO)
+    assertTrue(resO.ok)
+    outO = process.run(["node", resO.outJsPath])
+    assertEq(outO.code(), 0)
+    assertEq(outO.stdout().trim(), "1:function:3")
+    _ = file.removeAll(tmpOpt)
+
+    tcSimdSrc = """
+func main() {
+    vi = Simd<int32, 4>(1, 2, 3, 4)
+    _ = vi[0]
+    _ = vi.lanes(); _ = vi.sum(); _ = vi.norm(); _ = vi.abs()
+    vf = Simd(1.0, 2.0, 3.0, 4.0)
+    _ = vf[0]; _ = vf.sum(); _ = vf.dot(vf)
+    sOpt: str? = "7"
+    _ = sOpt?.trim()?.toInt()
+    _ = "3.5".toFloat()
+    _ = (12).toStr(); _ = (3.5).toStr(); _ = false.toStr()
+}
+"""
+    pTcS = UsParser(tcSimdSrc, "v0315_tc_simd.up")
+    pTcS.parseProgram()
+    tcS = UsTypeChecker(pTcS, TypeRegistry())
+    tcS.checkProgram()
+    assertEq(len(tcS.diags), 0)
+    swS = uptransEmitSwift(tcSimdSrc, "v0315_tc_simd.up", "TcSimdV0315").swift
+    assertTrue(swS.contains("Double(\"3.5\") ?? 0.0"))
+}
+
+test "v0.3.15 audit regression: UpQuery join/param Simd runtime preamble, Field/Index/minified Simd, Date.toStr/toISOString TC, Java/Swift/Bundler/LSP" {
+    # 1. Standalone UpQuery join in .upx file must emit __upxEq without ReferenceError
+    uqSrc = """
+export function runJoin() {
+    const a = [1, 2, 3];
+    const b = [2, 3, 4];
+    const res = from x in a join y in b on x == y select x + y;
+    return res.join(",");
+}
+console.log(runJoin());
+"""
+    pUq = UsParser(uqSrc, "v0315_uq.upx")
+    pUq.parseProgram()
+    uqJs = usEmitJs(pUq, uqSrc, "v0315_uq.upx", "v0315_uq.mjs").js
+    tmpUq = path.join(file.tempDir(), "v0315_uq_" + str(time.nowUs()) + ".mjs")
+    _ = file.writeAll(tmpUq, uqJs)
+    rUq = process.run(["node", tmpUq])
+    _ = file.remove(tmpUq)
+    assertEq(rUq.code(), 0, "uq code: " + rUq.stderr())
+    assertEq(rUq.stdout().trim(), "4,6", "uq out: " + rUq.stdout())
+
+    # 2. Parameter-only Simd arithmetic + class field Simd + minified Simd += must emit __upxVecOp
+    simdModSrc = """
+class VecBox {
+    v: Simd<float64, 4>
+    func init(v: Simd<float64, 4>) { this.v = v }
+}
+func addVecs(a: Simd<float64, 4>, b: Simd<float64, 4>) -> Simd<float64, 4> {
+    res = a + b
+    res += a
+    return res
+}
+func main() {
+    b = VecBox(Simd(1.0, 2.0, 3.0, 4.0))
+    b.v += Simd(10.0, 10.0, 10.0, 10.0)
+    c = b.v + Simd(1.0, 1.0, 1.0, 1.0)
+    xs = [Simd(2.0, 2.0, 2.0, 2.0)]
+    xs[0] += Simd(3.0, 3.0, 3.0, 3.0)
+    d = addVecs(c, xs[0])
+    print(d.toStr())
+}
+"""
+    pSm = UsParser(simdModSrc, "v0315_simd_min.up")
+    pSm.parseProgram()
+    simdJs = usEmitJsWithOpts(pSm, simdModSrc, "v0315_simd_min.up", "v0315_simd_min.mjs", false, true).js
+    tmpSm = path.join(file.tempDir(), "v0315_simd_" + str(time.nowUs()) + ".mjs")
+    _ = file.writeAll(tmpSm, simdJs)
+    rSm = process.run(["node", tmpSm])
+    _ = file.remove(tmpSm)
+    assertEq(rSm.code(), 0, "sm code: " + rSm.stderr())
+    assertEq(rSm.stdout().trim(), "Simd(29, 31, 33, 35)", "sm out: " + rSm.stdout())
+
+    # 3. TypeChecker: Date.toStr() -> str, new Date().toISOString() -> str, Simd(...) & Simd[0] -> float/int
+    tcDateSimd = """
+import date
+func main() {
+    d = date.of(2026, 12, 29, 0, 0, 0)
+    s1: str = d.toStr()
+    vi = Simd<int32, 4>(1, 2, 3, 4)
+    lane0: int = vi[0]
+    vi[0] = 9
+    vf = Simd(1.0, 2.0, 3.0, 4.0)
+    fl0: float = vf[0]
+    _ = s1; _ = lane0; _ = fl0
+}
+"""
+    pDs = UsParser(tcDateSimd, "v0315_ds.up")
+    pDs.parseProgram()
+    tcDs = UsTypeChecker(pDs, TypeRegistry())
+    tcDs.checkProgram()
+    assertEq(len(tcDs.diags), 0, "tc diags: " + (len(tcDs.diags) > 0 ? tcDs.diags[0].msg : ""))
+
+    # 4. Java & Swift emitters: Simd<int, 4>, int.toStr(), Bytes.len(), float[] //=, Swift POSIX locale
+    jswSrc = """
+import bytes
+func f(vi: Simd<int, 4>, vf: Simd<float32, 4>, b: Bytes, x: int) -> str {
+    vf[0] //= 2.0
+    _ = b.len()
+    _ = x.toFloat(2)
+    return x.toStr()
+}
+"""
+    jvOut = uptransEmitJava(jswSrc, "v0315_jsw.up", "com.test", "JswV0315", false).java
+    assertTrue(jvOut.contains("long[] vi"), "java long[]")
+    assertTrue(jvOut.contains("(float) Math.floor("), "java float floor")
+    assertTrue(jvOut.contains("(b).length"), "java bytes length")
+    assertTrue(jvOut.contains("String.valueOf(x)"), "java String.valueOf")
+    swOut = uptransEmitSwift(jswSrc, "v0315_jsw.up", "JswV0315").swift
+    assertTrue(swOut.contains("vi: [Int]"), "swift [Int]")
+    assertTrue(swOut.contains("en_US_POSIX"), "swift POSIX")
+
+    # 5. Bundler: export default class extends Base {} & export function *gen()
+    tmpB2 = path.join(file.tempDir(), "uptrans_b2_v0315_" + str(time.nowUs()))
+    _ = file.mkdirAll(tmpB2)
+    _ = file.writeAll(path.join(tmpB2, "cls.js"), "class Base { hi() { return 'ok'; } }\nexport default class extends Base {}\nexport function *genSp() { yield 42; }\n")
+    _ = file.writeAll(path.join(tmpB2, "entry.js"), "import Sub, { genSp } from './cls.js';\nconsole.log(new Sub().hi() + ':' + [...genSp()][0]);\n")
+    optsB2 = BundleOptions(path.join(tmpB2, "entry.js"), path.join(tmpB2, "dist"))
+    optsB2.projectRoot = tmpB2
+    optsB2.minify = true
+    optsB2.sourceMap = false
+    resB2 = bundleWeb(optsB2)
+    assertTrue(resB2.ok, "b2 ok: " + resB2.errMsg)
+    rB2 = process.run(["node", resB2.outJsPath])
+    _ = file.removeAll(tmpB2)
+    assertEq(rB2.code(), 0, "b2 code: " + rB2.stderr())
+    assertEq(rB2.stdout().trim(), "ok:42", "b2 out: " + rB2.stdout())
+
+    # 6. Simd value semantics, freeze(a) clone isolation, bitwise E_TYPE on float Simd, term SGR parity, __upxHash Map/Set/circular, Java Side<T> generic down
+    vSrc = """
+import term
+func main() {
+    a = Simd(1.0, 2.0, 3.0, 4.0)
+    b = a
+    b[0] = 99.0
+    fz = freeze(a)
+    a[1] = 22.0
+    fzErr = false
+    try { fz[0] = 7.0 } catch e { fzErr = true }
+    bwErr = false
+    try { _ = a.band(b) } catch e { bwErr = true }
+    term.setColor(true)
+    w = term.white("W").replace("\x1b", "ESC")
+    sgr = term.style("S", "1;31").replace("\x1b", "ESC")
+    m1 = {"k": 1}
+    m2 = {"k": 2}
+    print(str(a[0]) + "," + str(a[1]) + "|" + str(b[0]) + "|" + str(fz[1]) + "," + str(fzErr) + "," + str(bwErr) + "|" + w + "|" + sgr + "|" + str(hash(m1) != hash(m2)))
+}
+"""
+    pV = UsParser(vSrc, "v0315_valsem.up")
+    pV.parseProgram()
+    outV = v0315RunNode(usEmitJs(pV, vSrc, "v0315_valsem.up", "v0315_valsem.mjs").js)
+    assertEq(outV.trim(), "1,22|99|2,true,true|ESC[97mWESC[0m|ESC[1;31mSESC[0m|true", "valsem out: " + outV)
+
+    jSideSrc = """
+side func nums() -> int {
+    down 10
+}
+func run() -> int {
+    g = side nums()
+    x: int = down g
+    return x
+}
+"""
+    jSideOut = uptransEmitJava(jSideSrc, "v0315_jside.up", "com.test", "JSideV0315", false).java
+    assertTrue(jSideOut.contains("java.util.Iterator<Integer> g = nums();"), "java typed side var: " + jSideOut)
+    assertTrue(jSideOut.contains("Function<java.util.Iterator<Integer>, Integer>"), "java typed side down: " + jSideOut)
+
+    # 7. JS Date method return type extraction (must yield str/float, not function type () -> str)
+    dateTcSrc = """
+export func isoNow() -> string {
+    const s: string = new Date().toISOString() as string;
+    const t: number = new Date().getTime();
+    return t > 0 ? s : "";
+}
+"""
+    pDt = UsParser(dateTcSrc, "v0315_date_ret.up")
+    pDt.parseProgram()
+    tcDt = UsTypeChecker(pDt, TypeRegistry())
+    tcDt.checkProgram()
+    assertEq(len(tcDt.diags), 0, "date tc diags: " + (len(tcDt.diags) > 0 ? tcDt.diags[0].msg : ""))
+
+    # 8. UpQuery groupby/distinct on StrSpan/Date/Simd, complete Simd value-copy semantics, accel List<int> & mismatched-length parity, term clamping/empty/colorDepth, Java Simd.toStr()
+    deepSrc = """
+import accel
+import date
+import term
+
+class SBox2 {
+    v: Simd<float64, 4>
+    func init(v: Simd<float64, 4>) { this.v = v }
+}
+
+func mutateParam(v: Simd<float64, 4>) -> Simd<float64, 4> {
+    v[0] = 777.0
+    return v
+}
+
+side func yieldVec(v: Simd<float64, 4>) -> Simd<float64, 4> {
+    down v
+}
+
+func main() {
+    # UpQuery groupby StrSpan & distinct StrSpan/Date/Simd
+    sp = ["aa1", "bb2", "aa3"]
+    qSpG = from s in sp groupby s.readN(0, 2) into g select g.key.toStr() + ":" + str(g.count())
+    qSpD = from s in sp distinct select s.readN(0, 2).toStr()
+    ds = [date.of(2026, 1, 1, 0, 0, 0), date.of(2026, 1, 2, 0, 0, 0), date.of(2026, 1, 1, 0, 0, 0)]
+    qDtD = from d in ds distinct select d
+
+    # Simd value-copy across calls, list literal, push, clone, for-in, class ctor, field assign, index assign, listFill, side yield
+    a = Simd(1.0, 2.0, 3.0, 4.0)
+    rMut = mutateParam(a)
+    ls = [a]
+    ls[0][1] = 88.0
+    ls.push(a)
+    ls[1][2] = 77.0
+    cl = ls.clone()
+    cl[0][3] = 66.0
+    for item in ls { item[0] = 55.0 }
+    bx = SBox2(a)
+    bx.v[0] = 44.0
+    bx.v = a
+    bx.v[1] = 33.0
+    filled = listFill(2, a)
+    filled[0][0] = 22.0
+    gen = side yieldVec(a)
+    yv = down gen
+    yv[0] = 11.0
+
+    # accel mismatched-length & List<int> parity
+    ia: List<int> = [1, 2, 3]
+    ib: List<int> = [4, 5]
+    aAdd: List<int> = accel.add(ia, ib)
+    aDot: int = accel.dot(ia, ib)
+
+    # term fg/rgb clamping, empty string, colorDepth(false)
+    term.setColor(true)
+    tEmp = term.fg("", 999)
+    tCl = term.fg("x", 999).replace("\x1b", "ESC")
+    term.setColor(false)
+    tDep0 = term.colorDepth()
+    term.resetColor()
+
+    print(qSpG.join(",") + "|" + str(len(qSpD)) + "," + str(len(qDtD)) + "|" + str(a[0]) + "," + str(a[1]) + "," + str(a[2]) + "," + str(a[3]) + "," + str(rMut[0]) + "," + str(filled[1][0]) + "|" + str(len(aAdd)) + "," + str(aDot) + "|" + str(len(tEmp)) + "," + tCl + "," + str(tDep0))
+}
+"""
+    pDeep = UsParser(deepSrc, "v0315_deep_parity.up")
+    pDeep.parseProgram()
+    tcDeep = UsTypeChecker(pDeep, TypeRegistry())
+    tcDeep.checkProgram()
+    assertEq(len(tcDeep.diags), 0, "deep tc diags: " + (len(tcDeep.diags) > 0 ? tcDeep.diags[0].msg : ""))
+    outDeep = v0315RunNode(usEmitJs(pDeep, deepSrc, "v0315_deep_parity.up", "v0315_deep_parity.mjs").js)
+    assertEq(outDeep.trim(), "aa:2,bb:1|2,2|1,2,3,4,777,1|2,14|0,ESC[38;5;255mxESC[0m,0", "deep out: " + outDeep)
+
+    # Java Simd.toStr() formatting & single-eval Objects.toString
+    jSimdStr = uptransEmitJava("func f(v: Simd<float64, 4>) -> str { return v.toStr() }\n", "v0315_jsimd.up", "com.test", "JSimdV0315", false).java
+    assertTrue(jSimdStr.contains("java.util.Arrays.toString(v).replace(\"[\", \"Simd(\").replace(\"]\", \")\")"), "java simd toStr: " + jSimdStr)
+}

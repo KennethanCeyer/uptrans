@@ -130,8 +130,7 @@ func emitEscapeJsStr(s: str) -> str {
     return sb.str()
 }
 
-# Escape a string into a Java/Swift-safe double-quoted literal.
-func emitEscapeQuotedStr(s: str) -> str {
+func emitEscapeSwiftStr(s: str) -> str {
     sb = StrBuf()
     sb.appendByte(byte(34))
     n = len(s)
@@ -142,11 +141,77 @@ func emitEscapeQuotedStr(s: str) -> str {
         else if b == 10 { sb.append("\\n") }
         else if b == 13 { sb.append("\\r") }
         else if b == 9 { sb.append("\\t") }
-        else if b < 32 { emitAppendHex4(sb, b) }
-        else { sb.appendByte(byte(b)) }
+        else if b < 32 {
+            hex = "0123456789abcdef"
+            sb.append("\\u{00")
+            sb.appendByte(byte(hex.byteAt((b >> 4) & 15)))
+            sb.appendByte(byte(hex.byteAt(b & 15)))
+            sb.append("}")
+        } else { sb.appendByte(byte(b)) }
     }
     sb.appendByte(byte(34))
     return sb.str()
+}
+
+# Escape a string into a Java-safe double-quoted literal.
+func emitEscapeQuotedStr(s: str) -> str {
+    sb = StrBuf()
+    sb.appendByte(byte(34))
+    n = len(s)
+    i = 0
+    while i < n {
+        b = s.byteAt(i)
+        if b == 34 { sb.append("\\\"") }
+        else if b == 92 { sb.append("\\\\") }
+        else if b == 10 { sb.append("\\n") }
+        else if b == 13 { sb.append("\\r") }
+        else if b == 9 { sb.append("\\t") }
+        else if b < 32 { emitAppendHex4(sb, b) }
+        else if b >= 240 && i + 3 < n {
+            cp = ((b & 7) << 18) | ((s.byteAt(i + 1) & 63) << 12) | ((s.byteAt(i + 2) & 63) << 6) | (s.byteAt(i + 3) & 63)
+            cp2 = cp - 65536
+            hi = 55296 + (cp2 >> 10)
+            lo = 56320 + (cp2 & 1023)
+            emitAppendHex4(sb, hi)
+            emitAppendHex4(sb, lo)
+            i += 4
+            continue
+        } else { sb.appendByte(byte(b)) }
+        i += 1
+    }
+    sb.appendByte(byte(34))
+    return sb.str()
+}
+
+func emitStaticTypeSize(tyRaw: str, wantAlign: bool) -> int {
+    t = tyRaw.trim()
+    if t.startsWith("<") && t.endsWith(">") { t = t.slice(1, len(t) - 1).trim() }
+    isOpt = t.endsWith("?")
+    if isOpt { t = t.slice(0, len(t) - 1).trim() }
+    if t.startsWith("Frozen<") && t.endsWith(">") { t = t.slice(7, len(t) - 1).trim() }
+    if isOpt && (t == "int" || t == "int64" || t == "i64" || t == "uint" || t == "uint64" || t == "u64" || t == "int32" || t == "i32" || t == "uint32" || t == "u32" || t == "int16" || t == "i16" || t == "uint16" || t == "u16" || t == "int8" || t == "i8" || t == "uint8" || t == "u8" || t == "int4" || t == "uint4" || t == "byte" || t == "float" || t == "float64" || t == "f64" || t == "float32" || t == "f32" || t == "bool") {
+        return wantAlign ? 8 : 16
+    }
+    if t == "int4" || t == "uint4" || t == "int8" || t == "i8" || t == "uint8" || t == "u8" || t == "byte" || t == "bool" { return 1 }
+    if t == "int16" || t == "i16" || t == "uint16" || t == "u16" { return 2 }
+    if t == "int32" || t == "i32" || t == "uint32" || t == "u32" || t == "float32" || t == "f32" { return 4 }
+    if t.startsWith("Simd<") {
+        sNoSp = t.replace(" ", "")
+        is32 = sNoSp.contains("float32") || sNoSp.contains("f32") || sNoSp.contains("int32") || sNoSp.contains("i32")
+        elemSz = is32 ? 4 : 8
+        lanes = 4
+        if sNoSp.contains(",8>") { lanes = 8 }
+        else if sNoSp.contains(",2>") { lanes = 2 }
+        else if sNoSp.contains(",16>") { lanes = 16 }
+        baseSz = lanes * elemSz
+        if isOpt { return wantAlign ? baseSz : baseSz * 2 }
+        return baseSz
+    }
+    if t == "Simd" {
+        if isOpt { return wantAlign ? 32 : 64 }
+        return 32
+    }
+    return 8
 }
 
 func emitCapitalize(s: str, fallback: str) -> str {

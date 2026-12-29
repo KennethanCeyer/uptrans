@@ -19,8 +19,8 @@ func runQuery(xs: List<int>) -> List<int> {
     assertTrue(jr.ok)
     assertTrue(jr.java.contains(".filter("))
     assertTrue(jr.java.contains(".sorted(java.util.Comparator.comparing(x -> x).reversed())"))
-    assertTrue(jr.java.contains(".skip(1)"))
-    assertTrue(jr.java.contains(".limit(2)"))
+    assertTrue(jr.java.contains(".skip(Math.max(0L, (long) (1)))"))
+    assertTrue(jr.java.contains(".limit(Math.max(0L, (long) (2)))"))
     assertTrue(jr.java.contains(".distinct()"))
 
     sr = uptransEmitSwift(src, "q.up", "QueryMod")
@@ -28,8 +28,8 @@ func runQuery(xs: List<int>) -> List<int> {
     assertTrue(sr.swift.contains(".filter { x in (x > 0) }"))
     assertTrue(sr.swift.contains(".sorted { __a, __b in"))
     assertTrue(sr.swift.contains(" > "))
-    assertTrue(sr.swift.contains(".dropFirst(1)"))
-    assertTrue(sr.swift.contains(".prefix(2)"))
+    assertTrue(sr.swift.contains(".dropFirst(max(0, 1))"))
+    assertTrue(sr.swift.contains(".prefix(max(0, 2))"))
     assertTrue(sr.swift.contains("__seen"))
 }
 

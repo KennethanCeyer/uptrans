@@ -685,7 +685,12 @@ func bundleCollectUsedIdentsFast(code: str, excludeSet: Map<str, int>, used1: Li
             prevNonWs = enteredE ? 40 : 96; prevWord = ""; continue
         }
         if bundleIsIdentStart(b) {
-            wasDot = prevNonWs == 46
+            wasDot = false
+            if prevNonWs == 46 {
+                pDot = i - 1
+                while pDot >= 0 && (code.byteAt(pDot) == 32 || code.byteAt(pDot) == 9 || code.byteAt(pDot) == 10 || code.byteAt(pDot) == 13) { pDot -= 1 }
+                wasDot = pDot >= 0 && code.byteAt(pDot) == 46 && !(pDot >= 2 && code.byteAt(pDot - 1) == 46 && code.byteAt(pDot - 2) == 46)
+            }
             st = i; i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
             tlen = i - st
@@ -807,7 +812,12 @@ func bundleMangleScopeHoistFast(sb: StrBuf, code: str, renameMap: Map<str, str>,
             continue
         }
         if bundleIsIdentStart(b) {
-            wasDotM = prevNonWs == 46
+            wasDotM = false
+            if prevNonWs == 46 {
+                pDotM = i - 1
+                while pDotM >= 0 && (code.byteAt(pDotM) == 32 || code.byteAt(pDotM) == 9 || code.byteAt(pDotM) == 10 || code.byteAt(pDotM) == 13) { pDotM -= 1 }
+                wasDotM = pDotM >= 0 && code.byteAt(pDotM) == 46 && !(pDotM >= 2 && code.byteAt(pDotM - 1) == 46 && code.byteAt(pDotM - 2) == 46)
+            }
             st = i; i += 1
             while i < n && bundleIsIdentChar(code.byteAt(i)) { i += 1 }
             tlen = i - st
@@ -881,7 +891,7 @@ class ModHoistMeta {
 }
 
 func bundleCheckTopDeclName(tln: str, seenNames: Map<str, int>, topNamesOut: List<str>) -> bool {
-    if tln.startsWith("export default ") { return false }
+    if tln.startsWith("export default ") || tln.startsWith("export {") || tln.startsWith("export *") { return false }
     if tln.startsWith("import ") && tln.contains(" from ") {
         fromIdx = tln.lastIndexOf(" from ")
         lhs = tln.readN(7, fromIdx - 7).toStr().trim()
@@ -890,13 +900,25 @@ func bundleCheckTopDeclName(tln: str, seenNames: Map<str, int>, topNamesOut: Lis
     rest = tln
     if rest.startsWith("export ") { rest = rest.readN(7, len(rest) - 7).toStr() }
     nm = ""
-    if rest.startsWith("function ") {
+    if rest.startsWith("function*") {
         afterFn = rest.readN(9, len(rest) - 9).toStr()
         par = afterFn.indexOf("(")
         if par <= 0 { return false }
         nm = afterFn.readN(0, par).toStr().trim()
-    } else if rest.startsWith("async function ") {
+    } else if rest.startsWith("function ") {
+        afterFn = rest.readN(9, len(rest) - 9).toStr().trim()
+        if afterFn.startsWith("*") { afterFn = afterFn.readN(1, len(afterFn) - 1).toStr().trim() }
+        par = afterFn.indexOf("(")
+        if par <= 0 { return false }
+        nm = afterFn.readN(0, par).toStr().trim()
+    } else if rest.startsWith("async function*") {
         afterFn = rest.readN(15, len(rest) - 15).toStr()
+        par = afterFn.indexOf("(")
+        if par <= 0 { return false }
+        nm = afterFn.readN(0, par).toStr().trim()
+    } else if rest.startsWith("async function ") {
+        afterFn = rest.readN(15, len(rest) - 15).toStr().trim()
+        if afterFn.startsWith("*") { afterFn = afterFn.readN(1, len(afterFn) - 1).toStr().trim() }
         par = afterFn.indexOf("(")
         if par <= 0 { return false }
         nm = afterFn.readN(0, par).toStr().trim()
@@ -904,7 +926,7 @@ func bundleCheckTopDeclName(tln: str, seenNames: Map<str, int>, topNamesOut: Lis
         afterCls = rest.readN(6, len(rest) - 6).toStr()
         sp = afterCls.indexOf(" ")
         if sp > 0 { nm = afterCls.readN(0, sp).toStr() } else { nm = afterCls }
-    } else if rest.startsWith("const ") || rest.startsWith("let ") {
+    } else if rest.startsWith("const ") || rest.startsWith("let ") || rest.startsWith("var ") {
         eq = rest.indexOf("=")
         if eq <= 0 { return false }
         declPart = rest.readN(0, eq).toStr().trim()
@@ -946,15 +968,41 @@ func bundleAnalyzeModForHoist(mj: str, seenNames: Map<str, int>, topNamesOut: Li
         }
         if tln.contains("{") || tln.contains("}") {
             inQ = 0
-            for ci in range(len(tln)) {
+            ci = 0
+            lastNonWs = 0
+            while ci < len(tln) {
                 cb = tln.byteAt(ci)
                 if inQ != 0 {
-                    if cb == 92 { continue }
+                    if cb == 92 { ci += 2; continue }
                     if cb == inQ { inQ = 0 }
+                    ci += 1
                     continue
                 }
-                if cb == 34 || cb == 39 || cb == 96 { inQ = cb; continue }
+                if cb == 47 && ci + 1 < len(tln) && tln.byteAt(ci + 1) == 47 { break }
+                if cb == 47 && ci + 1 < len(tln) && tln.byteAt(ci + 1) == 42 {
+                    ci += 2
+                    while ci + 1 < len(tln) && !(tln.byteAt(ci) == 42 && tln.byteAt(ci + 1) == 47) { ci += 1 }
+                    ci += 2
+                    continue
+                }
+                if cb == 47 && (lastNonWs == 0 || lastNonWs == 61 || lastNonWs == 40 || lastNonWs == 44 || lastNonWs == 58 || lastNonWs == 59 || lastNonWs == 33 || lastNonWs == 38 || lastNonWs == 124 || lastNonWs == 63 || lastNonWs == 91 || lastNonWs == 123) {
+                    ci += 1
+                    inCls = false
+                    while ci < len(tln) {
+                        rb = tln.byteAt(ci)
+                        if rb == 92 { ci += 2; continue }
+                        if rb == 91 { inCls = true }
+                        else if rb == 93 { inCls = false }
+                        else if rb == 47 && !inCls { ci += 1; break }
+                        ci += 1
+                    }
+                    lastNonWs = 47
+                    continue
+                }
+                if cb == 34 || cb == 39 || cb == 96 { inQ = cb; lastNonWs = cb; ci += 1; continue }
                 if cb == 123 { braceDepth += 1 } else if cb == 125 && braceDepth > 0 { braceDepth -= 1 }
+                if cb != 32 && cb != 9 { lastNonWs = cb }
+                ci += 1
             }
         }
         if needLex { jsUpdateLexState(ln, lexState) }

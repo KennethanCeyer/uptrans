@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.3.14)"
+        description: "Release tag to publish (e.g. v0.3.15)"
         required: true
         type: string
 
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  UP_VERSION: "0.5.14"
+  UP_VERSION: "0.5.15"
 
 jobs:
   build:
@@ -35,11 +35,11 @@ jobs:
             asset: uptrans-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Checkout up compiler frontend (v0.5.14)
+      - name: Checkout up compiler frontend (v0.5.15)
         uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
-          ref: v0.5.14
+          ref: v0.5.15
           path: up
 
       - name: Checkout uptrans into up/uptrans
@@ -47,7 +47,7 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Install standalone up v0.5.14 (Unix)
+      - name: Install standalone up v0.5.15 (Unix)
         if: runner.os != 'Windows'
         working-directory: up
         shell: bash
@@ -57,7 +57,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.14 (Windows)
+      - name: Install standalone up v0.5.15 (Windows)
         if: runner.os == 'Windows'
         working-directory: up
         shell: pwsh

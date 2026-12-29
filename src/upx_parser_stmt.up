@@ -201,7 +201,7 @@ func usParseControlStmt(p: UsParser, t: Tok) -> int {
         hasParen = false
         if p.curTok.kind == TokKind.LParen { p.adv(); hasParen = true }
         et = p.expectIdentName().val
-        while p.curTok.kind == TokKind.Pipe {
+        while p.curTok.kind == TokKind.Pipe || (hasParen && p.curTok.kind == TokKind.Comma) {
             p.adv()
             et = et + "|" + p.expectIdentName().val
         }
@@ -595,7 +595,7 @@ func usParseForStmt(p: UsParser) -> int {
                 iterF1 = p.parseExpr()
                 p.inCondHeader = prevCondF1
                 bodyF1 = p.parseSubStmt()
-                return p.addNode(NodeKind.ForStmt, fv1, "", 0, iterF1, -1, bodyF1, t)
+                return p.addNode(NodeKind.ForStmt, fv1, "", 1, iterF1, -1, bodyF1, t)
             }
         }
         p.restore(stFT)

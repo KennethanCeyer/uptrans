@@ -775,12 +775,23 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
             smEmitLineMappings(sm, modSegs, segCur, li, genLine, 0, srcIdx, li, maxSrcLine)
             sb.append(ln + "\n"); genLine += 1; jsUpdateLexState(ln, lexState); continue
         }
-        if tln.startsWith("import \"") || tln.startsWith("import '") { continue }
+        if tln.startsWith("import \"") || tln.startsWith("import '") {
+            didSide = npmLookupDepId(dm, npmExtractSpecFromLine(tln))
+            if didSide >= 0 { sb.append("  __upxReq(" + str(didSide) + ");\n"); genLine += 1 }
+            continue
+        }
         if tln.startsWith("import ") && tln.contains(" from ") {
             if npmLookupDepId(dm, npmExtractSpecFromLine(tln)) >= 0 {
                 impCounter = npmEmitEsmImportLine(tln, dm, sb, impCounter)
                 genLine += 1
             }
+            continue
+        }
+        if tln.startsWith("export * as ") && tln.contains(" from ") {
+            fromP = tln.lastIndexOf(" from ")
+            nsNm = tln.readN(12, fromP - 12).toStr().trim()
+            did = npmLookupDepId(dm, npmExtractSpecFromLine(tln))
+            if did >= 0 && nsNm != "" { sb.append("  exports." + nsNm + " = __upxReq(" + str(did) + ");\n"); genLine += 1 }
             continue
         }
         if tln.startsWith("export * from ") {
@@ -852,6 +863,39 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
         }
         if tln.startsWith("export default ") {
             rest = tln.readN(15, len(tln) - 15).toStr()
+            defNm = ""
+            if rest.startsWith("function*") {
+                afD = rest.readN(9, len(rest) - 9).toStr().trim()
+                lpD = afD.indexOf("(")
+                if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+            } else if rest.startsWith("function ") {
+                afD = rest.readN(9, len(rest) - 9).toStr().trim()
+                if afD.startsWith("*") { afD = afD.readN(1, len(afD) - 1).toStr().trim() }
+                lpD = afD.indexOf("(")
+                if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+            } else if rest.startsWith("async function*") {
+                afD = rest.readN(15, len(rest) - 15).toStr().trim()
+                lpD = afD.indexOf("(")
+                if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+            } else if rest.startsWith("async function ") {
+                afD = rest.readN(15, len(rest) - 15).toStr().trim()
+                if afD.startsWith("*") { afD = afD.readN(1, len(afD) - 1).toStr().trim() }
+                lpD = afD.indexOf("(")
+                if lpD > 0 { defNm = afD.readN(0, lpD).toStr().trim() }
+            } else if rest.startsWith("class ") {
+                acD = rest.readN(6, len(rest) - 6).toStr().trim()
+                cutD = len(acD)
+                spD = acD.indexOf(" "); if spD >= 0 && spD < cutD { cutD = spD }
+                brD = acD.indexOf("{"); if brD >= 0 && brD < cutD { cutD = brD }
+                if cutD > 0 { defNm = acD.readN(0, cutD).toStr().trim() }
+                if defNm == "extends" { defNm = "" }
+            }
+            if defNm != "" {
+                smEmitLineMappings(sm, modSegs, segCur, li, genLine, -15, srcIdx, li, maxSrcLine)
+                sb.append(rest + "\n"); genLine += 1
+                modExports.push("default:" + defNm)
+                jsUpdateLexState(rest, lexState); continue
+            }
             smEmitLineMappings(sm, modSegs, segCur, li, genLine, 3, srcIdx, li, maxSrcLine)
             sb.append("exports.default = " + rest + "\n"); genLine += 1; jsUpdateLexState(rest, lexState); continue
         }

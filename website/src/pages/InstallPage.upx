@@ -44,7 +44,7 @@ execFileSync(bundlerBin, ["emit-js", "src", "-o", ".ssr"]);
 
 // 3. Import .ssr/ssr.js and render each route with react-dom/server`
 
-const BUILD_SOURCE_CMD = `git clone --depth 1 --branch v0.5.14 https://github.com/KennethanCeyer/up.git
+const BUILD_SOURCE_CMD = `git clone --depth 1 --branch v0.5.15 https://github.com/KennethanCeyer/up.git
 git clone --depth 1 https://github.com/KennethanCeyer/uptrans.git
 cd uptrans
 UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../up/src \\

@@ -94,6 +94,12 @@ func dtsLoadSource(reg: TypeRegistry, src: str, filePath: str, modSpec: str) -> 
             if sym.paramTypes[pi].contains("any") { sym.paramTypes[pi] = dtsSanitizeAny(sym.paramTypes[pi]) }
         }
     }
+    mKeys = reg.members.keys()
+    for mi in range(len(mKeys)) {
+        mk = mKeys[mi]
+        mv = reg.members[mk]
+        if mv.contains("any") { reg.members[mk] = dtsSanitizeAny(mv) }
+    }
     if modSpec != "" {
         reg.loadedMods.add(modSpec)
     }
