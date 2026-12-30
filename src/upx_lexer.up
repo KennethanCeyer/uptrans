@@ -535,6 +535,10 @@ class UsScanner {
                     this.diags.push(Diag("E_INVALID_NUMBER", "invalid hexadecimal literal with no digits", "add at least one hex digit (0-9, a-f) after 0x", this.file, sl, sc, st, this.pos))
                     return Tok(TokKind.Int, "0", sl, sc, st, this.pos, this.file)
                 }
+                if !this.isUpMode && this.pos < this.n && this.src.byteAt(this.pos) == 110 && (this.pos + 1 >= this.n || !lexIsAlnum(this.src.byteAt(this.pos + 1))) {
+                    this.advByte()
+                    return Tok(TokKind.Int, this.sliceRaw(st, this.pos), sl, sc, st, this.pos, this.file)
+                }
                 if this.pos < this.n && lexIsAlnum(this.src.byteAt(this.pos)) {
                     while this.pos < this.n && lexIsAlnum(this.src.byteAt(this.pos)) { this.advByte() }
                     this.diags.push(Diag("E_INVALID_NUMBER", "invalid digit in hexadecimal literal", "use only digits 0-9 and a-f in 0x literals", this.file, sl, sc, st, this.pos))
@@ -677,6 +681,12 @@ class UsScanner {
                 this.diags.push(Diag("E_INVALID_NUMBER", "malformed float exponent in numeric literal", "add exponent digits after 'e'/'E' (e.g. 1e5 or 1e-3)", this.file, sl, sc, st, this.pos))
                 return Tok(TokKind.Float, "0.0", sl, sc, st, this.pos, this.file)
             }
+        }
+        if !this.isUpMode && !isFloat && this.pos < this.n && this.src.byteAt(this.pos) == 110 && (this.pos + 1 >= this.n || !lexIsAlnum(this.src.byteAt(this.pos + 1))) {
+            this.advByte()
+            rawBig = this.src.slice(st, this.pos)
+            if hasUs { rawBig = lexStripUnderscores(rawBig) }
+            return Tok(TokKind.Int, rawBig, sl, sc, st, this.pos, this.file)
         }
         if this.isUpMode && this.pos < this.n && lexIsAlnum(this.src.byteAt(this.pos)) {
             while this.pos < this.n && lexIsAlnum(this.src.byteAt(this.pos)) { this.advByte() }

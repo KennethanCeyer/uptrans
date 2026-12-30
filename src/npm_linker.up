@@ -14,7 +14,7 @@ import UsNode from upx_ast
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgramWeb from upx_types
-import JsEmitResult, usEmitJs from js_emit
+import JsEmitResult, usEmitJsWithOpts from js_emit
 import webIsUpStdMod from web_runtime
 import SourceMapBuilder, SmSegment, SmLineCursor, JsLexState, smNormalizeSourcePath, smCountLines, smEmitLineMappings, jsUpdateLexState from sourcemap
 import jsxIsJsxFile, jsxParse, jsxEscapeStr from jsx_plugin
@@ -358,11 +358,53 @@ func npmRewriteDynamicImports(js: str, depSpecToId: Map<str, int>) -> str {
 
 func npmExtractSpecFromLine(tln: str) -> str {
     fromIdx = tln.lastIndexOf(" from ")
-    if fromIdx < 0 { return "" }
-    rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+    rawSpec = ""
+    if fromIdx >= 0 {
+        rawSpec = tln.readN(fromIdx + 6, len(tln) - fromIdx - 6).toStr().trim()
+    } else if tln.startsWith("import \"") || tln.startsWith("import '") {
+        rawSpec = tln.readN(7, len(tln) - 7).toStr().trim()
+    } else {
+        return ""
+    }
     if rawSpec.endsWith(";") { rawSpec = rawSpec.readN(0, len(rawSpec) - 1).toStr().trim() }
-    if len(rawSpec) >= 2 { rawSpec = rawSpec.readN(1, len(rawSpec) - 2).toStr() }
+    if len(rawSpec) >= 2 {
+        q0 = rawSpec.byteAt(0)
+        if q0 == 34 || q0 == 39 {
+            ed = 1
+            while ed < len(rawSpec) && rawSpec.byteAt(ed) != q0 { ed += 1 }
+            if ed > 1 { return rawSpec.readN(1, ed - 1).toStr() }
+        }
+        return rawSpec.readN(1, len(rawSpec) - 2).toStr()
+    }
     return rawSpec
+}
+
+func npmJoinMultilineEsm(lines: List<str>) -> List<str> {
+    out = List<str>()
+    i = 0
+    n = len(lines)
+    while i < n {
+        ln = lines[i]
+        tln = ln.trim()
+        if (tln.startsWith("import ") || tln.startsWith("export ")) && tln.contains("{") && !tln.contains("}") {
+            sb = StrBuf()
+            sb.append(tln)
+            j = i + 1
+            while j < n {
+                tj = lines[j].trim()
+                sb.append(" ")
+                sb.append(tj)
+                j += 1
+                if tj.contains("}") { break }
+            }
+            out.push(sb.str())
+            i = j
+            continue
+        }
+        out.push(ln)
+        i += 1
+    }
+    return out
 }
 
 func npmLookupDepId(depSpecToId: Map<str, int>, rawSpec: str) -> int {
@@ -387,6 +429,7 @@ class NpmGraph {
     nmDirs: List<str>
     projectRoot: str
     strictTypes: bool
+    minify: bool
     reg: TypeRegistry
     pathToId: Map<str, int>
     visiting: Map<str, int>
@@ -412,6 +455,7 @@ class NpmGraph {
         if file.exists(nm2) && nm2 != nm1 { this.nmDirs.push(nm2) }
         this.projectRoot = projectRoot
         this.strictTypes = strictTypes
+        this.minify = false
         this.reg = reg
         this.pathToId = Map<str, int>()
         this.visiting = Map<str, int>()
@@ -479,7 +523,7 @@ class NpmGraph {
                 return false
             }
         }
-        em = usEmitJs(p, src, filePath, assetBaseName(filePath))
+        em = usEmitJsWithOpts(p, src, filePath, assetBaseName(filePath), false, this.minify)
         this.modJs[id] = em.js
         this.modSegs[id] = em.smSegs
         if em.usedJsx {
@@ -587,8 +631,9 @@ class NpmGraph {
         if isJsEsm {
             this.modIsEsm[id] = 1
             this.modJs[id] = src
-            for jli in range(len(jsLines)) {
-                jtl = jsLines[jli].trim()
+            joinedJsLines = npmJoinMultilineEsm(jsLines)
+            for jli in range(len(joinedJsLines)) {
+                jtl = joinedJsLines[jli].trim()
                 if (jtl.startsWith("import ") && jtl.contains(" from ")) || jtl.startsWith("import \"") || jtl.startsWith("import '") || (jtl.startsWith("export ") && jtl.contains(" from ")) {
                     rs = npmExtractSpecFromLine(jtl)
                     if rs != "" {
@@ -764,7 +809,7 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
     genLine += 1
     dm = g.modDeps[mid]
     rewritten = npmRewriteDynamicImports(g.modJs[mid], dm)
-    lines = rewritten.split("\n")
+    lines = npmJoinMultilineEsm(rewritten.split("\n"))
     modExports = List<str>()
     impCounter = 0
     lexState = JsLexState()
@@ -796,7 +841,11 @@ func npmEmitEsmModule(g: NpmGraph, mid: int, projectRoot: str, sb: StrBuf, sm: S
         }
         if tln.startsWith("export * from ") {
             did = npmLookupDepId(dm, npmExtractSpecFromLine(tln))
-            if did >= 0 { sb.append("  Object.assign(exports, __upxReq(" + str(did) + "));\n"); genLine += 1 }
+            if did >= 0 {
+                mv = "__st" + str(impCounter); impCounter += 1
+                sb.append("  const " + mv + " = __upxReq(" + str(did) + "); for (const __k of Object.keys(" + mv + ")) { if (__k !== 'default' && __k !== '__esModule') exports[__k] = " + mv + "[__k]; }\n")
+                genLine += 1
+            }
             continue
         }
         if tln.startsWith("export {") && tln.contains(" from ") {
@@ -951,6 +1000,7 @@ func npmWriteHtmlFromTemplate(htmlTemplate: str, outDir: str, jsBase: str, cssBa
 func npmLinkWebApp(entry: str, outDir: str, projectRoot: str, sourceMap: bool, minify: bool, gzipOut: bool, inlineLimit: int, htmlTemplate: str, publicDir: str, strictTypes: bool, reg: TypeRegistry) -> NpmLinkResult {
     res = NpmLinkResult()
     g = NpmGraph(projectRoot, strictTypes, reg)
+    g.minify = minify
     entryId = g.walk(entry)
     if g.errMsg != "" || entryId < 0 {
         res.errMsg = g.errMsg; res.diags = g.diags; return res

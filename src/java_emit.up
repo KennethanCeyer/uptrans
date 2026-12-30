@@ -11,7 +11,7 @@ import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv, usFlagSide from upx_ast
 import UsParser from upx_parser
 import thSplitTopLevel from type_helpers
-import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName, emitStaticTypeSize from emit_common
+import EmitScope, emitEscapeQuotedStr, emitCapitalize, emitStemFromPath, emitIsUpperStart, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatJavaTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName, emitStaticTypeSize, emitSplitRegexLit from emit_common
 
 class JavaEmitResult {
     ok: bool
@@ -2400,7 +2400,17 @@ class JavaEmitter {
             this.w("("); this.emitExpr(n.a); this.w(").join()"); return
         }
         if k == UsNode.RegexLit {
-            this.w("java.util.regex.Pattern.compile(" + emitEscapeQuotedStr(n.s1) + ")"); return
+            rxParts = emitSplitRegexLit(n.s1)
+            rxPat = rxParts[0]
+            rxFlags = rxParts[1]
+            jFlags = List<str>()
+            if rxFlags.contains("i") { jFlags.push("java.util.regex.Pattern.CASE_INSENSITIVE") }
+            if rxFlags.contains("m") { jFlags.push("java.util.regex.Pattern.MULTILINE") }
+            if rxFlags.contains("s") { jFlags.push("java.util.regex.Pattern.DOTALL") }
+            if len(jFlags) > 0 {
+                this.w("java.util.regex.Pattern.compile(" + emitEscapeQuotedStr(rxPat) + ", " + jFlags.join(" | ") + ")"); return
+            }
+            this.w("java.util.regex.Pattern.compile(" + emitEscapeQuotedStr(rxPat) + ")"); return
         }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
         if k == UsNode.AssignExpr {

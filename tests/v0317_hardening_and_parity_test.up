@@ -1,0 +1,275 @@
+# Comprehensive uptrans v0.3.17 hardening & parity tests:
+# - Strict JS ===/!==, saturating int/uint64 casts, __upxToStr, Frozen<T> coercion, Simd<elem, lanes> checks
+# - Receiver method dispatch isolation (no cross-class hijacking)
+# - Lazy __upxEntries on infinite Side<T>, __UpxPtr 64-bit/zero/readStrN, Bytes/ByteBuf OOB E_BOUNDS
+# - sync.rwlock*, json.stringify(Map), UpQuery large min/max without stack overflow
+# - npm_linker side-effect imports, multi-line ESM imports, export * preserving default/__esModule, minify
+# - iOS bridge short aliases (u32/i16/u16/i8/u8), Android bridge short boundary, Swift ForCStyle break, RegexLit stripping
+# - TypeChecker SetLit/MatchExpr & Lexer BigInt literals
+
+import file
+import os
+import path
+import process
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgramWeb from upx_types
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+import npmExtractSpecFromLine, npmLinkWebApp from npm_linker
+import iosGenerateNativeIr from ios_bridge
+import androidIsJniBoundaryType from android_bridge
+
+func v317RunNode(jsCode: str) -> str {
+    tmp = path.join(file.tempDir(), "uptrans_v317_" + str(os.pid()) + "_" + str(len(jsCode)) + ".mjs")
+    _ = file.writeAll(tmp, jsCode)
+    res = process.run(["node", tmp], "", "", 15000)
+    if file.exists(tmp) { _ = file.remove(tmp) }
+    assertEq(res.code(), 0)
+    return res.stdout().trim()
+}
+
+test "v0.3.17 JS runtime: saturating int/uint64, __upxToStr, Frozen coercion, Simd<elem,lanes>, recv isolation, lazy entries, Bytes OOB, rwlock & json Map" {
+    src = """
+import math
+import bytes
+import sync
+import json
+
+class Box {
+    val: int
+    func init(v: int) { this.val = v }
+    func double() -> int { return this.val * 2 }
+    func toStr() -> str { return "Box(" + str(this.val) + ")" }
+}
+
+func str.double() -> str { return this + this }
+
+side func naturals() -> int {
+    i = 0
+    while true {
+        down i
+        i += 1
+    }
+}
+
+func freezeList(xs: List<int>) -> Frozen<List<int>> {
+    return xs
+}
+
+func main() {
+    # 1. Saturating float -> int / uint64 (no NaN or RangeError)
+    nanV = 0.0 / 0.0
+    infV = 1.0 / 0.0
+    ninfV = -1.0 / 0.0
+    print(str(int(nanV)) + "," + str(nanV as uint64) + "," + str(ninfV as uint64) + "," + str(infV > 0.0))
+
+    # 2. Custom toStr via str(x)
+    b = Box(21)
+    print(str(b))
+
+    # 3. Receiver dispatch must NOT hijack Box.double()
+    print(str(b.double()) + "," + "hi".double())
+
+    # 4. Lazy __upxEntries on infinite Side<int>
+    s = naturals()
+    acc = 0
+    for idx, val in s {
+        acc += idx * 10 + val
+        if idx == 3 { break }
+    }
+    print("lazy=" + str(acc))
+
+    # 5. Simd<elem, lanes> type check precision + 8/16-bit int lanes
+    v4 = Simd<float32, 4>(1.0, 2.0, 3.0, 4.0)
+    v2 = Simd<float64, 2>(1.0, 2.0)
+    print(str(v4 is Simd<float32, 4>) + "," + str(v4 is Simd<float64, 2>) + "," + str(v2 is Simd<float64, 2>))
+
+    # 6. Ptr 64-bit read/write + zero + readStrN & Bytes OOB E_BOUNDS
+    buf = bytes.alloc(16)
+    p = buf.ptr()
+    p.writeI64(0, 123456789)
+    p.writeU64(8, 987654321)
+    r64 = p.readI64(0)
+    u64 = p.readU64(8)
+    p.zero(8)
+    z64 = p.readI64(0)
+    oobCaught = false
+    try {
+        _ = buf.get(99)
+    } catch e {
+        oobCaught = true
+    }
+    print(str(r64) + "," + str(u64) + "," + str(z64) + "," + str(oobCaught))
+
+    # 7. sync.rwlock handle & json.stringify(Map)
+    rw = sync.rwlockNew()
+    sync.rwlockReadLock(rw)
+    sync.rwlockUnlock(rw)
+    sync.rwlockWriteLock(rw)
+    sync.rwlockUnlock(rw)
+    sync.rwlockFree(rw)
+    m = Map<str, int>()
+    m["a"] = 1
+    m["b"] = 2
+    print(json.stringify(m))
+
+    # 8. Frozen<T> coercion enforces immutability
+    fl = freezeList([1, 2, 3])
+    frzCaught = false
+    try {
+        fl.push(4)
+    } catch e {
+        frzCaught = true
+    }
+    print("frz=" + str(frzCaught))
+
+    # 9. Dynamic receiver dispatch + MultiAssign duplicate var + Simd<i8,8>/Simd<i16,4> + UpQuery min/max
+    dynS: unknown = "ok"
+    a, a = (1, 2)
+    v8 = Simd<int8, 8>(1, 2, 3, 4, 5, 6, 7, 8)
+    v16 = Simd<int16, 4>(10, 20, 30, 40)
+    q = from x in [5, 1, 9, 3] group x by (x > 2) into g select (g.min(), g.max())
+    print(dynS.double() + "," + str(a) + "," + str(v8 is Simd<int8, 8>) + "," + str(v16 is Simd<int16, 4>) + "," + str(len(q)))
+}
+"""
+    p = UsParser(src, "v317_rt.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "v317_rt.up", "v317_rt.js")
+    assertTrue(em.js.contains("=== 3"))
+    out = v317RunNode(em.js)
+    lines = out.split("\n")
+    assertEq(lines[0], "0,0,0,true")
+    assertEq(lines[1], "Box(21)")
+    assertEq(lines[2], "42,hihi")
+    assertEq(lines[3], "lazy=66")
+    assertEq(lines[4], "true,false,true")
+    assertEq(lines[5], "123456789,987654321,0,true")
+    assertTrue(lines[6].contains("\"a\":1"))
+    assertTrue(lines[6].contains("\"b\":2"))
+    assertEq(lines[7], "frz=true")
+    assertEq(lines[8], "okok,2,true,true,2")
+}
+
+test "v0.3.17 npm_linker: side-effect imports, multi-line ESM, export * preserving default, and minify" {
+    assertEq(npmExtractSpecFromLine("import \"./polyfill.js\";"), "./polyfill.js")
+    assertEq(npmExtractSpecFromLine("import './side.js'"), "./side.js")
+    assertEq(npmExtractSpecFromLine("import { a } from './m.js';"), "./m.js")
+    assertEq(npmExtractSpecFromLine("const x = 1;"), "")
+
+    tmp = path.join(file.tempDir(), "uptrans_v317_npm_" + str(os.pid()))
+    srcDir = path.join(tmp, "src")
+    _ = file.mkdirAll(srcDir)
+    _ = file.writeAll(path.join(srcDir, "side.js"), "globalThis.__SIDE_RAN = true;\nexport const sideFlag = 1;\n")
+    _ = file.writeAll(path.join(srcDir, "star_dep.js"), "export default 'DEP_DEF';\nexport const alpha = 10;\nexport const beta = 20;\n")
+    _ = file.writeAll(path.join(srcDir, "reexp.js"), "export default 'OWN_DEF';\nexport * from './star_dep.js';\n")
+    _ = file.writeAll(path.join(srcDir, "entry.mjs"), """import './side.js';
+import {
+  alpha,
+  beta
+} from './reexp.js';
+import ownDef from './reexp.js';
+console.log(String(globalThis.__SIDE_RAN) + ',' + ownDef + ',' + String(alpha + beta));
+""")
+    reg = TypeRegistry()
+    res = npmLinkWebApp(path.join(srcDir, "entry.mjs"), path.join(tmp, "dist"), tmp, false, true, false, 4096, "", "", false, reg)
+    assertTrue(res.ok)
+    runR = process.run(["node", res.outJsPath], "", "", 15000)
+    assertEq(runR.code(), 0)
+    assertEq(runR.stdout().trim(), "true,OWN_DEF,30")
+    _ = file.removeAll(tmp)
+}
+
+test "v0.3.17 Swift/Java/iOS/Android emitters + TypeChecker SetLit/MatchExpr + BigInt lexer" {
+    # iOS bridge short aliases u32/i16/u16/i8/u8 produce valid sext/zext/trunc IR
+    names = ["fnShort"]
+    rets = ["u16"]
+    pts = List<List<str>>()
+    pts.push(["u32", "i16", "u16", "i8", "u8"])
+    ir = iosGenerateNativeIr(names, rets, pts)
+    assertTrue(ir.contains("zext i32 %cp0 to i64"))
+    assertTrue(ir.contains("sext i16 %cp1 to i64"))
+    assertTrue(ir.contains("zext i16 %cp2 to i64"))
+    assertTrue(ir.contains("sext i8 %cp3 to i64"))
+    assertTrue(ir.contains("zext i8 %cp4 to i64"))
+    assertTrue(ir.contains("trunc i64 %ures to i16"))
+    assertTrue(androidIsJniBoundaryType("short"))
+
+    # Swift ForCStyle avoids defer (does not execute step on break) & strips regex slashes/flags & safe int(float)
+    swSrc = """
+func findFirst(n: int, d: float) -> int {
+    let idx = int(d)
+    for (let i = 0; i < n; i += 1) {
+        if i == 3 { idx = i; break }
+    }
+    for (let j = 0; j < 2;) {
+        j += 1
+    }
+    const rx = /hello\\d+/ims
+    const rx2 = /plain/
+    return idx
+}
+"""
+    sw = uptransEmitSwift(swSrc, "v317_sw.upx", "")
+    assertTrue(sw.ok)
+    assertFalse(sw.swift.contains("defer {"))
+    assertTrue(sw.swift.contains("options: [.caseInsensitive, .anchorsMatchLines, .dotMatchesLineSeparators]"))
+    assertTrue(sw.swift.contains("__d.isNaN"))
+    assertFalse(sw.swift.contains("/hello"))
+
+    # Java RegexLit strips slashes & maps flags
+    jv = uptransEmitJava(swSrc, "v317_sw.upx", "dev.test", "V317Sw", false)
+    assertTrue(jv.ok)
+    assertTrue(jv.java.contains("Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.MULTILINE | java.util.regex.Pattern.DOTALL"))
+    assertFalse(jv.java.contains("\"/hello"))
+
+    # TypeChecker SetLit & MatchExpr (with type arm, guard, block body, union return) + JS BigInt literal lexer
+    tcSrc = """
+func testTypes(x: int | str) -> int | str {
+    s = {1, 2, 3}
+    y = match x {
+        v: int if v > 0 => {
+            z = v + 1
+            z
+        }
+        sVal: str => sVal
+        other => 20
+    }
+    _ = s.len()
+    return y
+}
+"""
+    ptc = UsParser(tcSrc, "v317_tc.up")
+    ptc.parseProgram()
+    assertEq(len(ptc.errs), 0)
+    reg = TypeRegistry()
+    diags = usCheckProgramWeb(ptc, reg)
+    assertEq(len(diags), 0)
+
+    # jsTypeCheckCond for Json / UpFlow / Side / Chan / Pipe / FlowGroup / CancelToken + Simd<i32,4>
+    chkSrc = """
+func chkHandles(v: unknown) -> bool {
+    return (v is Json) || (v is UpFlow) || (v is Side) || (v is Chan) || (v is Pipe) || (v is FlowGroup) || (v is CancelToken) || (v is Simd<uint32, 4>) || (v is Simd<int16, 4>) || (v is Simd<byte, 8>)
+}
+"""
+    pChk = UsParser(chkSrc, "v317_chk.up")
+    pChk.parseProgram()
+    emChk = usEmitJs(pChk, chkSrc, "v317_chk.up", "v317_chk.js")
+    assertTrue(emChk.js.contains("_upxJson === true"))
+    assertTrue(emChk.js.contains("instanceof __UpxFlow"))
+    assertTrue(emChk.js.contains("_upxSide === true"))
+    assertTrue(emChk.js.contains("instanceof __UpxChan"))
+    assertTrue(emChk.js.contains("instanceof __UpxPipe"))
+    assertTrue(emChk.js.contains("instanceof __UpxFlowGroup"))
+    assertTrue(emChk.js.contains("instanceof __UpxCancelToken"))
+
+    biSrc = "export const bigA = 12345678901234567890n; export const bigH = 0xffn;\n"
+    pbi = UsParser(biSrc, "v317_bi.upx")
+    pbi.parseProgram()
+    assertEq(len(pbi.errs), 0)
+    embi = usEmitJs(pbi, biSrc, "v317_bi.upx", "v317_bi.js")
+    assertTrue(embi.js.contains("12345678901234567890n"))
+    assertTrue(embi.js.contains("0xffn"))
+}

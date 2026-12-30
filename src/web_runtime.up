@@ -59,6 +59,7 @@ function __upxSide(gen) {
   let _peeked = null;
   const _ensure = () => { if (_peeked === null) _peeked = gen.next(); return _peeked; };
   return {
+    _upxSide: true,
     done() { return !!_ensure().done; },
     next() { const r = _peeked !== null ? _peeked : gen.next(); _peeked = null; return r; },
     [Symbol.iterator]() { return { next: () => this.next() }; }
@@ -187,7 +188,7 @@ function __upxEntries(x) {
   if (typeof x === 'string' || x instanceof Set) return Array.from(x).entries();
   if (typeof x.entries === 'function') return x.entries();
   if (typeof x === 'object' && typeof x[Symbol.iterator] !== 'function') return Object.entries(x);
-  return Array.from(x).entries();
+  return (function*() { let __i = 0; for (const __v of x) yield [__i++, __v]; })();
 }
 function __upxIter(x) {
   if (x == null) return [];
@@ -210,8 +211,21 @@ function __upxFreeze(x) {
   }
   return Object.freeze(x);
 }
+function __upxToInt(v) {
+  const n = Number(v);
+  if (Number.isNaN(n)) return 0;
+  if (n >= 9223372036854775807) return 9223372036854775807;
+  if (n <= -9223372036854775808) return -9223372036854775808;
+  return Math.trunc(n);
+}
+function __upxToUint64(v) {
+  const n = Number(v);
+  if (Number.isNaN(n) || n === -Infinity) return 0;
+  if (n === Infinity) return 18446744073709551615;
+  return Number(BigInt.asUintN(64, BigInt(Math.trunc(n))));
+}
 function __upxCastInt(v, bits, signed) {
-  const n = Math.trunc(Number(v));
+  const n = __upxToInt(v);
   if (bits === 4) return signed ? (((n & 15) ^ 8) - 8) : (n & 15);
   if (bits === 8) return signed ? (((n & 255) ^ 128) - 128) : (n & 255);
   if (bits === 16) return signed ? (((n & 65535) ^ 32768) - 32768) : (n & 65535);
@@ -412,7 +426,7 @@ class __UpxSimd {
     });
     return _self;
   }
-  _norm(x) { const n = Number(x); if (this._isInt) { const ni = Number.isFinite(n) ? n : 0; return this._bits === 32 ? (ni | 0) : Math.trunc(ni); } return this._bits === 32 ? Math.fround(n) : n; }
+  _norm(x) { const n = Number(x); if (this._isInt) { const ni = Number.isFinite(n) ? n : 0; if (this._bits === 8) return ((ni & 255) ^ 128) - 128; if (this._bits === 16) return ((ni & 65535) ^ 32768) - 32768; return this._bits === 32 ? (ni | 0) : Math.trunc(ni); } return this._bits === 32 ? Math.fround(n) : n; }
   _chk(o) { if (!o || !o._upxSimd || o._v.length !== this._v.length) throw new RangeError('E_BOUNDS: Simd lane count mismatch'); }
   __upxFreezeSelf() { this._frozen = true; }
   __upxFreezeClone() { return new __UpxSimd(this._v, this._isInt, this._bits, true); }
@@ -633,6 +647,7 @@ func webUpJsonWrapJs() -> str {
     return """
 function __upxJsonWrap(v) {
   const o = {
+    _upxJson: true,
     _v: v,
     isValid() { return this._v !== undefined; },
     isNull() { return this._v === null || this._v === undefined; },
@@ -690,20 +705,42 @@ class __UpxPtr {
   writeI8(i, v) { this._dv.setInt8(i, v); }
   readU16(i) { return this._dv.getUint16(i, true); }
   writeU16(i, v) { this._dv.setUint16(i, v, true); }
+  readU16Le(i) { return this._dv.getUint16(i, true); }
+  writeU16Le(i, v) { this._dv.setUint16(i, v, true); }
   readU16Be(i) { return this._dv.getUint16(i, false); }
   writeU16Be(i, v) { this._dv.setUint16(i, v, false); }
   readI16(i) { return this._dv.getInt16(i, true); }
   writeI16(i, v) { this._dv.setInt16(i, v, true); }
+  readI16Le(i) { return this._dv.getInt16(i, true); }
+  writeI16Le(i, v) { this._dv.setInt16(i, v, true); }
   readU32(i) { return this._dv.getUint32(i, true); }
-  writeU32(i, v) { this._dv.setUint32(i, v, true); }
+  writeU32(i, v) { this._dv.setUint32(i, v >>> 0, true); }
+  readU32Le(i) { return this._dv.getUint32(i, true); }
+  writeU32Le(i, v) { this._dv.setUint32(i, v >>> 0, true); }
   readU32Be(i) { return this._dv.getUint32(i, false); }
   writeU32Be(i, v) { this._dv.setUint32(i, v >>> 0, false); }
   readI32(i) { return this._dv.getInt32(i, true); }
-  writeI32(i, v) { this._dv.setInt32(i, v, true); }
+  writeI32(i, v) { this._dv.setInt32(i, v | 0, true); }
+  readI32Le(i) { return this._dv.getInt32(i, true); }
+  writeI32Le(i, v) { this._dv.setInt32(i, v | 0, true); }
+  readI64(i) { return Number(this._dv.getBigInt64(i, true)); }
+  writeI64(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(Number(v))), true); }
+  readI64Le(i) { return Number(this._dv.getBigInt64(i, true)); }
+  writeI64Le(i, v) { this._dv.setBigInt64(i, BigInt(Math.trunc(Number(v))), true); }
+  readU64(i) { return Number(this._dv.getBigUint64(i, true)); }
+  writeU64(i, v) { this._dv.setBigUint64(i, BigInt.asUintN(64, BigInt(Math.trunc(Number(v)))), true); }
+  readU64Le(i) { return Number(this._dv.getBigUint64(i, true)); }
+  writeU64Le(i, v) { this._dv.setBigUint64(i, BigInt.asUintN(64, BigInt(Math.trunc(Number(v)))), true); }
   readF32(i) { return this._dv.getFloat32(i, true); }
   writeF32(i, v) { this._dv.setFloat32(i, v, true); }
+  readF32Le(i) { return this._dv.getFloat32(i, true); }
+  writeF32Le(i, v) { this._dv.setFloat32(i, v, true); }
   readF64(i) { return this._dv.getFloat64(i, true); }
   writeF64(i, v) { this._dv.setFloat64(i, v, true); }
+  readF64Le(i) { return this._dv.getFloat64(i, true); }
+  writeF64Le(i, v) { this._dv.setFloat64(i, v, true); }
+  readStrN(n) { const cnt = Math.max(0, Math.min(this.len(), n | 0)); const sub = this._u8.subarray(this._off, this._off + cnt); return typeof TextDecoder !== 'undefined' ? new TextDecoder().decode(sub) : String.fromCharCode(...sub); }
+  zero(n) { const cnt = n === undefined ? this.len() : Math.max(0, Math.min(this.len(), n | 0)); this._u8.fill(0, this._off, this._off + cnt); }
 }
 class __UpxBytes {
   constructor(src) {
@@ -711,8 +748,8 @@ class __UpxBytes {
     this._dv = new DataView(this._u8.buffer, this._u8.byteOffset, this._u8.byteLength);
     this._frozen = false;
     const _self = new Proxy(this, {
-      get(t, p) { if (typeof p === 'string' && /^\d+$/.test(p)) return t._u8[Number(p)] | 0; let v = t[p]; if (v === undefined && typeof p === 'string' && p.includes('_')) v = t[p.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase())]; return typeof v === 'function' ? (...a) => { const res = v.apply(t, a); return res === t ? _self : res; } : v; },
-      set(t, p, v) { if (typeof p === 'string' && /^\d+$/.test(p)) { t._chk(); t._u8[Number(p)] = v & 255; return true; } t[p] = v; return true; }
+      get(t, p) { if (typeof p === 'string' && /^-?\d+$/.test(p)) { const i = Number(p); if (i < 0 || i >= t._u8.length) throw new RangeError('E_BOUNDS'); return t._u8[i] | 0; } let v = t[p]; if (v === undefined && typeof p === 'string' && p.includes('_')) v = t[p.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase())]; return typeof v === 'function' ? (...a) => { const res = v.apply(t, a); return res === t ? _self : res; } : v; },
+      set(t, p, v) { if (typeof p === 'string' && /^-?\d+$/.test(p)) { t._chk(); const i = Number(p); if (i < 0 || i >= t._u8.length) throw new RangeError('E_BOUNDS'); t._u8[i] = v & 255; return true; } t[p] = v; return true; }
     });
     return _self;
   }
@@ -723,8 +760,8 @@ class __UpxBytes {
   isEmpty() { return this._u8.byteLength === 0; }
   is_empty() { return this._u8.byteLength === 0; }
   ptr() { return new __UpxPtr(this._u8, 0, this); }
-  get(i) { return this._u8[i] | 0; }
-  set(i, v) { this._chk(); this._u8[i] = v & 255; return this; }
+  get(i) { const idx = i | 0; if (idx < 0 || idx >= this._u8.length) throw new RangeError('E_BOUNDS'); return this._u8[idx] | 0; }
+  set(i, v) { this._chk(); const idx = i | 0; if (idx < 0 || idx >= this._u8.length) throw new RangeError('E_BOUNDS'); this._u8[idx] = v & 255; return this; }
   fill(v) { this._chk(); this._u8.fill(v & 255); return this; }
   equals(o) { const u = o && o._u8 ? o._u8 : o; if (!u || u.length !== this._u8.length) return false; for (let i = 0; i < u.length; i++) if (u[i] !== this._u8[i]) return false; return true; }
   copyFrom(doff, src, soff, n) { this._chk(); const u = src && src._u8 ? src._u8 : src; this._u8.set(u.subarray(soff, soff + n), doff); return this; }
@@ -795,8 +832,8 @@ class __UpxByteBuf {
   constructor(cap = 64) {
     this._b = []; this._cap = Math.max(16, cap | 0); this._frozen = false;
     const _self = new Proxy(this, {
-      get(t, p) { if (typeof p === 'string' && /^\d+$/.test(p)) return t._b[Number(p)] | 0; let v = t[p]; if (v === undefined && typeof p === 'string' && p.includes('_')) v = t[p.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase())]; return typeof v === 'function' ? (...a) => { const res = v.apply(t, a); return res === t ? _self : res; } : v; },
-      set(t, p, v) { if (typeof p === 'string' && /^\d+$/.test(p)) { t._chk(); t._b[Number(p)] = v & 255; return true; } t[p] = v; return true; }
+      get(t, p) { if (typeof p === 'string' && /^-?\d+$/.test(p)) { const i = Number(p); if (i < 0 || i >= t._b.length) throw new RangeError('E_BOUNDS'); return t._b[i] | 0; } let v = t[p]; if (v === undefined && typeof p === 'string' && p.includes('_')) v = t[p.replace(/_([a-z0-9])/g, (_, ch) => ch.toUpperCase())]; return typeof v === 'function' ? (...a) => { const res = v.apply(t, a); return res === t ? _self : res; } : v; },
+      set(t, p, v) { if (typeof p === 'string' && /^-?\d+$/.test(p)) { t._chk(); const i = Number(p); if (i < 0 || i >= t._b.length) throw new RangeError('E_BOUNDS'); t._b[i] = v & 255; return true; } t[p] = v; return true; }
     });
     return _self;
   }
@@ -815,8 +852,8 @@ class __UpxByteBuf {
   clear() { this._chk(); this._b.length = 0; return this; }
   reserve(n) { this._chk(); if (this._b.length + n > this._cap) this._cap = this._b.length + n; return this; }
   truncate(n) { this._chk(); const l = Math.max(0, Math.min(this._b.length, n | 0)); this._b.length = l; return this; }
-  get(i) { return this._b[i] | 0; }
-  set(i, v) { this._chk(); this._b[i] = v & 255; return this; }
+  get(i) { const idx = i | 0; if (idx < 0 || idx >= this._b.length) throw new RangeError('E_BOUNDS'); return this._b[idx] | 0; }
+  set(i, v) { this._chk(); const idx = i | 0; if (idx < 0 || idx >= this._b.length) throw new RangeError('E_BOUNDS'); this._b[idx] = v & 255; return this; }
   push(v) { this._chk(); this._b.push(v & 255); return this; }
   pushU8(v) { this._chk(); this._b.push(v & 255); return this; }
   pushBytes(b) { this._chk(); const u = b && b._u8 ? b._u8 : b; for (let i = 0; i < u.length; i++) this._b.push(u[i]); return this; }
@@ -905,7 +942,7 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake({ nowSec: () => Math.trunc(Date.now() / 1000), nowMs: () => Math.trunc(Date.now()), nowUs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1000), nowNs: () => Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6), sinceMs: (t0) => Math.max(0, Math.trunc(Date.now()) - t0), sinceNs: (t0) => Math.max(0, Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1e6) - t0), sleepMs: () => {}, sleepSec: () => {} });\n"
     }
     if modName == "json" {
-        return "const " + alias + " = __upxSnake({ parse: (s) => __upxJsonWrap(JSON.parse(s)), object: () => __upxJsonWrap({}), array: () => __upxJsonWrap([]), quote: (s) => JSON.stringify(String(s)), escape: (s) => JSON.stringify(String(s)).slice(1, -1), stringify: (x) => JSON.stringify(x && x._v !== undefined ? x._v : x) });\n"
+        return "const " + alias + " = __upxSnake({ parse: (s) => __upxJsonWrap(JSON.parse(s)), object: () => __upxJsonWrap({}), array: () => __upxJsonWrap([]), quote: (s) => JSON.stringify(String(s)), escape: (s) => JSON.stringify(String(s)).slice(1, -1), stringify: (x) => { if (x && x._v !== undefined) return JSON.stringify(x._v); if (x && (x.__upxIsMap || x instanceof Map)) { const o = {}; for (const [k, v] of x.entries()) o[String(k)] = v; return JSON.stringify(o); } return JSON.stringify(x); } });\n"
     }
     if modName == "csv" {
         return "const " + alias + " = __upxSnake((() => { const parseDelim = (s, d) => { const rows = []; let row = [], cur = '', inQ = false; const str = String(s); for (let i = 0; i < str.length; i++) { const ch = str[i]; if (inQ) { if (ch === '\"' && str[i + 1] === '\"') { cur += '\"'; i++; } else if (ch === '\"') { inQ = false; } else { cur += ch; } } else if (ch === '\"') { inQ = true; } else if (ch === d) { row.push(cur); cur = ''; } else if (ch === '\\r') { if (str[i + 1] === '\\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; } else if (ch === '\\n') { row.push(cur); rows.push(row); row = []; cur = ''; } else { cur += ch; } } if (cur.length > 0 || row.length > 0) { row.push(cur); rows.push(row); } return __upxJsonWrap(rows); }; const parseRecs = (s, d) => { const rows = parseDelim(s, d)._v; if (rows.length < 2) return __upxJsonWrap([]); const hdr = rows[0], out = []; for (let i = 1; i < rows.length; i++) { const o = {}; for (let j = 0; j < hdr.length; j++) o[hdr[j]] = j < rows[i].length ? rows[i][j] : ''; out.push(o); } return __upxJsonWrap(out); }; const serDelim = (j, d) => { const rows = j && j._v !== undefined ? j._v : j; if (!Array.isArray(rows)) return ''; return rows.map((r) => (Array.isArray(r) ? r : []).map((cell) => { const cs = String(cell ?? ''); return (cs.includes(d) || cs.includes('\"') || cs.includes('\\n')) ? '\"' + cs.replace(/\"/g, '\"\"') + '\"' : cs; }).join(d)).join('\\n'); }; return { parse: (s, d = ',') => parseDelim(s, d), parseRecords: (s, d = ',') => parseRecs(s, d), parseTsv: (s) => parseDelim(s, '\\t'), stringify: (j, d = ',') => serDelim(j, d), stringifyTsv: (j) => serDelim(j, '\\t') }; })());\n"
@@ -962,7 +999,7 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake({ sleepMs: (_ms) => {}, spawn: () => 0, join: () => 0 });\n"
     }
     if modName == "sync" {
-        return "const " + alias + " = __upxSnake((() => { let _nh = 1; const _mtx = new Map(); const _atm = new Map(); return { mutex: () => { const id = _nh++; const m = __upxSnake({ lock: () => { _mtx.set(id, true); }, unlock: () => { _mtx.set(id, false); }, [Symbol.toPrimitive]: () => id }); _mtx.set(id, false); _mtx.set(m, id); return m; }, mutexLock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, true); }, mutexUnlock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, false); }, mutexFree: (h) => { if (typeof h !== 'number' && _mtx.has(h)) { const id = _mtx.get(h); _mtx.delete(h); _mtx.delete(id); } else { _mtx.delete(h); } }, atomicNew: (v = 0) => { const id = _nh++; _atm.set(id, Math.trunc(v)); return id; }, atomicLoad: (h) => _atm.has(h) ? _atm.get(h) : 0, atomicStore: (h, v) => { if (_atm.has(h)) _atm.set(h, Math.trunc(v)); }, atomicAdd: (h, d) => { const nv = (_atm.get(h) ?? 0) + Math.trunc(d); _atm.set(h, nv); return nv; }, atomicCas: (h, exp, des) => { if (_atm.get(h) === Math.trunc(exp)) { _atm.set(h, Math.trunc(des)); return true; } return false; }, atomicFree: (h) => { _atm.delete(h); }, rwLock: () => __upxSnake({ rlock: () => {}, runlock: () => {}, wlock: () => {}, wunlock: () => {} }), waitGroup: () => { let _n = 0; return __upxSnake({ add: (d = 1) => { _n += d; }, done: () => { _n = Math.max(0, _n - 1); }, wait: () => {} }); }, once: () => { let _d = false; return __upxSnake({ run: (fn) => { if (!_d) { _d = true; fn(); } } }); } }; })());\n"
+        return "const " + alias + " = __upxSnake((() => { let _nh = 1; const _mtx = new Map(); const _atm = new Map(); const _rw = new Map(); return { mutex: () => { const id = _nh++; const m = __upxSnake({ lock: () => { _mtx.set(id, true); }, unlock: () => { _mtx.set(id, false); }, [Symbol.toPrimitive]: () => id }); _mtx.set(id, false); _mtx.set(m, id); return m; }, mutexLock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, true); }, mutexUnlock: (h) => { const id = _mtx.has(h) ? (typeof h === 'number' ? h : _mtx.get(h)) : -1; if (!_mtx.has(id)) throw new Error('E_INVALID_HANDLE'); _mtx.set(id, false); }, mutexFree: (h) => { if (typeof h !== 'number' && _mtx.has(h)) { const id = _mtx.get(h); _mtx.delete(h); _mtx.delete(id); } else { _mtx.delete(h); } }, rwlockNew: () => { const id = _nh++; _rw.set(id, 0); return id; }, rwlock: () => { const id = _nh++; _rw.set(id, 0); return id; }, rwlockReadLock: (h) => { if (!_rw.has(h)) throw new Error('E_INVALID_HANDLE'); _rw.set(h, (_rw.get(h) || 0) + 1); }, rwlockWriteLock: (h) => { if (!_rw.has(h)) throw new Error('E_INVALID_HANDLE'); _rw.set(h, -1); }, rwlockUnlock: (h) => { if (!_rw.has(h)) throw new Error('E_INVALID_HANDLE'); _rw.set(h, 0); }, rwlockFree: (h) => { _rw.delete(h); }, atomicNew: (v = 0) => { const id = _nh++; _atm.set(id, Math.trunc(v)); return id; }, atomicLoad: (h) => _atm.has(h) ? _atm.get(h) : 0, atomicStore: (h, v) => { if (_atm.has(h)) _atm.set(h, Math.trunc(v)); }, atomicAdd: (h, d) => { const nv = (_atm.get(h) ?? 0) + Math.trunc(d); _atm.set(h, nv); return nv; }, atomicCas: (h, exp, des) => { if (_atm.get(h) === Math.trunc(exp)) { _atm.set(h, Math.trunc(des)); return true; } return false; }, atomicFree: (h) => { _atm.delete(h); }, rwLock: () => __upxSnake({ rlock: () => {}, runlock: () => {}, wlock: () => {}, wunlock: () => {} }), waitGroup: () => { let _n = 0; return __upxSnake({ add: (d = 1) => { _n += d; }, done: () => { _n = Math.max(0, _n - 1); }, wait: () => {} }); }, once: () => { let _d = false; return __upxSnake({ run: (fn) => { if (!_d) { _d = true; fn(); } } }); } }; })());\n"
     }
     if modName == "sys" {
         return "const " + alias + " = __upxSnake({ platform: () => (typeof process !== 'undefined' && process.platform) ? (process.platform === 'win32' ? 'windows' : (process.platform === 'darwin' ? 'macos' : process.platform)) : 'web', os: () => (typeof process !== 'undefined' && process.platform) ? (process.platform === 'win32' ? 'windows' : (process.platform === 'darwin' ? 'macos' : process.platform)) : 'web', arch: () => (typeof process !== 'undefined' && process.arch) ? (process.arch === 'x64' ? 'x86_64' : (process.arch === 'arm64' ? 'aarch64' : process.arch)) : 'wasm', cwd: () => (typeof process !== 'undefined' && process.cwd) ? process.cwd() : '/', tempDir: () => (typeof process !== 'undefined' && process.env && (process.env.TMPDIR || process.env.TEMP || process.env.TMP)) ? (process.env.TMPDIR || process.env.TEMP || process.env.TMP) : '/tmp', args: () => (typeof process !== 'undefined' && Array.isArray(process.argv)) ? process.argv.slice() : [], cpuCount: () => 1, cpuTimeUs: () => (typeof process !== 'undefined' && process.cpuUsage) ? (() => { const u = process.cpuUsage(); return Math.trunc((u.user || 0) + (u.system || 0)); })() : Math.trunc((typeof performance !== 'undefined' ? performance.now() : Date.now()) * 1000), pid: () => (typeof process !== 'undefined' && process.pid) ? process.pid : 1, rssBytes: () => (typeof process !== 'undefined' && process.memoryUsage) ? process.memoryUsage().rss : 0, pageSize: () => 4096, exit: (c = 0) => { if (typeof process !== 'undefined' && process.exit) process.exit(c); } });\n"
@@ -980,7 +1017,7 @@ func webUpStdModJs(modName: str, alias: str) -> str {
         return "const " + alias + " = __upxSnake({ popcount: __upxCountOnes, clz: __upxLeadingZeros, ctz: __upxTrailingZeros, rotl: __upxRotateLeft, rotr: __upxRotateRight, bswap32: (x) => { const u = x >>> 0; return (((u & 255) << 24) | (((u >>> 8) & 255) << 16) | (((u >>> 16) & 255) << 8) | ((u >>> 24) & 255)) >>> 0; }, bswap64: __upxSwapBytes, get: (x, b) => ((BigInt.asUintN(64, BigInt(Math.trunc(x))) >> BigInt(b & 63)) & 1n) !== 0n, set: (x, b) => Number(BigInt.asIntN(64, BigInt.asUintN(64, BigInt(Math.trunc(x))) | (1n << BigInt(b & 63)))), clear: (x, b) => Number(BigInt.asIntN(64, BigInt.asUintN(64, BigInt(Math.trunc(x))) & ~(1n << BigInt(b & 63)))), toggle: (x, b) => Number(BigInt.asIntN(64, BigInt.asUintN(64, BigInt(Math.trunc(x))) ^ (1n << BigInt(b & 63)))), extract: (x, off, w) => { if (off < 0 || off >= 64 || w <= 0) return 0; const s = BigInt.asUintN(64, BigInt(Math.trunc(x))) >> BigInt(off); return w >= 64 ? Number(BigInt.asIntN(64, s)) : Number(BigInt.asIntN(64, s & ((1n << BigInt(w)) - 1n))); }, insert: (x, val, off, w) => { if (off < 0 || off >= 64 || w <= 0) return Math.trunc(x); if (w >= 64) return off === 0 ? Math.trunc(val) : Math.trunc(x); const mask = (1n << BigInt(w)) - 1n; const xu = BigInt.asUintN(64, BigInt(Math.trunc(x))), vu = BigInt.asUintN(64, BigInt(Math.trunc(val))), o = BigInt(off); return Number(BigInt.asIntN(64, (xu & ~(mask << o)) | ((vu & mask) << o))); } });\n"
     }
     if modName == "compress" {
-        return "const " + alias + " = __upxSnake((() => { const crc32Custom = (u, poly, init, reflect, xorOut) => { let c = init >>> 0; const p = poly >>> 0; if (reflect) { for (let i = 0; i < u.length; i++) { c ^= u[i]; for (let k = 0; k < 8; k++) c = (c & 1) ? ((c >>> 1) ^ p) >>> 0 : (c >>> 1); } } else { for (let i = 0; i < u.length; i++) { c = (c ^ (u[i] << 24)) >>> 0; for (let k = 0; k < 8; k++) c = (c & 0x80000000) ? (((c << 1) ^ p) >>> 0) : ((c << 1) >>> 0); } } return (c ^ (xorOut >>> 0)) >>> 0; }; const adler32 = (u) => { let a = 1, b = 0; for (let i = 0; i < u.length; i++) { a = (a + u[i]) % 65521; b = (b + a) % 65521; } return ((b << 16) | a) >>> 0; }; const crc8 = (u, poly, init) => { let c = init & 255; const p = poly & 255; for (let i = 0; i < u.length; i++) { c ^= u[i]; for (let k = 0; k < 8; k++) c = (c & 128) ? (((c << 1) ^ p) & 255) : ((c << 1) & 255); } return c; }; const crc16 = (u, poly, init) => { let c = init & 65535; const p = poly & 65535; for (let i = 0; i < u.length; i++) { c ^= (u[i] << 8); for (let k = 0; k < 8; k++) c = (c & 32768) ? (((c << 1) ^ p) & 65535) : ((c << 1) & 65535); } return c; }; const toU8 = (x) => x && x._u8 ? x._u8 : (x instanceof Uint8Array ? x : (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(x)) : Uint8Array.from(String(x), (c) => c.charCodeAt(0) & 255))); const sl = (b, off, n) => { const u = toU8(b); const st = off | 0, cnt = n | 0; if (st < 0 || cnt <= 0 || st >= u.length) return new Uint8Array(0); const en = Math.min(u.length, st + cnt); return u.subarray(st, en); }; const nz = () => (typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') ? process.getBuiltinModule('node:zlib') : null; const bnd = (fn, b, maxBytes, label) => { const cap = Math.trunc(Number(maxBytes)); if (cap < 0) throw new Error('E_COMPRESS: invalid maxBytes'); const z = nz(); if (!z || typeof z[fn] !== 'function') throw new Error('E_COMPRESS: ' + label + ' unavailable in this runtime'); try { const out = z[fn](toU8(b), { maxOutputLength: cap }); if (out.length > cap) throw new Error('E_COMPRESS: output exceeds limit'); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); } catch (e) { throw new Error('E_COMPRESS: ' + (e && e.message ? e.message : String(e))); } }; const zstdDec = (b, maxBytes) => { const cap = Math.trunc(Number(maxBytes)); if (cap < 0) throw new Error('E_COMPRESS: invalid maxBytes'); const u = toU8(b); if (u.length < 4 || u[0] !== 0x28 || u[1] !== 0xb5 || u[2] !== 0x2f || u[3] !== 0xfd) throw new Error('E_COMPRESS: invalid zstd magic'); const z = nz(); if (z && typeof z.zstdDecompressSync === 'function') { try { const out = z.zstdDecompressSync(u, { maxOutputLength: cap }); if (out.length > cap) throw new Error('E_COMPRESS: zstd output exceeds limit'); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); } catch (e) { throw new Error('E_COMPRESS: ' + (e && e.message ? e.message : String(e))); } } throw new Error('E_COMPRESS: zstd decompression unavailable in this runtime'); }; const zenc = (fn, b) => { const z = nz(); if (!z || typeof z[fn] !== 'function') throw new Error('E_COMPRESS: ' + fn + ' unavailable'); const out = z[fn](toU8(b)); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); }; return { crc8: (b, poly, init) => crc8(toU8(b), poly, init), crc16: (b, poly, init) => crc16(toU8(b), poly, init), crc8Slice: (b, off, n, poly, init) => crc8(sl(b, off, n), poly, init), crc16Slice: (b, off, n, poly, init) => crc16(sl(b, off, n), poly, init), crc32: (s) => crc32Custom(toU8(s), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Bytes: (b) => crc32Custom(toU8(b), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Slice: (b, off, n) => crc32Custom(sl(b, off, n), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Ogg: (b) => crc32Custom(toU8(b), 0x04c11db7, 0, false, 0), crc32OggSlice: (b, off, n) => crc32Custom(sl(b, off, n), 0x04c11db7, 0, false, 0), crc32OggUpdate: (prev, b, off, n) => crc32Custom(sl(b, off, n), 0x04c11db7, prev >>> 0, false, 0), crc32Custom: (b, poly, init, reflect, xorOut) => crc32Custom(toU8(b), poly, init, reflect, xorOut), adler32: (s) => adler32(toU8(s)), adler32Bytes: (b) => adler32(toU8(b)), adler32Slice: (b, off, n) => adler32(sl(b, off, n)), deflate: (b) => zenc('deflateRawSync', b), inflate: (b) => bnd('inflateRawSync', b, 67108864, 'inflate'), inflateBounded: (b, maxBytes) => bnd('inflateRawSync', b, maxBytes, 'inflateBounded'), gzipCompress: (b) => zenc('gzipSync', b), gzipDecompress: (b) => bnd('gunzipSync', b, 67108864, 'gzipDecompress'), gzipDecompressBounded: (b, maxBytes) => bnd('gunzipSync', b, maxBytes, 'gzipDecompressBounded'), zlibCompress: (b) => zenc('deflateSync', b), zlibDecompress: (b) => bnd('inflateSync', b, 67108864, 'zlibDecompress'), zlibDecompressBounded: (b, maxBytes) => bnd('inflateSync', b, maxBytes, 'zlibDecompressBounded'), zstdDecompress: (b) => zstdDec(b, 67108864), zstdDecompressBounded: (b, maxBytes) => zstdDec(b, maxBytes) }; })());\n"
+        return "const " + alias + " = __upxSnake((() => { const crc32Custom = (u, poly, init, reflect, xorOut) => { let c = init >>> 0; const p = poly >>> 0; if (reflect) { for (let i = 0; i < u.length; i++) { c ^= u[i]; for (let k = 0; k < 8; k++) c = (c & 1) ? ((c >>> 1) ^ p) >>> 0 : (c >>> 1); } } else { for (let i = 0; i < u.length; i++) { c = (c ^ (u[i] << 24)) >>> 0; for (let k = 0; k < 8; k++) c = (c & 0x80000000) ? (((c << 1) ^ p) >>> 0) : ((c << 1) >>> 0); } } return (c ^ (xorOut >>> 0)) >>> 0; }; const adler32 = (u) => { let a = 1, b = 0; for (let i = 0; i < u.length; i++) { a = (a + u[i]) % 65521; b = (b + a) % 65521; } return ((b << 16) | a) >>> 0; }; const crc8 = (u, poly, init) => { let c = init & 255; const p = poly & 255; for (let i = 0; i < u.length; i++) { c ^= u[i]; for (let k = 0; k < 8; k++) c = (c & 128) ? (((c << 1) ^ p) & 255) : ((c << 1) & 255); } return c; }; const crc16 = (u, poly, init) => { let c = init & 65535; const p = poly & 65535; for (let i = 0; i < u.length; i++) { c ^= (u[i] << 8); for (let k = 0; k < 8; k++) c = (c & 32768) ? (((c << 1) ^ p) & 65535) : ((c << 1) & 65535); } return c; }; const toU8 = (x) => x && x._u8 ? x._u8 : (x instanceof Uint8Array ? x : (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(String(x)) : Uint8Array.from(String(x), (c) => c.charCodeAt(0) & 255))); const sl = (b, off, n) => { const u = toU8(b); const st = off | 0, cnt = n | 0; if (st < 0 || cnt <= 0 || st >= u.length) return new Uint8Array(0); const en = Math.min(u.length, st + cnt); return u.subarray(st, en); }; const nz = () => { try { return (typeof process !== 'undefined' && process && typeof process.getBuiltinModule === 'function') ? process.getBuiltinModule('node:zlib') : null; } catch { return null; } }; const bnd = (fn, b, maxBytes, label) => { const cap = Math.trunc(Number(maxBytes)); if (cap < 0) throw new Error('E_COMPRESS: invalid maxBytes'); const z = nz(); if (!z || typeof z[fn] !== 'function') throw new Error('E_COMPRESS: ' + label + ' unavailable in this runtime'); try { const out = z[fn](toU8(b), { maxOutputLength: cap }); if (out.length > cap) throw new Error('E_COMPRESS: output exceeds limit'); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); } catch (e) { throw new Error('E_COMPRESS: ' + (e && e.message ? e.message : String(e))); } }; const zstdDec = (b, maxBytes) => { const cap = Math.trunc(Number(maxBytes)); if (cap < 0) throw new Error('E_COMPRESS: invalid maxBytes'); const u = toU8(b); if (u.length < 4 || u[0] !== 0x28 || u[1] !== 0xb5 || u[2] !== 0x2f || u[3] !== 0xfd) throw new Error('E_COMPRESS: invalid zstd magic'); const z = nz(); if (z && typeof z.zstdDecompressSync === 'function') { try { const out = z.zstdDecompressSync(u, { maxOutputLength: cap }); if (out.length > cap) throw new Error('E_COMPRESS: zstd output exceeds limit'); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); } catch (e) { throw new Error('E_COMPRESS: ' + (e && e.message ? e.message : String(e))); } } throw new Error('E_COMPRESS: zstd decompression unavailable in this runtime'); }; const zenc = (fn, b) => { const z = nz(); if (!z || typeof z[fn] !== 'function') throw new Error('E_COMPRESS: ' + fn + ' unavailable'); const out = z[fn](toU8(b)); return new __UpxBytes(new Uint8Array(out.buffer, out.byteOffset, out.byteLength)); }; return { crc8: (b, poly, init) => crc8(toU8(b), poly, init), crc16: (b, poly, init) => crc16(toU8(b), poly, init), crc8Slice: (b, off, n, poly, init) => crc8(sl(b, off, n), poly, init), crc16Slice: (b, off, n, poly, init) => crc16(sl(b, off, n), poly, init), crc32: (s) => crc32Custom(toU8(s), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Bytes: (b) => crc32Custom(toU8(b), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Slice: (b, off, n) => crc32Custom(sl(b, off, n), 0xedb88320, 0xffffffff, true, 0xffffffff), crc32Ogg: (b) => crc32Custom(toU8(b), 0x04c11db7, 0, false, 0), crc32OggSlice: (b, off, n) => crc32Custom(sl(b, off, n), 0x04c11db7, 0, false, 0), crc32OggUpdate: (prev, b, off, n) => crc32Custom(sl(b, off, n), 0x04c11db7, prev >>> 0, false, 0), crc32Custom: (b, poly, init, reflect, xorOut) => crc32Custom(toU8(b), poly, init, reflect, xorOut), adler32: (s) => adler32(toU8(s)), adler32Bytes: (b) => adler32(toU8(b)), adler32Slice: (b, off, n) => adler32(sl(b, off, n)), deflate: (b) => zenc('deflateRawSync', b), inflate: (b) => bnd('inflateRawSync', b, 67108864, 'inflate'), inflateBounded: (b, maxBytes) => bnd('inflateRawSync', b, maxBytes, 'inflateBounded'), gzipCompress: (b) => zenc('gzipSync', b), gzipDecompress: (b) => bnd('gunzipSync', b, 67108864, 'gzipDecompress'), gzipDecompressBounded: (b, maxBytes) => bnd('gunzipSync', b, maxBytes, 'gzipDecompressBounded'), zlibCompress: (b) => zenc('deflateSync', b), zlibDecompress: (b) => bnd('inflateSync', b, 67108864, 'zlibDecompress'), zlibDecompressBounded: (b, maxBytes) => bnd('inflateSync', b, maxBytes, 'zlibDecompressBounded'), zstdDecompress: (b) => zstdDec(b, 67108864), zstdDecompressBounded: (b, maxBytes) => zstdDec(b, maxBytes) }; })());\n"
     }
     if modName == "asyncio" {
         return "const " + alias + " = __upxSnake((() => { const vfs = () => (globalThis.__upxVfs || (globalThis.__upxVfs = {})); return { readFile: (p, maxN = 1048576) => { const v = vfs()[p]; const s = v instanceof __UpxBytes ? v.toStr() : String(v ?? ''); return maxN !== undefined ? s.slice(0, Math.max(0, maxN | 0)) : s; }, writeFile: (p, s) => { const t = String(s); vfs()[p] = t; return t.length; }, readBytes: (p, maxN = 1048576) => { const v = vfs()[p]; if (v instanceof __UpxBytes) return v.slice(0, Math.min(v.len(), Math.max(0, maxN | 0))); if (typeof v === 'string') return v.toBytes().slice(0, Math.max(0, maxN | 0)); return new __UpxBytes(0); }, writeBytes: (p, b) => { const u = b && b._u8 ? new __UpxBytes(b._u8.slice()) : new __UpxBytes(0); vfs()[p] = u; return u.len(); }, copyZeroCopy: (src, dst) => { const v = vfs(); if (!Object.prototype.hasOwnProperty.call(v, src)) return 0; const val = v[src]; v[dst] = val instanceof __UpxBytes ? new __UpxBytes(val._u8.slice()) : val; return val instanceof __UpxBytes ? val.len() : String(val ?? '').length; }, sleepMs: () => {} }; })());\n"

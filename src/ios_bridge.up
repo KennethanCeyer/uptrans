@@ -159,19 +159,19 @@ declare ptr @strdup(ptr)
             } else if pt == "i32" || pt == "int32" {
                 sb.append("  %up" + str(pi) + " = sext i32 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
-            } else if pt == "uint32" {
+            } else if pt == "u32" || pt == "uint32" {
                 sb.append("  %up" + str(pi) + " = zext i32 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
-            } else if pt == "int16" {
+            } else if pt == "i16" || pt == "int16" {
                 sb.append("  %up" + str(pi) + " = sext i16 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
-            } else if pt == "uint16" {
+            } else if pt == "u16" || pt == "uint16" {
                 sb.append("  %up" + str(pi) + " = zext i16 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
-            } else if pt == "int8" {
+            } else if pt == "i8" || pt == "int8" {
                 sb.append("  %up" + str(pi) + " = sext i8 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
-            } else if pt == "uint8" || pt == "byte" {
+            } else if pt == "u8" || pt == "uint8" || pt == "byte" {
                 sb.append("  %up" + str(pi) + " = zext i8 %cp" + str(pi) + " to i64\n")
                 cArgs.append("i64 %up" + str(pi))
             } else if pt == "f32" || pt == "float32" {
@@ -198,15 +198,15 @@ declare ptr @strdup(ptr)
             sb.append("  %ures = call i1 @u_" + fn + "(" + cArgs.str() + ")\n")
             sb.append("  %cres = zext i1 %ures to i8\n")
             sb.append("  call void @up_scope_exit(i32 %sc)\n  ret i8 %cres\n}\n\n")
-        } else if rt == "i32" || rt == "int32" || rt == "uint32" {
+        } else if rt == "i32" || rt == "u32" || rt == "int32" || rt == "uint32" {
             sb.append("  %ures = call i64 @u_" + fn + "(" + cArgs.str() + ")\n")
             sb.append("  %cres = trunc i64 %ures to i32\n")
             sb.append("  call void @up_scope_exit(i32 %sc)\n  ret i32 %cres\n}\n\n")
-        } else if rt == "int16" || rt == "uint16" {
+        } else if rt == "i16" || rt == "u16" || rt == "int16" || rt == "uint16" {
             sb.append("  %ures = call i64 @u_" + fn + "(" + cArgs.str() + ")\n")
             sb.append("  %cres = trunc i64 %ures to i16\n")
             sb.append("  call void @up_scope_exit(i32 %sc)\n  ret i16 %cres\n}\n\n")
-        } else if rt == "int8" || rt == "uint8" || rt == "byte" {
+        } else if rt == "i8" || rt == "u8" || rt == "int8" || rt == "uint8" || rt == "byte" {
             sb.append("  %ures = call i64 @u_" + fn + "(" + cArgs.str() + ")\n")
             sb.append("  %cres = trunc i64 %ures to i8\n")
             sb.append("  call void @up_scope_exit(i32 %sc)\n  ret i8 %cres\n}\n\n")

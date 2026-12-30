@@ -68,6 +68,7 @@ class JsEmitter {
     inBitMask32: bool
     inSideFunc: bool
     inAsyncFunc: bool
+    curFnRet: str
     needsAutoSuper: bool
     discardLoopId: int
     stdModNames: List<str>
@@ -117,6 +118,7 @@ class JsEmitter {
         this.inBitMask32 = false
         this.inSideFunc = false
         this.inAsyncFunc = false
+        this.curFnRet = ""
         this.needsAutoSuper = false
         this.discardLoopId = 0
         this.stdModNames = List<str>()
@@ -341,6 +343,7 @@ class JsEmitter {
                     this.hasJsInterop = true
                 }
                 if nj.kind == UsNode.UsFuncDecl {
+                    if nj.s2.startsWith("Frozen<") || nj.s2.startsWith("Simd") { this.usedUpCore = true }
                     for piS in range(len(nj.slist)) {
                         if piS < len(nj.tlist) {
                             ptS = nj.tlist[piS]
@@ -373,6 +376,7 @@ class JsEmitter {
                 else if s == "format" { this.usedUpMathBuiltins = true }
                 else if this.isUpFile {
                     if s == "StrBuf" || s == "Map" || s == "Set" || s == "hash" { this.usedUpCore = true }
+                    else if (s == "str" || s == "int") && !this.hasJsInterop { this.usedUpCore = true }
                     else if s == "Simd" { this.usedUpCore = true; this.usedSimd = true }
                     else if s == "ByteBuf" { this.usedUpBytes = true }
                     else if jsIsUpMathBuiltinName(s) { this.usedUpMathBuiltins = true }
@@ -391,7 +395,7 @@ class JsEmitter {
             else if nk == UsNode.ObjLit && nd.i1 == 1 && this.isUpFile { this.usedUpCore = true }
             else if nk == NodeKind.Ident && this.isUpFile && nd.s1 == "Ptr" { this.usedUpBytes = true }
             else if nk == NodeKind.Ident && this.isUpFile && nd.s1 == "Simd" { this.usedUpCore = true; this.usedSimd = true }
-            else if nk == NodeKind.Binary && this.isUpFile && (nd.s1 == "==" || nd.s1 == "!=") && this.mayBeStructEq(nd.a) && this.mayBeStructEq(nd.b) { this.usedUpCore = true }
+            else if nk == NodeKind.Binary && this.isUpFile && (nd.s1 == "==" || nd.s1 == "!=") && this.needsStructEq(nd.a, nd.b) { this.usedUpCore = true }
             else if nk == NodeKind.Binary && (nd.i1 == TokKind.At || (this.isUpFile && (nd.s1 == "in" || nd.s1 == "**" || nd.s1 == ">>>" || nd.i1 == TokKind.Ushr || nd.s1 == "+" || nd.s1 == "-" || nd.s1 == "*" || nd.s1 == "/"))) {
                 isJsU32Cast = (nd.s1 == ">>>" || nd.i1 == TokKind.Ushr) && (this.hasJsInterop || (this.hasExplicitExport && nd.b >= 0 && this.p.nodes[nd.b].kind == NodeKind.IntLit && this.p.nodes[nd.b].i1 == 0))
                 if nd.i1 == TokKind.At || nd.s1 == "in" || nd.s1 == "**" || ((nd.s1 == ">>>" || nd.i1 == TokKind.Ushr) && !isJsU32Cast) { this.usedUpCore = true }
@@ -920,10 +924,13 @@ class JsEmitter {
         }
         allNew = true
         newVars = List<str>()
+        seenNew = Set<str>()
         for i in range(len(n.slist)) {
-            if n.slist[i] != "_" {
-                if this.isDeclared(n.slist[i]) { allNew = false }
-                else { newVars.push(n.slist[i]) }
+            vn = n.slist[i]
+            if vn != "_" {
+                if this.isDeclared(vn) { allNew = false }
+                else if seenNew.has(vn) { allNew = false }
+                else { seenNew.add(vn); newVars.push(vn) }
             }
         }
         if allNew {
@@ -1111,7 +1118,12 @@ class JsEmitter {
                     if this.minify { this.w(";return;") } else { this.wLn("; return;") }
                     return
                 }
-                this.w("return "); this.emitSimdValExpr(n.a)
+                this.w("return ")
+                if this.isUpFile && this.curFnRet != "" {
+                    this.emitCoercedExpr(n.a, this.curFnRet)
+                } else {
+                    this.emitSimdValExpr(n.a)
+                }
                 if this.minify { this.w(";") } else { this.wLn(";") }
             } else {
                 if this.minify { this.w("return;") } else { this.wLn("return;") }
@@ -1181,8 +1193,14 @@ class JsEmitter {
             if needLP { this.w("(") }
             this.emitExprWithLeftmostAssign(n.a, varName, rhsId)
             if needLP { this.w(")") }
-            if n.s1 == "in" || n.s1 == "instanceof" { this.w(" " + n.s1 + " ") } else { this.w(n.s1) }
-            this.emitBinOperand(n.b, pPrec, true, n.s1); return
+            outOpL = n.s1
+            if this.isUpFile && (outOpL == "==" || outOpL == "!=") {
+                aNilL = n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == NodeKind.NilLit
+                bNilL = n.b >= 0 && n.b < len(this.p.nodes) && this.p.nodes[n.b].kind == NodeKind.NilLit
+                if !aNilL && !bNilL { outOpL = (outOpL == "==") ? "===" : "!==" }
+            }
+            if outOpL == "in" || outOpL == "instanceof" { this.w(" " + outOpL + " ") } else { this.w(outOpL) }
+            this.emitBinOperand(n.b, pPrec, true, outOpL); return
         }
         this.emitExpr(nid)
     }
@@ -1375,8 +1393,10 @@ class JsEmitter {
         isAsync = (n.i1 & usFlagAsync()) != 0 || (!isSide && this.bodyNeedsAsync(n))
         prevSide = this.inSideFunc
         prevAsync = this.inAsyncFunc
+        prevRet = this.curFnRet
         this.inSideFunc = isSide
         this.inAsyncFunc = isAsync
+        this.curFnRet = n.s2.trim()
         if !isMethod {
             if isAsync { this.w("async ") }
             this.w("function")
@@ -1439,6 +1459,7 @@ class JsEmitter {
         } else { this.w("{}") }
         this.inSideFunc = prevSide
         this.inAsyncFunc = prevAsync
+        this.curFnRet = prevRet
         this.popScope()
     }
 
@@ -1597,7 +1618,7 @@ class JsEmitter {
                     for pi in range(len(arm.kids)) {
                         if pi > 0 { this.w(" || ") }
                         pat = this.p.nodes[arm.kids[pi]]
-                        if pat.kind == UsNode.RangeExpr {
+                        if pat.kind == UsNode.RangeExpr || pat.kind == NodeKind.RangePat {
                             cmpOp = " <= "
                             if pat.i1 == 0 { cmpOp = " < " }
                             this.w("(typeof __m === \"number\" && __m >= "); this.emitExpr(pat.a); this.w(" && __m" + cmpOp); this.emitExpr(pat.b); this.w(")")
@@ -1648,6 +1669,21 @@ class JsEmitter {
         return true
     }
 
+    func needsStructEq(aid: int, bid: int) -> bool {
+        ma = this.mayBeStructEq(aid)
+        mb = this.mayBeStructEq(bid)
+        if ma && mb { return true }
+        if ma && bid >= 0 && bid < len(this.p.nodes) {
+            bn = this.p.nodes[bid]
+            if bn.kind == NodeKind.StrLit || bn.kind == UsNode.TmplLit || this.inferExprType(bid) == "str" { return true }
+        }
+        if mb && aid >= 0 && aid < len(this.p.nodes) {
+            an = this.p.nodes[aid]
+            if an.kind == NodeKind.StrLit || an.kind == UsNode.TmplLit || this.inferExprType(aid) == "str" { return true }
+        }
+        return false
+    }
+
     func emitBinaryExpr(n: Node) -> nil {
         if n.i1 == TokKind.FloorDiv {
             this.w("Math.floor(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w("))"); return
@@ -1656,7 +1692,7 @@ class JsEmitter {
             this.usedUpCore = true
             this.w("__upxIn("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
-        if this.isUpFile && (n.s1 == "==" || n.s1 == "!=") && this.mayBeStructEq(n.a) && this.mayBeStructEq(n.b) {
+        if this.isUpFile && (n.s1 == "==" || n.s1 == "!=") && this.needsStructEq(n.a, n.b) {
             if n.s1 == "!=" { this.w("!") }
             this.w("__upxEq("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
@@ -1709,13 +1745,21 @@ class JsEmitter {
         if this.isUpFile && this.inBitMask32 && n.s1 == "*" {
             this.w("Math.imul("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")"); return
         }
-        if this.minify {
-            pPrec = jsBinOpPrec(n.s1)
-            this.emitBinOperand(n.a, pPrec, false, n.s1)
-            if n.s1 == "in" || n.s1 == "instanceof" { this.w(" " + n.s1 + " ") } else { this.w(n.s1) }
-            this.emitBinOperand(n.b, pPrec, true, n.s1); return
+        outOp = n.s1
+        if this.isUpFile && (outOp == "==" || outOp == "!=") {
+            aNil = n.a >= 0 && n.a < len(this.p.nodes) && this.p.nodes[n.a].kind == NodeKind.NilLit
+            bNil = n.b >= 0 && n.b < len(this.p.nodes) && this.p.nodes[n.b].kind == NodeKind.NilLit
+            if !aNil && !bNil {
+                outOp = (outOp == "==") ? "===" : "!=="
+            }
         }
-        this.w("("); this.emitExpr(n.a); this.w(" " + n.s1 + " "); this.emitExpr(n.b); this.w(")")
+        if this.minify {
+            pPrec = jsBinOpPrec(outOp)
+            this.emitBinOperand(n.a, pPrec, false, outOp)
+            if outOp == "in" || outOp == "instanceof" { this.w(" " + outOp + " ") } else { this.w(outOp) }
+            this.emitBinOperand(n.b, pPrec, true, outOp); return
+        }
+        this.w("("); this.emitExpr(n.a); this.w(" " + outOp + " "); this.emitExpr(n.b); this.w(")")
     }
 
     func emitCallExpr(n: Node) -> nil {
@@ -1729,17 +1773,8 @@ class JsEmitter {
         if fn == "Simd" && this.isUpFile {
             this.usedUpCore = true
             if n.s2 != "" {
-                spec = n.s2.trim().replace(" ", "")
-                if spec.startsWith("<") && spec.endsWith(">") { spec = spec.slice(1, len(spec) - 1).trim() }
-                isIntS = spec.contains("int32") || spec.contains("i32") || spec.contains("int64") || spec.contains("i64") || spec.contains("int,") || spec == "int"
-                bitsS = (spec.contains("32")) ? "32" : "64"
-                lanesS = "4"
-                cIdxS = spec.indexOf(",")
-                if cIdxS > 0 {
-                    lnP = spec.slice(cIdxS + 1, len(spec)).trim()
-                    if lnP != "" { lanesS = lnP }
-                } else if spec.contains("float32") || spec.contains("f32") { lanesS = "4" }
-                this.w("Simd.__make(" + (isIntS ? "true" : "false") + ", " + bitsS + ", " + lanesS)
+                sp = jsParseSimdSpec(n.s2)
+                this.w("Simd.__make(" + sp[0] + ", " + sp[1] + ", " + sp[2])
                 for i in range(len(n.kids)) { this.w(", "); this.emitExpr(n.kids[i]) }
                 this.w(")"); return
             }
@@ -1777,8 +1812,8 @@ class JsEmitter {
         if fn == "len" { fn = "__upxLen" }
         else if fn == "range" { fn = "__upxRange" }
         else if fn == "print" || fn == "println" { fn = "__upxPrint" }
-        else if fn == "str" { fn = "String" }
-        else if fn == "int" { fn = "Math.trunc" }
+        else if fn == "str" { fn = (this.isUpFile && !this.hasJsInterop && this.usedUpCore) ? "__upxToStr" : "String" }
+        else if fn == "int" { fn = (this.isUpFile && !this.hasJsInterop && this.usedUpCore) ? "__upxToInt" : "Math.trunc" }
         else if fn == "float" { fn = "Number" }
         else if fn == "bool" { fn = "Boolean" }
         this.w(fn + "(")
@@ -1824,12 +1859,43 @@ class JsEmitter {
     func emitMethodCallExpr(n: Node) -> nil {
         this.mapNode(n)
         if this.recvMethods.has(n.s1) {
-            entry = this.recvMethods[n.s1][0]
-            bar = entry.indexOf("|")
-            rfn = entry.readN(bar + 1, len(entry) - bar - 1).toStr()
-            this.w("__upxRecv("); this.emitExpr(n.a); this.w(", " + rfn)
-            for i in range(len(n.kids)) { this.w(", "); this.emitExpr(n.kids[i]) }
-            this.w(")"); return
+            rEntries = this.recvMethods[n.s1]
+            inferredR = this.inferExprType(n.a).trim()
+            if inferredR.startsWith("Frozen<") && inferredR.endsWith(">") { inferredR = inferredR.slice(7, len(inferredR) - 1).trim() }
+            if inferredR.endsWith("?") { inferredR = inferredR.slice(0, len(inferredR) - 1).trim() }
+            ltR = inferredR.indexOf("<")
+            if ltR > 0 { inferredR = inferredR.slice(0, ltR).trim() }
+            matchedFn = ""
+            for ei in range(len(rEntries)) {
+                ent = rEntries[ei]
+                bar = ent.indexOf("|")
+                rTy = ent.readN(0, bar).toStr().trim()
+                rFn = ent.readN(bar + 1, len(ent) - bar - 1).toStr()
+                if inferredR != "" && (rTy == inferredR || (rTy == "str" && inferredR == "string") || (rTy == "bool" && inferredR == "boolean") || ((rTy == "int" || rTy == "float") && inferredR == "number") || (rTy == "List" && inferredR == "Array")) {
+                    matchedFn = rFn
+                    break
+                }
+            }
+            if matchedFn != "" {
+                this.w("__upxRecv("); this.emitExpr(n.a); this.w(", " + matchedFn)
+                for i in range(len(n.kids)) { this.w(", "); this.emitExpr(n.kids[i]) }
+                this.w(")"); return
+            }
+            if inferredR == "" || inferredR == "unknown" || inferredR == "any" {
+                this.w("((__r, ...__a) => (")
+                for ei in range(len(rEntries)) {
+                    ent = rEntries[ei]
+                    bar = ent.indexOf("|")
+                    rTy = ent.readN(0, bar).toStr().trim()
+                    rFn = ent.readN(bar + 1, len(ent) - bar - 1).toStr()
+                    this.w(jsTypeCheckCond("__r", rTy) + " ? " + rFn + "(__r, ...__a) : (")
+                }
+                this.w("__r." + n.s1 + "(...__a)")
+                for _ in range(len(rEntries)) { this.w(")") }
+                this.w("))("); this.emitExpr(n.a)
+                for i in range(len(n.kids)) { this.w(", "); this.emitExpr(n.kids[i]) }
+                this.w(")"); return
+            }
         }
         mn = n.s1
         if this.isUpFile && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident && this.p.nodes[n.a].s1 == "c" && (mn == "sizeOf" || mn == "size_of" || mn == "alignOf" || mn == "align_of") && n.s2 != "" {
@@ -1852,29 +1918,23 @@ class JsEmitter {
         }
         if this.isUpFile && n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.Ident && this.p.nodes[n.a].s1 == "Simd" && this.p.nodes[n.a].s2 != "" {
             this.usedUpCore = true
-            specM = this.p.nodes[n.a].s2.trim().replace(" ", "")
-            if specM.startsWith("<") && specM.endsWith(">") { specM = specM.slice(1, len(specM) - 1).trim() }
-            isIntM = specM.contains("int32") || specM.contains("i32") || specM.contains("int64") || specM.contains("i64") || specM.contains("int,") || specM == "int"
-            bitsM = specM.contains("32") ? "32" : "64"
-            lanesM = "4"
-            cIdxM = specM.indexOf(",")
-            if cIdxM > 0 {
-                lnPM = specM.slice(cIdxM + 1, len(specM)).trim()
-                if lnPM != "" { lanesM = lnPM }
-            }
+            spM = jsParseSimdSpec(this.p.nodes[n.a].s2)
+            isIntMS = spM[0]
+            bitsM = spM[1]
+            lanesM = spM[2]
             if mn == "lanes" && len(n.kids) == 0 {
                 this.w("Simd.lanes(" + lanesM + ")"); return
             }
             if mn == "splat" && len(n.kids) == 1 {
-                this.w("Simd.splat("); this.emitExpr(n.kids[0]); this.w(", " + lanesM + ", " + (isIntM ? "true" : "false") + ", " + bitsM + ")"); return
+                this.w("Simd.splat("); this.emitExpr(n.kids[0]); this.w(", " + lanesM + ", " + isIntMS + ", " + bitsM + ")"); return
             }
             if mn == "load" && len(n.kids) >= 2 {
-                this.w("Simd.load("); this.emitExpr(n.kids[0]); this.w(", "); this.emitExpr(n.kids[1]); this.w(", " + lanesM + ", " + (isIntM ? "true" : "false") + ", " + bitsM + ")"); return
+                this.w("Simd.load("); this.emitExpr(n.kids[0]); this.w(", "); this.emitExpr(n.kids[1]); this.w(", " + lanesM + ", " + isIntMS + ", " + bitsM + ")"); return
             }
             if (mn == "loadPtr" || mn == "load_ptr") && len(n.kids) >= 1 {
                 this.w("Simd.loadPtr("); this.emitExpr(n.kids[0]); this.w(", ")
                 if len(n.kids) >= 2 { this.emitExpr(n.kids[1]) } else { this.w("0") }
-                this.w(", " + lanesM + ", " + (isIntM ? "true" : "false") + ", " + bitsM + ")"); return
+                this.w(", " + lanesM + ", " + isIntMS + ", " + bitsM + ")"); return
             }
         }
         if this.isUpFile && len(n.kids) == 0 && (mn == "countOnes" || mn == "count_ones" || mn == "leadingZeros" || mn == "leading_zeros" || mn == "trailingZeros" || mn == "trailing_zeros" || mn == "swapBytes" || mn == "swap_bytes") {
@@ -1923,7 +1983,8 @@ class JsEmitter {
                 }
                 this.w("((__v) => (__v && typeof __v.toStr === 'function' ? __v.toStr() : String(__v)))("); this.emitExpr(n.a); this.w(")"); return
             }
-            if tgtT == "int" || tgtT == "int64" { this.w("Math.trunc(Number("); this.emitExpr(n.a); this.w("))"); return }
+            if tgtT == "int" || tgtT == "int64" { this.w("__upxToInt("); this.emitExpr(n.a); this.w(")"); return }
+            if tgtT == "uint" || tgtT == "uint64" || tgtT == "u64" { this.w("__upxToUint64("); this.emitExpr(n.a); this.w(")"); return }
             if tgtT == "float" || tgtT == "float64" { this.w("Number("); this.emitExpr(n.a); this.w(")"); return }
             if tgtT == "float32" || tgtT == "f32" { this.w("Math.fround(Number("); this.emitExpr(n.a); this.w("))"); return }
             if tgtT == "bool" { this.w("Boolean("); this.emitExpr(n.a); this.w(")"); return }
@@ -2107,7 +2168,7 @@ class JsEmitter {
             this.emitSimdValExpr(gKey)
             this.w("); const __gks = __upxKey(__gk); const __gv = (")
             if gElem >= 0 { this.emitSimdValExpr(gElem) } else { if this.usedSimd { this.w("__upxCopy(" + v + ")") } else { this.w(v) } }
-            this.w("); if (!__gm.has(__gks)) __gm.set(__gks, [__gk, []]); __gm.get(__gks)[1].push(__gv); } __rows = Array.from(__gm.values()).map(([__k, __it]) => ({ " + gvar + ": { key: __k, _items: __it, count(__fn) { return typeof __fn === 'function' ? this._items.filter(__fn).length : this._items.length; }, items() { return this._items.map(__upxCopy); }, sum(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; return __vs.reduce((__a, __b) => __a + __b, 0); }, avg(__fn) { return this._items.length ? this.sum(__fn) / this._items.length : 0; }, min(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; return __vs.length ? Math.min(...__vs) : null; }, max(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; return __vs.length ? Math.max(...__vs) : null; } } })); } ")
+            this.w("); if (!__gm.has(__gks)) __gm.set(__gks, [__gk, []]); __gm.get(__gks)[1].push(__gv); } __rows = Array.from(__gm.values()).map(([__k, __it]) => ({ " + gvar + ": { key: __k, _items: __it, count(__fn) { return typeof __fn === 'function' ? this._items.filter(__fn).length : this._items.length; }, items() { return this._items.map(__upxCopy); }, sum(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; return __vs.reduce((__a, __b) => __a + __b, 0); }, avg(__fn) { return this._items.length ? this.sum(__fn) / this._items.length : 0; }, min(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; if (!__vs.length) return null; let __mn = __vs[0]; for (let __i = 1; __i < __vs.length; __i++) if (__vs[__i] < __mn) __mn = __vs[__i]; return __mn; }, max(__fn) { const __vs = typeof __fn === 'function' ? this._items.map(__fn) : this._items; if (!__vs.length) return null; let __mx = __vs[0]; for (let __i = 1; __i < __vs.length; __i++) if (__vs[__i] > __mx) __mx = __vs[__i]; return __mx; } } })); } ")
             envVars = List<str>()
             envVars.push(gvar)
         }
@@ -2289,8 +2350,8 @@ class JsEmitter {
                     if bt == "uint16" || bt == "u16" { this.w("__upxCastInt("); this.emitExpr(n.a); this.w(", 16, false)"); return }
                     if bt == "int32" || bt == "i32" { this.w("__upxCastInt("); this.emitExpr(n.a); this.w(", 32, true)"); return }
                     if bt == "uint32" || bt == "u32" { this.w("__upxCastInt("); this.emitExpr(n.a); this.w(", 32, false)"); return }
-                    if bt == "uint64" || bt == "u64" || bt == "uint" { this.w("Number(BigInt.asUintN(64, BigInt(Math.trunc(Number("); this.emitExpr(n.a); this.w(")))))"); return }
-                    this.w("Math.trunc(Number("); this.emitExpr(n.a); this.w("))"); return
+                    if bt == "uint64" || bt == "u64" || bt == "uint" { this.w("__upxToUint64("); this.emitExpr(n.a); this.w(")"); return }
+                    this.w("__upxToInt("); this.emitExpr(n.a); this.w(")"); return
                 }
                 if bt == "float32" || bt == "f32" { this.w("Math.fround(Number("); this.emitExpr(n.a); this.w("))"); return }
                 if isFloatCast { this.w("Number("); this.emitExpr(n.a); this.w(")"); return }
@@ -2503,6 +2564,13 @@ class JsEmitter {
         isFrzTy = t.startsWith("Frozen<") && t.endsWith(">")
         if isFrzTy { t = t.slice(7, len(t) - 1).trim() }
         isFrzExpr = eid >= 0 && this.p.nodes[eid].kind == NodeKind.FreezeExpr
+        if isFrzTy && !isFrzExpr {
+            this.usedUpCore = true
+            this.w("__upxFreeze(")
+            this.emitCoercedExpr(eid, t)
+            this.w(")")
+            return
+        }
         if t.endsWith("?") {
             baseOpt = t.slice(0, len(t) - 1).trim()
             if !isFrzTy && !isFrzExpr && (baseOpt == "Simd" || baseOpt.startsWith("Simd<")) {
@@ -2517,12 +2585,13 @@ class JsEmitter {
         }
         if t == "int4" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 4, true)"); return }
         if t == "uint4" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 4, false)"); return }
-        if t == "int8" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 8, true)"); return }
-        if t == "uint8" || t == "byte" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 8, false)"); return }
-        if t == "int16" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 16, true)"); return }
-        if t == "uint16" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 16, false)"); return }
-        if t == "int32" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 32, true)"); return }
-        if t == "uint32" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 32, false)"); return }
+        if t == "int8" || t == "i8" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 8, true)"); return }
+        if t == "uint8" || t == "u8" || t == "byte" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 8, false)"); return }
+        if t == "int16" || t == "i16" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 16, true)"); return }
+        if t == "uint16" || t == "u16" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 16, false)"); return }
+        if t == "int32" || t == "i32" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 32, true)"); return }
+        if t == "uint32" || t == "u32" { this.w("__upxCastInt("); this.emitExpr(eid); this.w(", 32, false)"); return }
+        if t == "uint64" || t == "u64" || t == "uint" { this.w("__upxToUint64("); this.emitExpr(eid); this.w(")"); return }
         if t == "float32" || t == "f32" { this.w("Math.fround(Number("); this.emitExpr(eid); this.w("))"); return }
         if t.startsWith("Array[") && t.endsWith("]") {
             pI = t.indexOf("|")
@@ -2584,7 +2653,13 @@ func jsTypeCheckCond(v: str, ty: str) -> str {
     if base == "float" || base == "float32" || base == "f32" || base == "float64" || base == "f64" || base == "number" { return "(typeof " + v + " === \"number\")" }
     if base == "str" || base == "string" { return "(typeof " + v + " === \"string\")" }
     if base == "StrSpan" { return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxSpan === true)" }
-    if base == "Simd" { return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxSimd === true)" }
+    if base == "Simd" {
+        if lt > 0 && t.endsWith(">") {
+            spT = jsParseSimdSpec(t.slice(lt + 1, len(t) - 1))
+            return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxSimd === true && " + v + "._isInt === " + spT[0] + " && " + v + "._bits === " + spT[1] + " && " + v + "._v.length === " + spT[2] + ")"
+        }
+        return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxSimd === true)"
+    }
     if base == "Ptr" { return "(" + v + " != null && typeof " + v + " === \"object\" && typeof " + v + ".isNull === \"function\")" }
     if base == "StrBuf" { return "(typeof __UpxStrBuf !== \"undefined\" && " + v + " instanceof __UpxStrBuf)" }
     if base == "bool" || base == "boolean" { return "(typeof " + v + " === \"boolean\")" }
@@ -2595,10 +2670,37 @@ func jsTypeCheckCond(v: str, ty: str) -> str {
     if base == "Bytes" { return "((typeof __UpxBytes !== \"undefined\" && " + v + " instanceof __UpxBytes) || " + v + " instanceof Uint8Array)" }
     if base == "ByteBuf" { return "(typeof __UpxByteBuf !== \"undefined\" && " + v + " instanceof __UpxByteBuf)" }
     if base == "Date" || base == "DateTime" { return "(" + v + " instanceof Date || (" + v + " != null && typeof " + v + ".iso === \"function\"))" }
-    if base == "Json" || base == "UpFlow" || base == "Side" || base == "Chan" || base == "Pipe" || base == "FlowGroup" || base == "CancelToken" {
-        return "(" + v + " != null && typeof " + v + " === \"object\")"
-    }
+    if base == "Json" { return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxJson === true)" }
+    if base == "UpFlow" { return "(typeof __UpxFlow !== \"undefined\" && " + v + " instanceof __UpxFlow)" }
+    if base == "Side" { return "(" + v + " != null && typeof " + v + " === \"object\" && " + v + "._upxSide === true)" }
+    if base == "Chan" { return "(typeof __UpxChan !== \"undefined\" && " + v + " instanceof __UpxChan)" }
+    if base == "Pipe" { return "(typeof __UpxPipe !== \"undefined\" && " + v + " instanceof __UpxPipe)" }
+    if base == "FlowGroup" { return "(typeof __UpxFlowGroup !== \"undefined\" && " + v + " instanceof __UpxFlowGroup)" }
+    if base == "CancelToken" { return "(typeof __UpxCancelToken !== \"undefined\" && " + v + " instanceof __UpxCancelToken)" }
     return "(typeof " + base + " === \"function\" ? (" + v + " instanceof " + base + ") : (" + v + " != null && typeof " + v + " === \"object\"))"
+}
+
+func jsParseSimdSpec(rawSpec: str) -> List<str> {
+    spec = rawSpec.trim().replace(" ", "")
+    if spec.startsWith("<") && spec.endsWith(">") { spec = spec.slice(1, len(spec) - 1).trim() }
+    elem = spec
+    lanes = "4"
+    cIdx = spec.indexOf(",")
+    if cIdx > 0 {
+        elem = spec.slice(0, cIdx).trim()
+        lnP = spec.slice(cIdx + 1, len(spec)).trim()
+        if lnP != "" { lanes = lnP }
+    }
+    isInt = elem == "int" || elem == "uint" || elem == "byte" || elem == "i8" || elem == "u8" || elem == "i16" || elem == "u16" || elem == "i32" || elem == "u32" || elem == "i64" || elem == "u64" || elem == "int8" || elem == "uint8" || elem == "int16" || elem == "uint16" || elem == "int32" || elem == "uint32" || elem == "int64" || elem == "uint64"
+    bits = "64"
+    if elem == "byte" || elem == "i8" || elem == "u8" || elem == "int8" || elem == "uint8" { bits = "8" }
+    else if elem == "i16" || elem == "u16" || elem == "int16" || elem == "uint16" { bits = "16" }
+    else if elem == "i32" || elem == "u32" || elem == "int32" || elem == "uint32" || elem == "f32" || elem == "float32" { bits = "32" }
+    out = List<str>()
+    out.push(isInt ? "true" : "false")
+    out.push(bits)
+    out.push(lanes)
+    return out
 }
 
 func usEmitJsWithFormat(p: UsParser, srcText: str, srcFile: str, outFile: str, emitSmJson: bool, minify: bool, format: str) -> JsEmitResult {

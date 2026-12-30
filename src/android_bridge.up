@@ -394,7 +394,7 @@ object """ + clsName + """Client {
 
 func androidIsJniBoundaryType(jty: str) -> bool {
     match jty {
-        "void", "boolean", "byte", "int", "long", "float", "double", "String" => return true
+        "void", "boolean", "byte", "short", "int", "long", "float", "double", "String" => return true
         _ => return false
     }
 }

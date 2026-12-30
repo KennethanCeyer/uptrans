@@ -396,6 +396,12 @@ func bundleCompileParallel(cm: CompiledMods, g: ModuleGraph, opts: BundleOptions
             cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return
         }
         if opts.strictTypes {
+            for si in range(len(p.stmts)) {
+                imp = p.nodes[p.stmts[si]]
+                if imp.kind == UsNode.UsImportDecl && imp.s1 != "" {
+                    interopLoadTypes(reg, mp, imp.s1, opts.projectRoot)
+                }
+            }
             td = usCheckProgramWeb(p, reg)
             if len(td) > 0 {
                 for w in range(len(flows)) { _ = down flows[w] }
@@ -445,6 +451,12 @@ func bundleCompileAllModules(g: ModuleGraph, opts: BundleOptions, reg: TypeRegis
         p = bgParseAny(src, mp)
         if len(p.errs) > 0 { cm.ok = false; res.errMsg = p.errs[0]; res.diags = p.diags; return cm }
         if opts.strictTypes {
+            for si in range(len(p.stmts)) {
+                imp = p.nodes[p.stmts[si]]
+                if imp.kind == UsNode.UsImportDecl && imp.s1 != "" {
+                    interopLoadTypes(reg, mp, imp.s1, opts.projectRoot)
+                }
+            }
             td = usCheckProgramWeb(p, reg)
             if len(td) > 0 { cm.ok = false; res.diags = td; res.errMsg = td[0].code + ": " + td[0].msg; return cm }
         }

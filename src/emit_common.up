@@ -543,3 +543,19 @@ func emitEmbedPathAllowed(embedPath: str, srcFile: str) -> bool {
     if emitHasSymlinkComponent(embedPath, allowedRoot) { return false }
     return true
 }
+
+func emitSplitRegexLit(raw: str) -> List<str> {
+    out = List<str>()
+    if len(raw) >= 2 && raw.byteAt(0) == 47 {
+        last = len(raw) - 1
+        while last > 0 && raw.byteAt(last) != 47 { last -= 1 }
+        if last > 0 {
+            out.push(raw.slice(1, last))
+            out.push(raw.slice(last + 1, len(raw)))
+            return out
+        }
+    }
+    out.push(raw)
+    out.push("")
+    return out
+}

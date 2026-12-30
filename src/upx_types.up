@@ -2292,6 +2292,52 @@ class UsTypeChecker {
             }
             return "List<" + elemT + ">"
         }
+        if k == NodeKind.SetLit {
+            elemT = "unknown"
+            for i in range(len(n.kids)) {
+                et = this.checkExpr(n.kids[i])
+                if elemT == "unknown" && et != "" && et != "unknown" { elemT = et }
+            }
+            return "Set<" + elemT + ">"
+        }
+        if k == NodeKind.MatchExpr || k == NodeKind.MatchStmt {
+            scrutT = this.checkExpr(n.a)
+            resT = "unknown"
+            for ai in range(len(n.kids)) {
+                arm = this.p.nodes[n.kids[ai]]
+                this.pushScope()
+                if arm.s1 != "" && arm.s2 != "" {
+                    this.bindVar(arm.s1, usNormalizeType(arm.s2))
+                } else if len(arm.kids) == 1 && this.p.nodes[arm.kids[0]].kind == NodeKind.Ident && this.lookupVar(this.p.nodes[arm.kids[0]].s1) == "" && !this.clsParents.has(this.p.nodes[arm.kids[0]].s1) {
+                    this.bindVar(this.p.nodes[arm.kids[0]].s1, scrutT)
+                } else {
+                    for pi in range(len(arm.kids)) { this.checkExpr(arm.kids[pi]) }
+                }
+                if arm.b >= 0 { this.checkExpr(arm.b) }
+                armT = "unknown"
+                if arm.a >= 0 {
+                    bn = this.p.nodes[arm.a]
+                    if bn.kind == NodeKind.Block {
+                        for bi in range(len(bn.kids)) {
+                            sidM = bn.kids[bi]
+                            if bi + 1 == len(bn.kids) && this.p.nodes[sidM].kind == NodeKind.ExprStmt {
+                                armT = this.checkExpr(this.p.nodes[sidM].a)
+                            } else {
+                                this.checkStmt(sidM)
+                            }
+                        }
+                    } else {
+                        armT = this.checkExpr(arm.a)
+                    }
+                }
+                this.popScope()
+                if armT != "" && armT != "unknown" && armT != "nil" {
+                    if resT == "unknown" { resT = armT }
+                    else if resT != armT && !resT.contains(armT) { resT = resT + " | " + armT }
+                }
+            }
+            return resT
+        }
         if k == NodeKind.TupleLit {
             sb = StrBuf()
             sb.append("(")

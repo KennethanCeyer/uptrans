@@ -511,8 +511,8 @@ export func f4(x: int) {
     em = usEmitJsWithOpts(p, src, "min_ast.up", "min_ast.js", false, true)
     assertTrue(em.js.contains("return x>0?x*2:x-1"))
     assertTrue(em.js.contains("let a=x+1,b=x+2;"))
-    assertTrue(em.js.contains("return(a=a+b)%3==0?a*2:a+5"))
-    assertTrue(em.js.contains("if(i==1)acc=acc+10;else acc=acc+1;"))
+    assertTrue(em.js.contains("return(a=a+b)%3===0?a*2:a+5"))
+    assertTrue(em.js.contains("if(i===1)acc=acc+10;else acc=acc+1;"))
     assertTrue(em.js.contains("if(acc>100)acc=100;"))
 
     # 2. Base-54 name generation (1-char, 2-char, 3-char) and reserved keyword filtering

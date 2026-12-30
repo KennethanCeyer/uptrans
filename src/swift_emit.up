@@ -11,7 +11,7 @@ import UsTok from upx_tok
 import UsNode, usFlagStatic, usFlagAsync, usFlagPrivate, usFlagProtected, usFlagReadonly, usFlagRecv, usFlagSide from upx_ast
 import UsParser from upx_parser
 import thSplitTopLevel from type_helpers
-import EmitScope, emitEscapeQuotedStr, emitEscapeSwiftStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName, emitStaticTypeSize from emit_common
+import EmitScope, emitEscapeQuotedStr, emitEscapeSwiftStr, emitStemFromPath, emitAssignOpStr, emitBinOpStr, emitExtractTypeParams, emitFormatSwiftTypeParams, emitNodeUsesIdent, emitHasTryProp, emitEmbedPathAllowed, emitIsInterfaceName, emitStaticTypeSize, emitSplitRegexLit from emit_common
 
 class SwiftEmitResult {
     ok: bool
@@ -1082,13 +1082,26 @@ class SwiftEmitter {
             this.wIndent(); this.wLn("do {")
             this.indent += 1; this.pushScope()
             if n.a >= 0 { this.emitStmt(n.a) }
-            this.wIndent(); this.w("while ")
-            if n.b >= 0 { this.emitExpr(n.b) } else { this.w("true") }
-            this.wLn(" {")
-            this.indent += 1
-            if n.c >= 0 { this.wIndent(); this.w("defer { "); this.emitExpr(n.c); this.wLn(" }") }
-            if len(n.kids) > 0 { this.emitStmt(n.kids[0]) }
-            this.indent -= 1; this.wIndent(); this.wLn("}")
+            if n.c >= 0 {
+                stepFlag = "__upStep" + str(this.indent)
+                this.wIndent(); this.wLn("var " + stepFlag + " = false")
+                this.wIndent(); this.wLn("while true {")
+                this.indent += 1
+                this.wIndent(); this.w("if " + stepFlag + " { "); this.emitExpr(n.c); this.wLn(" }")
+                this.wIndent(); this.wLn(stepFlag + " = true")
+                if n.b >= 0 {
+                    this.wIndent(); this.w("if !("); this.emitExpr(n.b); this.wLn(") { break }")
+                }
+                if len(n.kids) > 0 { this.emitStmt(n.kids[0]) }
+                this.indent -= 1; this.wIndent(); this.wLn("}")
+            } else {
+                this.wIndent(); this.w("while ")
+                if n.b >= 0 { this.emitExpr(n.b) } else { this.w("true") }
+                this.wLn(" {")
+                this.indent += 1
+                if len(n.kids) > 0 { this.emitStmt(n.kids[0]) }
+                this.indent -= 1; this.wIndent(); this.wLn("}")
+            }
             this.popScope(); this.indent -= 1; this.wIndent(); this.wLn("}"); return
         }
         if k == UsNode.ForOfStmt || k == UsNode.ForInStmt {
@@ -1689,6 +1702,9 @@ class SwiftEmitter {
                 if this.isStringExpr(n.kids[0]) {
                     this.w("(Int("); this.emitExpr(n.kids[0]); this.w(") ?? 0)"); return
                 }
+                if this.isDoubleExpr(n.kids[0]) {
+                    this.w("({ let __d = Double("); this.emitExpr(n.kids[0]); this.w("); return __d.isNaN ? 0 : (__d >= Double(Int.max) ? Int.max : (__d <= Double(Int.min) ? Int.min : Int(__d))) }())"); return
+                }
                 this.w("Int("); this.emitExpr(n.kids[0]); this.w(")"); return
             }
             if cn == "float" && len(n.kids) == 1 { this.w("Double("); this.emitExpr(n.kids[0]); this.w(")"); return }
@@ -1779,7 +1795,17 @@ class SwiftEmitter {
             this.w("await "); this.emitExpr(n.a); this.w(".value"); return
         }
         if k == UsNode.RegexLit {
-            this.w("try! NSRegularExpression(pattern: " + emitEscapeSwiftStr(n.s1) + ")"); return
+            rxParts = emitSplitRegexLit(n.s1)
+            rxPat = rxParts[0]
+            rxFlags = rxParts[1]
+            opts = List<str>()
+            if rxFlags.contains("i") { opts.push(".caseInsensitive") }
+            if rxFlags.contains("m") { opts.push(".anchorsMatchLines") }
+            if rxFlags.contains("s") { opts.push(".dotMatchesLineSeparators") }
+            if len(opts) > 0 {
+                this.w("try! NSRegularExpression(pattern: " + emitEscapeSwiftStr(rxPat) + ", options: [" + opts.join(", ") + "])"); return
+            }
+            this.w("try! NSRegularExpression(pattern: " + emitEscapeSwiftStr(rxPat) + ")"); return
         }
         if k == UsNode.AwaitExpr { this.w("await "); this.emitExpr(n.a); return }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }

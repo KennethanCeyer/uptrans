@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.3.16)"
+        description: "Release tag to publish (e.g. v0.3.17)"
         required: true
         type: string
 
@@ -17,18 +17,18 @@ permissions:
   attestations: write
 
 env:
-  UP_VERSION: "0.5.16"
+  UP_VERSION: "0.5.17"
 
 jobs:
   build-unix-and-cross:
     name: Build Linux & macOS Cross Binaries (Ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout up compiler frontend (v0.5.16)
+      - name: Checkout up compiler frontend (v0.5.17)
         uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
-          ref: v0.5.16
+          ref: v0.5.17
           path: up
 
       - name: Checkout uptrans into up/uptrans
@@ -36,7 +36,7 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Install standalone up v0.5.16
+      - name: Install standalone up v0.5.17
         working-directory: up
         shell: bash
         run: |
@@ -75,11 +75,11 @@ jobs:
     name: Build Windows x86_64
     runs-on: windows-latest
     steps:
-      - name: Checkout up compiler frontend (v0.5.16)
+      - name: Checkout up compiler frontend (v0.5.17)
         uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
-          ref: v0.5.16
+          ref: v0.5.17
           path: up
 
       - name: Checkout uptrans into up/uptrans
@@ -87,7 +87,7 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Install standalone up v0.5.16 (Windows)
+      - name: Install standalone up v0.5.17 (Windows)
         working-directory: up
         shell: pwsh
         env:
