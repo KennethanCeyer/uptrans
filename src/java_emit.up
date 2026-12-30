@@ -1068,6 +1068,12 @@ class JavaEmitter {
                     this.w(n.s1 + " = Math.floor(" + n.s1 + " / "); this.emitExpr(n.a); this.wLn(");"); return
                 }
                 this.w(n.s1 + " = Math.floorDiv(" + n.s1 + ", "); this.emitExpr(n.a); this.wLn(");"); return
+            } else if n.i1 == UsTok.NullishAssign {
+                this.w("if (" + n.s1 + " == null) { " + n.s1 + " = "); this.emitExpr(n.a); this.wLn("; }"); return
+            } else if n.i1 == UsTok.AndLogAssign {
+                this.w("if (" + n.s1 + ") { " + n.s1 + " = "); this.emitExpr(n.a); this.wLn("; }"); return
+            } else if n.i1 == UsTok.OrLogAssign {
+                this.w("if (!(" + n.s1 + ")) { " + n.s1 + " = "); this.emitExpr(n.a); this.wLn("; }"); return
             } else {
                 this.w(n.s1 + " " + emitAssignOpStr(n.i1) + " ")
             }
@@ -1097,6 +1103,15 @@ class JavaEmitter {
                     this.emitExpr(n.a); this.w("." + n.s1 + " = Math.floorDiv("); this.emitExpr(n.a); this.w("." + n.s1 + ", "); this.emitExpr(n.b); this.wLn(");")
                 }
                 return
+            }
+            if n.i1 == UsTok.NullishAssign {
+                this.w("if ("); this.emitExpr(n.a); this.w("." + n.s1 + " == null) { "); this.emitExpr(n.a); this.w("." + n.s1 + " = "); this.emitExpr(n.b); this.wLn("; }"); return
+            }
+            if n.i1 == UsTok.AndLogAssign {
+                this.w("if ("); this.emitExpr(n.a); this.w("." + n.s1 + ") { "); this.emitExpr(n.a); this.w("." + n.s1 + " = "); this.emitExpr(n.b); this.wLn("; }"); return
+            }
+            if n.i1 == UsTok.OrLogAssign {
+                this.w("if (!("); this.emitExpr(n.a); this.w("." + n.s1 + ")) { "); this.emitExpr(n.a); this.w("." + n.s1 + " = "); this.emitExpr(n.b); this.wLn("; }"); return
             }
             this.emitExpr(n.a); this.w("." + n.s1 + " " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.wLn(";")
             return
@@ -1452,7 +1467,14 @@ class JavaEmitter {
         }
         if k == UsNode.ForOfStmt || k == UsNode.ForInStmt {
             this.pushScope()
-            vn = n.s1
+            vn = ""
+            if n.a >= 0 && n.a < len(this.p.nodes) {
+                pnF = this.p.nodes[n.a]
+                if pnF.kind == UsNode.DestructPat && pnF.s1 == "ident" { vn = pnF.s2 }
+                else if pnF.kind == NodeKind.Ident { vn = pnF.s1 }
+                else { vn = pnF.s2 != "" ? pnF.s2 : pnF.s1 }
+            }
+            if vn == "" && n.s1 != "" && n.s1 != "const" && n.s1 != "let" && n.s1 != "var" { vn = n.s1 }
             if vn == "" { vn = "__it" }
             this.declareVar(vn, "Object")
             this.wIndent(); this.w("for (Object " + vn + " : ")
@@ -2081,7 +2103,7 @@ class JavaEmitter {
             this.w("Arrays.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
             return
         }
-        if (op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe) && (lt == "String" || rt == "String" || lt.startsWith("List<") || rt.startsWith("List<") || lt.startsWith("ArrayList<") || rt.startsWith("ArrayList<") || lt.startsWith("Map<") || rt.startsWith("Map<") || lt.startsWith("LinkedHashMap<") || rt.startsWith("LinkedHashMap<") || lt.startsWith("Set<") || rt.startsWith("Set<") || lt.startsWith("LinkedHashSet<") || rt.startsWith("LinkedHashSet<")) {
+        if (op == TokKind.Eq || op == TokKind.Ne || op == UsTok.StrictEq || op == UsTok.StrictNe) && (lt == "String" || rt == "String" || lt == "Object" || rt == "Object" || lt == "Integer" || rt == "Integer" || lt == "Long" || rt == "Long" || lt == "Double" || rt == "Double" || lt == "Float" || rt == "Float" || lt == "Boolean" || rt == "Boolean" || lt.startsWith("List<") || rt.startsWith("List<") || lt.startsWith("ArrayList<") || rt.startsWith("ArrayList<") || lt.startsWith("Map<") || rt.startsWith("Map<") || lt.startsWith("LinkedHashMap<") || rt.startsWith("LinkedHashMap<") || lt.startsWith("Set<") || rt.startsWith("Set<") || lt.startsWith("LinkedHashSet<") || rt.startsWith("LinkedHashSet<")) {
             if op == TokKind.Ne || op == UsTok.StrictNe { this.w("!") }
             this.w("Objects.equals("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
             return
@@ -2089,6 +2111,8 @@ class JavaEmitter {
         if op == TokKind.Pow {
             if lt == "double" || rt == "double" || lt == "float" || rt == "float" {
                 this.w("Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w(")")
+            } else if lt == "long" || rt == "long" {
+                this.w("((long) Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))")
             } else {
                 this.w("((int) Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))")
             }
@@ -2209,15 +2233,23 @@ class JavaEmitter {
         }
         if k == NodeKind.IsExpr {
             tyIs = n.s1.trim()
+            if tyIs == "nil" || tyIs == "null" || tyIs == "void" {
+                this.w("(("); this.emitExpr(n.a); this.w(") == null)"); return
+            }
             if tyIs.contains("|") && !(tyIs.startsWith("Array[") && tyIs.endsWith("]")) {
                 uParts = thSplitTopLevel(tyIs, "|")
                 this.w("((java.util.function.Predicate<Object>) (__v -> ")
                 for ui in range(len(uParts)) {
                     if ui > 0 { this.w(" || ") }
-                    jbU = javaBoxType(javaMapType(uParts[ui]))
-                    ltU = jbU.indexOf("<")
-                    if ltU > 0 { jbU = jbU.readN(0, ltU).toStr() }
-                    this.w("(__v instanceof " + jbU + ")")
+                    upTrim = uParts[ui].trim()
+                    if upTrim == "nil" || upTrim == "null" || upTrim == "void" {
+                        this.w("(__v == null)")
+                    } else {
+                        jbU = javaBoxType(javaMapType(upTrim))
+                        ltU = jbU.indexOf("<")
+                        if ltU > 0 { jbU = jbU.readN(0, ltU).toStr() }
+                        this.w("(__v instanceof " + jbU + ")")
+                    }
                 }
                 this.w(")).test((Object)("); this.emitExpr(n.a); this.w("))"); return
             }
@@ -2234,9 +2266,13 @@ class JavaEmitter {
                 ltJb = jbRaw.indexOf("<")
                 if ltJb > 0 { jbRaw = jbRaw.slice(0, ltJb) }
                 if jb == "Integer" {
-                    this.w("((java.util.function.Function<Object, Integer>) (__v -> { if (__v instanceof Number) return ((Number) __v).intValue(); if (__v instanceof String) { try { return Integer.valueOf(((String) __v).trim()); } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
+                    this.w("((java.util.function.Function<Object, Integer>) (__v -> { if (__v instanceof Number) { double __d = ((Number) __v).doubleValue(); return Double.isFinite(__d) ? Integer.valueOf((int) __d) : null; } if (__v instanceof String) { try { return Integer.valueOf(((String) __v).trim()); } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
+                } else if jb == "Long" {
+                    this.w("((java.util.function.Function<Object, Long>) (__v -> { if (__v instanceof Number) { double __d = ((Number) __v).doubleValue(); return Double.isFinite(__d) ? Long.valueOf((long) __d) : null; } if (__v instanceof String) { try { return Long.valueOf(((String) __v).trim()); } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
                 } else if jb == "Double" {
-                    this.w("((java.util.function.Function<Object, Double>) (__v -> { if (__v instanceof Number) return ((Number) __v).doubleValue(); if (__v instanceof String) { try { return Double.valueOf(((String) __v).trim()); } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
+                    this.w("((java.util.function.Function<Object, Double>) (__v -> { if (__v instanceof Number) { double __d = ((Number) __v).doubleValue(); return Double.isFinite(__d) ? Double.valueOf(__d) : null; } if (__v instanceof String) { try { double __d = Double.parseDouble(((String) __v).trim()); return Double.isFinite(__d) ? Double.valueOf(__d) : null; } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
+                } else if jb == "Float" {
+                    this.w("((java.util.function.Function<Object, Float>) (__v -> { if (__v instanceof Number) { double __d = ((Number) __v).doubleValue(); return Double.isFinite(__d) ? Float.valueOf((float) __d) : null; } if (__v instanceof String) { try { float __f = Float.parseFloat(((String) __v).trim()); return Float.isFinite(__f) ? Float.valueOf(__f) : null; } catch (NumberFormatException __e) { return null; } } return null; })).apply("); this.emitExpr(n.a); this.w(")")
                 } else {
                     this.w("((java.util.function.Function<Object, " + jb + ">) (__v -> __v instanceof " + jbRaw + " ? (" + jb + ") __v : null)).apply("); this.emitExpr(n.a); this.w(")")
                 }
@@ -2368,6 +2404,32 @@ class JavaEmitter {
         }
         if k == NodeKind.FreezeExpr { this.emitExpr(n.a); return }
         if k == UsNode.AssignExpr {
+            if n.i1 == TokKind.PowAssign {
+                ltA = this.inferExprType(n.a)
+                rtA = this.inferExprType(n.b)
+                if ltA == "double" || rtA == "double" || ltA == "float" || rtA == "float" {
+                    this.w("("); this.emitExpr(n.a); this.w(" = Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))"); return
+                }
+                pCastA = (ltA == "long" || rtA == "long") ? "(long) " : "(int) "
+                this.w("("); this.emitExpr(n.a); this.w(" = " + pCastA + "Math.pow("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))"); return
+            }
+            if n.i1 == TokKind.FloorDivAssign {
+                ltA = this.inferExprType(n.a)
+                rtA = this.inferExprType(n.b)
+                if ltA == "double" || rtA == "double" || ltA == "float" || rtA == "float" {
+                    this.w("("); this.emitExpr(n.a); this.w(" = Math.floor(("); this.emitExpr(n.a); this.w(") / ("); this.emitExpr(n.b); this.w(")))"); return
+                }
+                this.w("("); this.emitExpr(n.a); this.w(" = Math.floorDiv("); this.emitExpr(n.a); this.w(", "); this.emitExpr(n.b); this.w("))"); return
+            }
+            if n.i1 == UsTok.NullishAssign {
+                this.w("("); this.emitExpr(n.a); this.w(" != null ? "); this.emitExpr(n.a); this.w(" : ("); this.emitExpr(n.a); this.w(" = "); this.emitExpr(n.b); this.w("))"); return
+            }
+            if n.i1 == UsTok.AndLogAssign {
+                this.w("("); this.emitExpr(n.a); this.w(" ? ("); this.emitExpr(n.a); this.w(" = "); this.emitExpr(n.b); this.w(") : false)"); return
+            }
+            if n.i1 == UsTok.OrLogAssign {
+                this.w("("); this.emitExpr(n.a); this.w(" ? true : ("); this.emitExpr(n.a); this.w(" = "); this.emitExpr(n.b); this.w("))"); return
+            }
             this.w("("); this.emitExpr(n.a); this.w(" " + emitAssignOpStr(n.i1) + " "); this.emitExpr(n.b); this.w(")"); return
         }
         if k == UsNode.PostfixOp { this.emitExpr(n.a); this.w(n.s1); return }

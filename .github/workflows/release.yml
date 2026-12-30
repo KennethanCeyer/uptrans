@@ -7,39 +7,28 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. v0.3.15)"
+        description: "Release tag to publish (e.g. v0.3.16)"
         required: true
         type: string
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
-  UP_VERSION: "0.5.15"
+  UP_VERSION: "0.5.16"
 
 jobs:
-  build:
-    name: Build (${{ matrix.label }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: Linux x86_64
-            os: ubuntu-latest
-            asset: uptrans-linux-x86_64
-          - label: macOS arm64
-            os: macos-latest
-            asset: uptrans-darwin-aarch64
-          - label: Windows x86_64
-            os: windows-latest
-            asset: uptrans-windows-x86_64.exe
-    runs-on: ${{ matrix.os }}
+  build-unix-and-cross:
+    name: Build Linux & macOS Cross Binaries (Ubuntu)
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout up compiler frontend (v0.5.15)
+      - name: Checkout up compiler frontend (v0.5.16)
         uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/up
-          ref: v0.5.15
+          ref: v0.5.16
           path: up
 
       - name: Checkout uptrans into up/uptrans
@@ -47,8 +36,7 @@ jobs:
         with:
           path: up/uptrans
 
-      - name: Install standalone up v0.5.15 (Unix)
-        if: runner.os != 'Windows'
+      - name: Install standalone up v0.5.16
         working-directory: up
         shell: bash
         run: |
@@ -57,8 +45,49 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
 
-      - name: Install standalone up v0.5.15 (Windows)
-        if: runner.os == 'Windows'
+      - name: Build native Linux x86_64 and cross-compile Linux aarch64 + macOS arm64/x86_64 (-O3)
+        working-directory: up/uptrans
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
+            up build -O3 --no-cache -o dist/uptrans-linux-x86_64 src/main.up
+          chmod +x dist/uptrans-linux-x86_64
+          ./dist/uptrans-linux-x86_64 version
+
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
+            up build -O3 --no-cache --target aarch64-linux-gnu -o dist/uptrans-linux-aarch64 src/main.up
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
+            up build -O3 --no-cache --target aarch64-macos -o dist/uptrans-darwin-aarch64 src/main.up
+          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
+            up build -O3 --no-cache --target x86_64-macos -o dist/uptrans-darwin-x86_64 src/main.up
+          chmod +x dist/uptrans-linux-aarch64 dist/uptrans-darwin-aarch64 dist/uptrans-darwin-x86_64
+          file dist/uptrans-*
+
+      - name: Upload Unix release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-unix
+          path: up/uptrans/dist/uptrans-*
+
+  build-windows:
+    name: Build Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout up compiler frontend (v0.5.16)
+        uses: actions/checkout@v7
+        with:
+          repository: KennethanCeyer/up
+          ref: v0.5.16
+          path: up
+
+      - name: Checkout uptrans into up/uptrans
+        uses: actions/checkout@v7
+        with:
+          path: up/uptrans
+
+      - name: Install standalone up v0.5.16 (Windows)
         working-directory: up
         shell: pwsh
         env:
@@ -71,46 +100,40 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $UpBinDir
           & (Join-Path $UpBinDir "up.exe") version --verbose
 
-      - name: Build native uptrans (-O3) (Unix)
-        if: runner.os != 'Windows'
-        working-directory: up/uptrans
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          UP_PATH=src:plugins/dts:plugins/jsx:plugins/js_interop:plugins/web_assets:../src \
-            up build -O3 --no-cache -o "dist/${{ matrix.asset }}" src/main.up
-          chmod +x "dist/${{ matrix.asset }}"
-          "./dist/${{ matrix.asset }}" version
-
       - name: Build native uptrans (-O3) (Windows)
-        if: runner.os == 'Windows'
         working-directory: up/uptrans
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           $env:UP_PATH = "src;plugins/dts;plugins/jsx;plugins/js_interop;plugins/web_assets;../src"
-          & up.exe build -O3 --no-cache -o "dist\${{ matrix.asset }}" src/main.up
-          if ($LASTEXITCODE -ne 0) { throw "Failed to build ${{ matrix.asset }} (exit $LASTEXITCODE)" }
-          & ".\dist\${{ matrix.asset }}" version
+          & up.exe build -O3 --no-cache -o "dist\uptrans-windows-x86_64.exe" src/main.up
+          if ($LASTEXITCODE -ne 0) { throw "Failed to build uptrans-windows-x86_64.exe (exit $LASTEXITCODE)" }
+          & ".\dist\uptrans-windows-x86_64.exe" version
 
-      - name: Upload artifact
+      - name: Upload Windows release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.asset }}
-          path: up/uptrans/dist/${{ matrix.asset }}
+          name: release-windows
+          path: up/uptrans/dist/uptrans-windows-x86_64.exe
 
   publish:
     name: Publish GitHub Release
-    needs: build
+    needs: [build-unix-and-cross, build-windows]
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
+          pattern: release-*
           path: release-artifacts
           merge-multiple: true
+
+      - name: Attest SLSA Build Provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release-artifacts/uptrans-*
 
       - name: Generate SHA256SUMS.txt and publish release
         env:
@@ -120,13 +143,15 @@ jobs:
           set -euo pipefail
           TAG="${TAG_INPUT:-${GITHUB_REF_NAME}}"
           cd release-artifacts
-          chmod +x uptrans-linux-x86_64 uptrans-darwin-aarch64
-          sha256sum uptrans-linux-x86_64 uptrans-darwin-aarch64 uptrans-windows-x86_64.exe > SHA256SUMS.txt
+          chmod +x uptrans-linux-x86_64 uptrans-linux-aarch64 uptrans-darwin-aarch64 uptrans-darwin-x86_64
+          sha256sum uptrans-linux-x86_64 uptrans-linux-aarch64 uptrans-darwin-aarch64 uptrans-darwin-x86_64 uptrans-windows-x86_64.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               uptrans-linux-x86_64 \
+              uptrans-linux-aarch64 \
               uptrans-darwin-aarch64 \
+              uptrans-darwin-x86_64 \
               uptrans-windows-x86_64.exe \
               SHA256SUMS.txt \
               --repo "${GITHUB_REPOSITORY}" \
@@ -134,7 +159,9 @@ jobs:
           else
             gh release create "$TAG" \
               uptrans-linux-x86_64 \
+              uptrans-linux-aarch64 \
               uptrans-darwin-aarch64 \
+              uptrans-darwin-x86_64 \
               uptrans-windows-x86_64.exe \
               SHA256SUMS.txt \
               --repo "${GITHUB_REPOSITORY}" \

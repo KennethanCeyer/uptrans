@@ -313,7 +313,7 @@ func renderReleaseCard(version: str, sizeKb: int) -> str {
 }
 
 func main() {
-    print(renderReleaseCard("v0.3.15", 1420))
+    print(renderReleaseCard("v0.3.16", 1420))
 }`
             },
             {

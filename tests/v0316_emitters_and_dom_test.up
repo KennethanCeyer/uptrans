@@ -1,0 +1,161 @@
+# Comprehensive uptrans v0.3.16 JS/Java/Swift emitter, Proxy key safety, and DOM member type tests
+
+import file
+import os
+import path
+import process
+import UsParser from upx_parser
+import TypeRegistry from upx_d_type
+import usCheckProgramWeb from upx_types
+import usEmitJs from js_emit
+import uptransEmitJava from java_emit
+import uptransEmitSwift from swift_emit
+
+func v316RunNode(jsCode: str) -> str {
+    tmp = path.join(file.tempDir(), "uptrans_v316_" + str(os.pid()) + "_" + str(len(jsCode)) + ".mjs")
+    _ = file.writeAll(tmp, jsCode)
+    res = process.run(["node", tmp], "", "", 15000)
+    if file.exists(tmp) { _ = file.remove(tmp) }
+    assertEq(res.code(), 0)
+    return res.stdout().trim()
+}
+
+test "v0.3.16 JS Map key shadowing fix (size/get/has) and Bytes?/ByteBuf? is/as? checks" {
+    src = """
+func checkBytes(x: Bytes | str | nil) -> str {
+    if x is Bytes? {
+        if x == nil { return "nil" }
+        return "bytes"
+    }
+    if x is ByteBuf? { return "buf" }
+    return "str"
+}
+
+func main() {
+    m = Map<str, int>()
+    m["size"] = 42
+    m["get"] = 99
+    m["has"] = 7
+    m["size"] += 8
+    m["get"] /= 4
+    m["has"] **= 2
+    print(str(m["size"]) + "," + str(m["get"]) + "," + str(m["has"]) + "," + str(m.len()))
+    print(checkBytes(nil) + "," + checkBytes("hi"))
+}
+"""
+    p = UsParser(src, "v316_map_bytes.up")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    em = usEmitJs(p, src, "v316_map_bytes.up", "v316_map_bytes.js")
+    assertTrue(em.js.contains("typeof __UpxBytes !== \"undefined\""))
+    assertTrue(em.js.contains("typeof __UpxByteBuf !== \"undefined\""))
+    assertTrue(em.js.contains("m.set(\"size\""))
+    assertTrue(em.js.contains("m.get(\"size\")"))
+    out = v316RunNode(em.js)
+    assertEq(out, "50,24,49,3\nnil,str")
+}
+
+test "v0.3.16 Java & Swift emitters: for..of/for..in bindings, is nil, logical assigns, FieldAssign pow/floordiv, mixed comparisons" {
+    src = """
+class Box {
+    f: float
+    n: int
+    opt: str?
+    flag: bool
+    func init() {
+        this.f = 2.0
+        this.n = 10
+        this.opt = nil
+        this.flag = false
+    }
+}
+
+func demo(items: List<str>, dict: Map<str, int>, x: int | str | nil, d: float, i: int) -> int {
+    for (const item of items) {
+        _ = item
+    }
+    for (let k in dict) {
+        _ = k
+    }
+    b = Box()
+    b.f **= 3
+    b.f //= 2
+    b.opt ??= "fallback"
+    b.flag ||= true
+    b.flag &&= false
+    v: str? = nil
+    v ??= "ok"
+    cond = (x is nil) || (x is int | str) || (d > i)
+    cond2 = ((d > i) == true) || ((d + 1.0) == nil)
+    y = (v as? int)
+    z = (v as? int64)
+    w = (v as? float32)
+    q = i >>> 2
+    let (a1, a2) = (1, 2)
+    if (cond || cond2) && y == nil && z == nil && w == nil { return q + a1 + a2 }
+    return 0
+}
+"""
+    jr = uptransEmitJava(src, "Demo.up", "com.demo", "Demo", false)
+    assertTrue(jr.ok)
+    assertTrue(jr.java.contains("for (Object item : items)"))
+    assertTrue(jr.java.contains("for (Object k : (dict).keySet())"))
+    assertFalse(jr.java.contains("for (Object const :"))
+    assertFalse(jr.java.contains("for (Object let :"))
+    assertTrue(jr.java.contains("== null"))
+    assertFalse(jr.java.contains("instanceof Void"))
+    assertTrue(jr.java.contains("Double.isFinite"))
+    assertTrue(jr.java.contains("if (b.opt == null)"))
+    assertTrue(jr.java.contains("if (v == null)"))
+
+    sr = uptransEmitSwift(src, "Demo.up", "Demo")
+    assertTrue(sr.ok)
+    assertTrue(sr.swift.contains("for item in items"))
+    assertTrue(sr.swift.contains("for k in (dict).keys"))
+    assertFalse(sr.swift.contains("for const in"))
+    assertFalse(sr.swift.contains("for let in"))
+    assertTrue(sr.swift.contains("== nil"))
+    assertFalse(sr.swift.contains("is Void"))
+    assertFalse(sr.swift.contains("Double(true)"))
+    assertFalse(sr.swift.contains("Double(nil)"))
+    assertTrue(sr.swift.contains("pow(Double(b.f), Double(3))"))
+    assertTrue(sr.swift.contains("floor(Double(b.f) / Double(2))"))
+    assertTrue(sr.swift.contains("if b.opt == nil"))
+    assertTrue(sr.swift.contains("Double(d) > Double(i)"))
+    assertTrue(sr.swift.contains("var (a1, a2)"))
+}
+
+test "v0.3.16 DOM member tables typecheck cleanly without Reflect workarounds" {
+    domSrc = """
+export func checkDom(
+    inp: HTMLInputElement,
+    ws: WebSocket,
+    es: EventSource,
+    mc: MessageChannel,
+    notif: Notification,
+    c: Cache,
+    vid: HTMLVideoElement,
+    frag: DocumentFragment,
+    sel: Selection
+) -> str {
+    inp.placeholder = "search"
+    inp.setSelectionRange(0, 3)
+    ok = inp.checkValidity()
+    ws.onopen = null
+    rs = ws.readyState + es.readyState
+    mc.port1.postMessage("ping")
+    notif.close()
+    _ = c.keys()
+    vid.pause()
+    _ = frag.childElementCount
+    _ = window.atob("aGk=")
+    _ = document.createDocumentFragment()
+    return ok ? (inp.type + str(rs) + sel.toString()) : ""
+}
+"""
+    p = UsParser(domSrc, "dom_check.upx")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    diags = usCheckProgramWeb(p, TypeRegistry())
+    assertEq(len(diags), 0)
+}

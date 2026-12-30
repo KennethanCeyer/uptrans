@@ -14,7 +14,7 @@ export const DOC_CHAPTERS_GETTING_STARTED = [
                 heading: "Install the Native Binary",
                 body: "uptrans ships as a single native executable compiled with LLVM 18. It does not require Node.js, Webpack, Babel, or Rollup to parse, type-check, transpile, or bundle .up and .upx sources.",
                 steps: [
-                    { title: "Download or build the binary", text: "Install the prebuilt native binary to ~/.local/bin/uptrans or build from source inside an up v0.5.15 workspace." },
+                    { title: "Download or build the binary", text: "Install the prebuilt native binary to ~/.local/bin/uptrans or build from source inside an up v0.5.16 workspace." },
                     { title: "Verify the CLI and version", text: "Run uptrans version to confirm your PATH resolves the native binary." },
                     { title: "Compile and run your first .up module", text: "Emit ES2022 JavaScript with --sourcemap and --dts, then run it directly in Node.js with native source map stack traces." }
                 ],
