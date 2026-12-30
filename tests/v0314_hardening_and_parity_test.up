@@ -241,7 +241,7 @@ export func countItems(xs: List<MyItem>) -> float {
     assertFalse(dJson.contains("W_UNUSED_IMPORT"))
     assertFalse(dJson.contains("E_TYPE_MISMATCH"))
     initResp = usLspHandleMessage("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", Map<str, str>())
-    assertTrue(initResp.contains("0.3.17"))
+    assertTrue(initResp.contains("0.3.18"))
 }
 
 test "v0.3.14 JS/typechecker parity: StrSpan ==, unparenthesized const tuple, format(nil), StrBuf prec, Set.extend, charWidth, for (k, v), ByteBuf u64" {

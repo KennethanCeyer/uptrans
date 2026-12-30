@@ -14,7 +14,7 @@ import process
 import UsParser from upx_parser
 import TypeRegistry from upx_d_type
 import usCheckProgramWeb from upx_types
-import usEmitJs from js_emit
+import usEmitJs, usEmitJsWithOpts from js_emit
 import uptransEmitJava from java_emit
 import uptransEmitSwift from swift_emit
 import npmExtractSpecFromLine, npmLinkWebApp from npm_linker
@@ -272,4 +272,38 @@ func chkHandles(v: unknown) -> bool {
     embi = usEmitJs(pbi, biSrc, "v317_bi.upx", "v317_bi.js")
     assertTrue(embi.js.contains("12345678901234567890n"))
     assertTrue(embi.js.contains("0xffn"))
+}
+
+test "v0.3.18 minified JS emitter preserves precedence for member receivers, unary, await, and ternary" {
+    src = """
+func testPrec(pathname, flagA, flagB, cond) {
+    const segs = (pathname || "/ko").split("/").filter(Boolean)
+    const notOr = !(flagA || flagB)
+    const notAnd = !(flagA && flagB)
+    const negSum = -(2 + 3)
+    const picked = (cond ? " hi " : " bye ").trim()
+    const coalLen = (pathname ?? "abcd").length
+    const idxCh = (pathname || "xyz")[1]
+    const optF = (pathname || "ok")?.length
+    const optI = (pathname || "ok")?.[0]
+    const numS = (123).toString()
+    return segs.join("|") + ";" + String(notOr) + ";" + String(notAnd) + ";" + String(negSum) + ";" + picked + ";" + String(coalLen) + ";" + idxCh + ";" + String(optF) + ";" + optI + ";" + numS
+}
+console.log(testPrec("/en/posts", false, true, true))
+console.log(testPrec("", false, false, false))
+"""
+    p = UsParser(src, "v318_min.upx")
+    p.parseProgram()
+    assertEq(len(p.errs), 0)
+    em = usEmitJsWithOpts(p, src, "v318_min.upx", "v318_min.js", false, true)
+    assertTrue(len(em.js) > 0)
+    tmp = path.join(file.tempDir(), "uptrans_v318_min_" + str(os.pid()) + ".mjs")
+    _ = file.writeAll(tmp, em.js)
+    rr = process.run(["node", tmp], "", "", 15000)
+    _ = file.remove(tmp)
+    assertEq(rr.code(), 0)
+    lines = rr.stdout().trim().split("\n")
+    assertEq(len(lines), 2)
+    assertEq(lines[0], "en|posts;false;true;-5;hi;9;e;9;/;123")
+    assertEq(lines[1], "ko;true;true;-5;bye;0;y;2;o;123")
 }

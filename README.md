@@ -40,7 +40,7 @@ With `wget` or a pinned release:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | UPTRANS_VERSION=v0.3.17 sh
+curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/uptrans/main/install.sh | UPTRANS_VERSION=v0.3.18 sh
 ```
 
 Build manually from source with standalone [`up` v0.5.16](https://uplang.dev):

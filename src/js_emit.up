@@ -1211,7 +1211,15 @@ class JsEmitter {
             ra = jsSingleReturnExpr(this.p, n.b)
             rb = jsSingleReturnExpr(this.p, n.c)
             if ra >= 0 && rb >= 0 {
-                this.w("return "); this.emitExpr(n.a); this.w("?"); this.emitExpr(ra); this.w(":"); this.emitExpr(rb); this.w(";"); return
+                ckC = this.p.nodes[n.a].kind
+                pCond = ckC == NodeKind.Ternary || ckC == UsNode.Ternary || ckC == UsNode.AssignExpr || ckC == UsNode.SeqExpr || ckC == UsNode.ArrowFunc || ckC == UsNode.YieldExpr
+                this.w("return ")
+                if pCond { this.w("(") }; this.emitExpr(n.a); if pCond { this.w(")") }
+                this.w("?")
+                if this.p.nodes[ra].kind == UsNode.SeqExpr { this.w("("); this.emitExpr(ra); this.w(")") } else { this.emitExpr(ra) }
+                this.w(":")
+                if this.p.nodes[rb].kind == UsNode.SeqExpr { this.w("("); this.emitExpr(rb); this.w(")") } else { this.emitExpr(rb) }
+                this.w(";"); return
             }
         }
         if this.minify {
@@ -2025,7 +2033,7 @@ class JsEmitter {
         else if mn == "all" && !isPromiseRecv && len(n.kids) == 1 && this.p.nodes[n.kids[0]].kind == UsNode.ArrowFunc { mn = "every" }
         else if mn == "for_each" && len(n.kids) == 1 { mn = "forEach" }
         else if mn == "fold" { mn = "reduce" }
-        this.emitExpr(n.a)
+        this.emitMemberRecv(n.a)
         if n.i1 == 1 { this.w("?." + mn + "(") } else { this.w("." + mn + "(") }
         if mn == "reduce" && len(n.kids) == 2 && (wasFold || this.p.nodes[n.kids[1]].kind == UsNode.ArrowFunc || this.p.nodes[n.kids[1]].kind == UsNode.FuncExpr || (this.isUpFile && this.p.nodes[n.kids[0]].kind != UsNode.ArrowFunc && this.p.nodes[n.kids[0]].kind != UsNode.FuncExpr && this.p.nodes[n.kids[0]].kind != NodeKind.Ident && this.p.nodes[n.kids[0]].kind != NodeKind.Field)) {
             this.emitExpr(n.kids[1]); this.w(", "); this.emitExpr(n.kids[0])
@@ -2374,7 +2382,11 @@ class JsEmitter {
             if this.isUpFile { this.w("__upxFreeze("); this.emitExpr(n.a); this.w(")"); return }
             this.w("Object.freeze("); this.emitExpr(n.a); this.w(")"); return
         }
-        if k == UsNode.AwaitExpr { this.w("(await "); this.emitExpr(n.a); this.w(")"); return }
+        if k == UsNode.AwaitExpr {
+            this.w("(await ")
+            this.emitUnaryOperand(n.a)
+            this.w(")"); return
+        }
         if k == UsNode.YieldExpr {
             if n.i1 == 1 { this.w("yield* ") } else { this.w("yield") }
             if n.a >= 0 { if n.i1 == 0 { this.w(" ") }; this.emitExpr(n.a) }
@@ -2396,14 +2408,14 @@ class JsEmitter {
             return
         }
         if k == NodeKind.Unary {
-            if n.s1 == "typeof" || n.s1 == "delete" || n.s1 == "void" { this.w("(" + n.s1 + " "); this.emitExpr(n.a); this.w(")") }
+            if n.s1 == "typeof" || n.s1 == "delete" || n.s1 == "void" { this.w("(" + n.s1 + " "); this.emitUnaryOperand(n.a); this.w(")") }
             else if this.isUpFile && n.s1 == "-" && (this.inferExprType(n.a) == "Simd" || this.inferExprType(n.a).startsWith("Simd<")) {
                 this.w("("); this.emitExpr(n.a); this.w(").neg()")
             }
-            else { this.w("(" + n.s1); this.emitExpr(n.a); this.w(")") }
+            else { this.w("(" + n.s1); this.emitUnaryOperand(n.a); this.w(")") }
             return
         }
-        if k == UsNode.PostfixOp { this.w("("); this.emitExpr(n.a); this.w(n.s1 + ")"); return }
+        if k == UsNode.PostfixOp { this.w("("); this.emitMemberRecv(n.a); this.w(n.s1 + ")"); return }
         if k == UsNode.Ternary || k == NodeKind.Ternary { this.w("("); this.emitExpr(n.a); this.w(" ? "); this.emitExpr(n.b); this.w(" : "); this.emitExpr(n.c); this.w(")"); return }
         if k == UsNode.AssignExpr {
             if n.s1 == "//=" || n.s1 == "~/=" {
@@ -2424,7 +2436,7 @@ class JsEmitter {
         }
         if k == UsNode.SeqExpr { this.w("("); for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }; this.w(")"); return }
         if k == NodeKind.Field {
-            this.emitExpr(n.a)
+            this.emitMemberRecv(n.a)
             if len(n.s1) > 0 && n.s1.byteAt(0) >= 48 && n.s1.byteAt(0) <= 57 {
                 this.w("[" + n.s1 + "]")
             } else {
@@ -2432,11 +2444,11 @@ class JsEmitter {
             }
             return
         }
-        if k == UsNode.OptField { this.emitExpr(n.a); this.w("?." + n.s1); return }
+        if k == UsNode.OptField { this.emitMemberRecv(n.a); this.w("?." + n.s1); return }
         if k == NodeKind.Index {
             if n.b >= 0 && this.p.nodes[n.b].kind == UsNode.RangeExpr {
                 rn = this.p.nodes[n.b]
-                this.emitExpr(n.a); this.w(".slice("); this.emitExpr(rn.a); this.w(", ")
+                this.emitMemberRecv(n.a); this.w(".slice("); this.emitExpr(rn.a); this.w(", ")
                 if rn.i1 == 1 { this.w("("); this.emitExpr(rn.b); this.w(") + 1") }
                 else { this.emitExpr(rn.b) }
                 this.w(")"); return
@@ -2444,38 +2456,55 @@ class JsEmitter {
             if this.isUpFile {
                 tIdxGet = this.inferExprType(n.a)
                 if tIdxGet == "Map" || tIdxGet.startsWith("Map<") {
-                    this.emitExpr(n.a); this.w(".get("); this.emitExpr(n.b); this.w(")"); return
+                    this.emitMemberRecv(n.a); this.w(".get("); this.emitExpr(n.b); this.w(")"); return
                 }
             }
-            this.emitExpr(n.a); this.w("["); this.emitExpr(n.b); this.w("]"); return
+            this.emitMemberRecv(n.a); this.w("["); this.emitExpr(n.b); this.w("]"); return
         }
         if k == UsNode.OptIndex {
             if this.isUpFile {
                 tOptGet = this.inferExprType(n.a)
                 if tOptGet == "Map" || tOptGet == "Map?" || tOptGet.startsWith("Map<") {
-                    this.emitExpr(n.a); this.w("?.get("); this.emitExpr(n.b); this.w(")"); return
+                    this.emitMemberRecv(n.a); this.w("?.get("); this.emitExpr(n.b); this.w(")"); return
                 }
             }
-            this.emitExpr(n.a); this.w("?.["); this.emitExpr(n.b); this.w("]"); return
+            this.emitMemberRecv(n.a); this.w("?.["); this.emitExpr(n.b); this.w("]"); return
         }
         if k == UsNode.NewExpr {
             this.w("new ")
-            if n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.NewGen { this.w(this.p.nodes[n.a].s1) } else { this.emitExpr(n.a) }
+            if n.a >= 0 && this.p.nodes[n.a].kind == NodeKind.NewGen { this.w(this.p.nodes[n.a].s1) }
+            else { this.emitMemberRecv(n.a) }
             this.w("("); for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }; this.w(")"); return
         }
         if k == UsNode.CallExpr {
-            ck = this.p.nodes[n.a].kind
-            needP = ck == UsNode.ArrowFunc || ck == UsNode.FuncExpr || ck == UsNode.Ternary || ck == NodeKind.Binary
-            if needP { this.w("(") }; this.emitExpr(n.a); if needP { this.w(")") }
+            this.emitMemberRecv(n.a)
             this.w("("); for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }; this.w(")"); return
         }
         if k == UsNode.OptCall {
-            this.emitExpr(n.a); this.w("?.(")
+            this.emitMemberRecv(n.a); this.w("?.(")
             for i in range(len(n.kids)) { if i > 0 { this.w(", ") }; this.emitExpr(n.kids[i]) }
             this.w(")"); return
         }
         if k == NodeKind.MethodCall { this.emitMethodCallExpr(n); return }
         _ = this.emitSpecialExpr(n)
+    }
+
+    func emitMemberRecv(eid: int) -> nil {
+        if eid < 0 || eid >= len(this.p.nodes) { return }
+        ck = this.p.nodes[eid].kind
+        needP = ck == NodeKind.Binary || ck == NodeKind.Unary || ck == NodeKind.Ternary || ck == UsNode.Ternary || ck == UsNode.AssignExpr || ck == UsNode.SeqExpr || ck == UsNode.ArrowFunc || ck == UsNode.FuncExpr || ck == UsNode.AwaitExpr || ck == UsNode.YieldExpr || ck == UsNode.NewExpr || ck == UsNode.ObjLit || ck == NodeKind.IntLit || ck == NodeKind.CastExpr
+        if needP { this.w("(") }
+        this.emitExpr(eid)
+        if needP { this.w(")") }
+    }
+
+    func emitUnaryOperand(eid: int) -> nil {
+        if eid < 0 || eid >= len(this.p.nodes) { return }
+        ck = this.p.nodes[eid].kind
+        needP = ck == NodeKind.Binary || ck == NodeKind.Unary || ck == NodeKind.Ternary || ck == UsNode.Ternary || ck == UsNode.AssignExpr || ck == UsNode.SeqExpr || ck == UsNode.ArrowFunc || ck == UsNode.YieldExpr
+        if needP { this.w("(") }
+        this.emitExpr(eid)
+        if needP { this.w(")") }
     }
 
     func emitBinOperand(cid: int, parentPrec: int, isRight: bool, parentOp: str) -> nil {
@@ -2487,7 +2516,7 @@ class JsEmitter {
             if cPrec < parentPrec { needP = true }
             else if cPrec == parentPrec && (isRight || parentOp == "??" || ch.s1 == "??" || parentOp == "**") { needP = true }
             else if (parentOp == "??" && (ch.s1 == "&&" || ch.s1 == "||")) || ((parentOp == "&&" || parentOp == "||") && ch.s1 == "??") { needP = true }
-        } else if ck == UsNode.Ternary || ck == UsNode.AssignExpr || ck == UsNode.SeqExpr || ck == UsNode.ArrowFunc {
+        } else if ck == NodeKind.Ternary || ck == UsNode.Ternary || ck == UsNode.AssignExpr || ck == UsNode.SeqExpr || ck == UsNode.ArrowFunc || ck == UsNode.YieldExpr {
             needP = true
         } else if ck == NodeKind.Unary && parentOp == "**" && !isRight {
             needP = true
